@@ -319,6 +319,33 @@ function quat(name, times, angles) {
   );
   return new T.QuaternionKeyframeTrack(name + ".quaternion", times, values);
 }
+// Position / scale tracks; values are [x, y, z] triples.
+function vec(name, prop, times, triples) {
+  return new T.VectorKeyframeTrack(name + "." + prop, times, triples.flat());
+}
+// Seamless loop sampling: fn(p) is evaluated for p in [0, 1) and the final key
+// is a copy of the first, so a looping clip never snaps when it repeats.
+function cycle(duration, steps, fn) {
+  const times = [],
+    values = [];
+  for (let i = 0; i <= steps; i++) {
+    times.push(i === steps ? duration : (duration * i) / steps);
+    values.push(i === steps ? values[0] : fn(i / steps));
+  }
+  return [times, values];
+}
+const quatCycle = (name, duration, steps, fn) =>
+  quat(name, ...cycle(duration, steps, fn));
+const vecCycle = (name, prop, duration, steps, fn) =>
+  vec(name, prop, ...cycle(duration, steps, fn));
+const TAU = Math.PI * 2;
+// Rest transforms of joints that the newer clips move (see the joint() calls).
+const earRest = { EarL: [-0.58, 0.83, -0.08], EarR: [0.58, 0.83, -0.08] };
+const earSide = { EarL: -1, EarR: 1 };
+const notebookRest = { position: [0.01, -0.39, 0.46] };
+const raise = ([x, y, z], dy) => [x, y + dy, z];
+// Notebook lift: up by dy and a little forward so it clears the paw.
+const lift = ([x, y, z], dy) => [x, y + dy, z + 0.06];
 const clips = [
   new T.AnimationClip("Welcome", 3.2, [
     quat(
@@ -377,6 +404,185 @@ const clips = [
         [0, 0, 0],
       ],
     ),
+  ]),
+  // User is typing: head turned and tilted toward the viewer, ears perked, small
+  // steady motion. Loops seamlessly.
+  new T.AnimationClip("Listening", 3.2, [
+    quatCycle("Head", 3.2, 16, (p) => [
+      -0.03 + 0.012 * Math.sin(TAU * p),
+      0.2 + 0.025 * Math.sin(TAU * p + 1),
+      0.09 + 0.014 * Math.sin(TAU * p),
+    ]),
+    ...["EarL", "EarR"].map((n, i) =>
+      vecCycle(n, "position", 3.2, 16, (p) =>
+        raise(earRest[n], 0.035 + 0.006 * Math.sin(TAU * p + i * 1.3)),
+      ),
+    ),
+    vecCycle("Torso", "scale", 3.2, 16, (p) => [
+      1,
+      1 + 0.006 * Math.sin(TAU * p),
+      1,
+    ]),
+  ]),
+  // An answer has arrived: free arm opens outward, notebook lifts and turns
+  // toward the viewer, then a gentle drift. Played once and held on the last key
+  // (the component clamps it), so nothing snaps back.
+  new T.AnimationClip("Presenting", 4.6, [
+    quat(
+      "Head",
+      [0, 0.8, 1.8, 3.2, 4.6],
+      [
+        [0, 0, 0],
+        [-0.03, 0.16, 0.03],
+        [-0.01, 0.18, 0.02],
+        [-0.04, 0.15, 0.04],
+        [-0.02, 0.17, 0.03],
+      ],
+    ),
+    quat(
+      "FreeArm",
+      [0, 0.8, 1.8, 3.2, 4.6],
+      [
+        [0, 0, 0],
+        [-0.5, 0, 0.85],
+        [-0.44, 0, 0.95],
+        [-0.52, 0, 0.82],
+        [-0.48, 0, 0.88],
+      ],
+    ),
+    quat(
+      "BookArm",
+      [0, 0.8, 1.8, 3.2, 4.6],
+      [
+        [0, 0, 0],
+        [-0.34, 0, 0.08],
+        [-0.3, 0, 0.07],
+        [-0.35, 0, 0.09],
+        [-0.32, 0, 0.08],
+      ],
+    ),
+    // FieldNotebook rests at rotation (-0.21, -0.14, -0.31), position
+    // notebookRest.position; both tracks start from that rest transform.
+    quat(
+      "FieldNotebook",
+      [0, 0.8, 1.8, 3.2, 4.6],
+      [
+        [-0.21, -0.14, -0.31],
+        [-0.32, 0.08, -0.22],
+        [-0.3, 0.12, -0.2],
+        [-0.34, 0.06, -0.23],
+        [-0.31, 0.1, -0.21],
+      ],
+    ),
+    vec(
+      "FieldNotebook",
+      "position",
+      [0, 0.8, 1.8, 3.2, 4.6],
+      [
+        notebookRest.position,
+        lift(notebookRest.position, 0.06),
+        lift(notebookRest.position, 0.07),
+        lift(notebookRest.position, 0.05),
+        lift(notebookRest.position, 0.06),
+      ],
+    ),
+    ...["EarL", "EarR"].map((n) =>
+      vec(
+        n,
+        "position",
+        [0, 0.8, 4.6],
+        [earRest[n], raise(earRest[n], 0.025), raise(earRest[n], 0.025)],
+      ),
+    ),
+  ]),
+  // Something needs attention: quick lift (0.35 s) with one small overshoot,
+  // then a held upright stance. Played once and held (clamped by the component).
+  new T.AnimationClip("Alert", 2.8, [
+    quat(
+      "Head",
+      [0, 0.35, 0.7, 2.8],
+      [
+        [0, 0, 0],
+        [-0.16, 0.14, 0.02],
+        [-0.11, 0.1, 0.01],
+        [-0.11, 0.1, 0.01],
+      ],
+    ),
+    vec(
+      "Torso",
+      "scale",
+      [0, 0.35, 0.7, 2.8],
+      [
+        [1, 1, 1],
+        [0.985, 1.045, 0.985],
+        [0.99, 1.028, 0.99],
+        [0.99, 1.028, 0.99],
+      ],
+    ),
+    ...["EarL", "EarR"].map((n) =>
+      vec(
+        n,
+        "position",
+        [0, 0.35, 0.7, 2.8],
+        [
+          earRest[n],
+          raise(earRest[n], 0.07),
+          raise(earRest[n], 0.055),
+          raise(earRest[n], 0.055),
+        ],
+      ),
+    ),
+    quat(
+      "BookArm",
+      [0, 0.35, 0.7, 2.8],
+      [
+        [0, 0, 0],
+        [-0.38, 0, 0.12],
+        [-0.3, 0, 0.1],
+        [-0.3, 0, 0.1],
+      ],
+    ),
+    quat(
+      "Tail",
+      [0, 0.35, 0.7, 2.8],
+      [
+        [0, 0, 0],
+        [0.4, 0, 0],
+        [0.32, 0, 0],
+        [0.32, 0, 0],
+      ],
+    ),
+  ]),
+  // Nothing has happened for a while: settled lower, head down, ears relaxed,
+  // slow breathing. Loops seamlessly.
+  new T.AnimationClip("Resting", 6.4, [
+    vecCycle("Torso", "scale", 6.4, 16, (p) => [
+      1.012 - 0.004 * Math.sin(TAU * p),
+      0.962 + 0.014 * Math.sin(TAU * p),
+      1.012 - 0.004 * Math.sin(TAU * p),
+    ]),
+    quatCycle("Head", 6.4, 16, (p) => [
+      0.15 + 0.02 * Math.sin(TAU * p),
+      -0.05,
+      0.035,
+    ]),
+    ...["EarL", "EarR"].flatMap((n) => [
+      vec(
+        n,
+        "position",
+        [0, 6.4],
+        [raise(earRest[n], -0.03), raise(earRest[n], -0.03)],
+      ),
+      quat(
+        n,
+        [0, 6.4],
+        [
+          [0, 0, -earSide[n] * 0.2],
+          [0, 0, -earSide[n] * 0.2],
+        ],
+      ),
+    ]),
+    quatCycle("Tail", 6.4, 16, (p) => [0, 0.06 * Math.sin(TAU * p), 0]),
   ]),
 ];
 const encoded = await new GLTFExporter().parseAsync(scene, {

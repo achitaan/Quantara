@@ -105,6 +105,18 @@
   height: 100%;
   object-fit: contain;
 }
+/* Navigation-bar size: the 3D view frames head and shoulders itself; the
+   portrait fallback is a full-body image, so crop it to the same region. */
+.marmot-view.nav {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  overflow: hidden;
+}
+.marmot-view.nav img {
+  transform: scale(1.56);
+  transform-origin: 50% 0;
+}
 .ground-shadow {
   position: absolute;
   width: 47%;
