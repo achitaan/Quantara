@@ -150,7 +150,7 @@ class Portfolio(Schema):
 
 class SettingsInput(Schema):
     watchlist: list[Symbol] = Field(default_factory=list, max_length=30)
-    theme: Literal["light", "dark"] = "dark"
+    theme: Literal["light", "dark"] = "light"
 
 
 class Optimize(Schema):

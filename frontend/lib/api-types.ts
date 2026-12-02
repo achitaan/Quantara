@@ -126,6 +126,92 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/companion/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Companion Settings */
+        get: operations["companion_settings_api_v1_companion_settings_get"];
+        /** Update Companion Settings */
+        put: operations["update_companion_settings_api_v1_companion_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/companion/routines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Routine List */
+        get: operations["routine_list_api_v1_companion_routines_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/companion/routines/{routine_id}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run Routine */
+        post: operations["run_routine_api_v1_companion_routines__routine_id__run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/companion/inbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Inbox */
+        get: operations["inbox_api_v1_companion_inbox_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/companion/inbox/seen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Inbox Seen */
+        post: operations["inbox_seen_api_v1_companion_inbox_seen_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/companion/evidence/{kind}/{identifier}": {
         parameters: {
             query?: never;
@@ -1231,6 +1317,33 @@ export interface components {
             /** File */
             file: string;
         };
+        /** CashFlow */
+        CashFlow: {
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Days Ahead
+             * @default 7
+             */
+            days_ahead: number;
+            /**
+             * Starting Balance
+             * @default 0
+             */
+            starting_balance: number;
+        };
+        /** CashFlowUpdate */
+        CashFlowUpdate: {
+            /** Enabled */
+            enabled?: boolean;
+            /** Days Ahead */
+            days_ahead?: number;
+            /** Starting Balance */
+            starting_balance?: number;
+        };
         /** CashTransaction */
         CashTransaction: {
             /** External Id */
@@ -1311,6 +1424,86 @@ export interface components {
              */
             show_reflection: boolean;
         };
+        /** ClosingBrief */
+        ClosingBrief: {
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+        };
+        /** ClosingBriefUpdate */
+        ClosingBriefUpdate: {
+            /** Enabled */
+            enabled?: boolean;
+        };
+        /**
+         * CompanionSettings
+         * @description How and when the companion reaches out on its own.
+         *
+         *     Quiet hours, the time zone, weekdays-only and every routine's time apply to the
+         *     companion's own routines (briefs, portfolio checks, cash-flow notices, reviews and
+         *     follow-ups). A routine that falls due inside quiet hours is delivered at the first
+         *     scheduler tick after they end. Price-watch alerts are market events and carry their
+         *     own observation timestamps: they are never delayed, filtered or re-timed by these
+         *     settings, only by each watch's own switch.
+         *
+         *     `proactivity` is always derived from the routines' enabled flags: a named level
+         *     means exactly that preset is on; any other combination reads `custom`.
+         */
+        CompanionSettings: {
+            /**
+             * Proactivity
+             * @default balanced
+             * @enum {string}
+             */
+            proactivity: "quiet" | "balanced" | "engaged" | "custom";
+            /**
+             * Tone
+             * @default brief
+             * @enum {string}
+             */
+            tone: "brief" | "detailed";
+            /**
+             * Timezone
+             * @description IANA time zone name, for example America/Toronto.
+             * @default America/Toronto
+             */
+            timezone: string;
+            /** @description Window in the account's time zone, which may wrap past midnight. It does not apply to price-watch alerts. */
+            quiet_hours?: components["schemas"]["QuietHours"];
+            /**
+             * Weekdays Only
+             * @default false
+             */
+            weekdays_only: boolean;
+            routines?: components["schemas"]["RoutineSettings"];
+        };
+        /**
+         * CompanionSettingsUpdate
+         * @description Partial update. Omitted fields keep their saved value.
+         *
+         *     Sending a named `proactivity` first applies that preset's enabled flags, then any
+         *     explicit routine toggles in the same request. `custom` leaves the flags unchanged.
+         */
+        CompanionSettingsUpdate: {
+            /**
+             * Proactivity
+             * @enum {string}
+             */
+            proactivity?: "quiet" | "balanced" | "engaged" | "custom";
+            /**
+             * Tone
+             * @enum {string}
+             */
+            tone?: "brief" | "detailed";
+            /** Timezone */
+            timezone?: string;
+            quiet_hours?: components["schemas"]["QuietHoursUpdate"];
+            /** Weekdays Only */
+            weekdays_only?: boolean;
+            routines?: components["schemas"]["RoutineSettingsUpdate"];
+        };
         /** CorporateAction */
         CorporateAction: {
             /**
@@ -1390,6 +1583,26 @@ export interface components {
              */
             page: number;
         };
+        /** FollowUp */
+        FollowUp: {
+            /**
+             * Enabled
+             * @default false
+             */
+            enabled: boolean;
+            /**
+             * After Days
+             * @default 2
+             */
+            after_days: number;
+        };
+        /** FollowUpUpdate */
+        FollowUpUpdate: {
+            /** Enabled */
+            enabled?: boolean;
+            /** After Days */
+            after_days?: number;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -1401,6 +1614,21 @@ export interface components {
             entries: components["schemas"]["Message"][];
             /** Before */
             before: number | null;
+        };
+        /**
+         * Inbox
+         * @description Proactive entries (routine posts, price alerts and briefs) after the last seen one.
+         */
+        Inbox: {
+            /** Unseen Count */
+            unseen_count: number;
+            /** Last Seen Id */
+            last_seen_id?: number | null;
+            /**
+             * Entries
+             * @description The most recent unseen proactive entries, newest first (at most five).
+             */
+            entries: components["schemas"]["Message"][];
         };
         /** JobView */
         JobView: {
@@ -1513,6 +1741,26 @@ export interface components {
             meta: {
                 [key: string]: unknown;
             };
+        };
+        /** MorningBrief */
+        MorningBrief: {
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Time
+             * @default 08:30
+             */
+            time: string;
+        };
+        /** MorningBriefUpdate */
+        MorningBriefUpdate: {
+            /** Enabled */
+            enabled?: boolean;
+            /** Time */
+            time?: string;
         };
         /** NewsFetch */
         NewsFetch: {
@@ -1683,6 +1931,33 @@ export interface components {
             /** Transactions */
             transactions?: components["schemas"]["Transaction"][];
         };
+        /** PortfolioCheck */
+        PortfolioCheck: {
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Concentration Limit Percent
+             * @default 35
+             */
+            concentration_limit_percent: number;
+            /**
+             * Report Changes
+             * @default true
+             */
+            report_changes: boolean;
+        };
+        /** PortfolioCheckUpdate */
+        PortfolioCheckUpdate: {
+            /** Enabled */
+            enabled?: boolean;
+            /** Concentration Limit Percent */
+            concentration_limit_percent?: number;
+            /** Report Changes */
+            report_changes?: boolean;
+        };
         /** PortfolioView */
         PortfolioView: {
             /** Name */
@@ -1706,6 +1981,33 @@ export interface components {
             /** Value */
             value: string;
         };
+        /** QuietHours */
+        QuietHours: {
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Start
+             * @default 22:00
+             */
+            start: string;
+            /**
+             * End
+             * @default 07:00
+             */
+            end: string;
+        };
+        /** QuietHoursUpdate */
+        QuietHoursUpdate: {
+            /** Enabled */
+            enabled?: boolean;
+            /** Start */
+            start?: string;
+            /** End */
+            end?: string;
+        };
         /** RiskRequest */
         RiskRequest: {
             /** Dataset Id */
@@ -1728,6 +2030,79 @@ export interface components {
             shocks?: {
                 [key: string]: number;
             };
+        };
+        /** RoutineInfo */
+        RoutineInfo: {
+            /**
+             * Id
+             * @enum {string}
+             */
+            id: "morning_brief" | "closing_brief" | "portfolio_check" | "cash_flow" | "weekly_review" | "follow_up";
+            /** Title */
+            title: string;
+            /** Description */
+            description: string;
+            /** Enabled */
+            enabled: boolean;
+            /** Schedule */
+            schedule: string;
+            /** Last Run At */
+            last_run_at?: string | null;
+            /**
+             * Next Due At
+             * @description Null for routines that only post when a condition holds, and when disabled.
+             */
+            next_due_at?: string | null;
+            last_result?: components["schemas"]["RoutineResult"] | null;
+        };
+        /** RoutineResult */
+        RoutineResult: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "posted" | "nothing_to_report" | "could_not_run";
+            /** Message */
+            message: string;
+            /** At */
+            at: string;
+            /** Entry Id */
+            entry_id?: number | null;
+        };
+        /** RoutineRun */
+        RoutineRun: {
+            /**
+             * Routine
+             * @enum {string}
+             */
+            routine: "morning_brief" | "closing_brief" | "portfolio_check" | "cash_flow" | "weekly_review" | "follow_up";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "posted" | "nothing_to_report" | "could_not_run";
+            /** Message */
+            message: string;
+            /** @description The timeline entry this run posted; null when there was nothing to report. */
+            entry?: components["schemas"]["Message"] | null;
+        };
+        /** RoutineSettings */
+        RoutineSettings: {
+            morning_brief?: components["schemas"]["MorningBrief"];
+            closing_brief?: components["schemas"]["ClosingBrief"];
+            portfolio_check?: components["schemas"]["PortfolioCheck"];
+            cash_flow?: components["schemas"]["CashFlow"];
+            weekly_review?: components["schemas"]["WeeklyReview"];
+            follow_up?: components["schemas"]["FollowUp"];
+        };
+        /** RoutineSettingsUpdate */
+        RoutineSettingsUpdate: {
+            morning_brief?: components["schemas"]["MorningBriefUpdate"];
+            closing_brief?: components["schemas"]["ClosingBriefUpdate"];
+            portfolio_check?: components["schemas"]["PortfolioCheckUpdate"];
+            cash_flow?: components["schemas"]["CashFlowUpdate"];
+            weekly_review?: components["schemas"]["WeeklyReviewUpdate"];
+            follow_up?: components["schemas"]["FollowUpUpdate"];
         };
         /** SavedPreference */
         SavedPreference: {
@@ -1762,6 +2137,11 @@ export interface components {
             /** Observed At */
             observed_at?: string | null;
         };
+        /** Seen */
+        Seen: {
+            /** Entry Id */
+            entry_id: number;
+        };
         /** Selection */
         Selection: {
             /** Portfolio Id */
@@ -1780,7 +2160,7 @@ export interface components {
             watchlist?: string[];
             /**
              * Theme
-             * @default dark
+             * @default light
              * @enum {string}
              */
             theme: "light" | "dark";
@@ -2100,6 +2480,37 @@ export interface components {
              */
             enabled: boolean;
         };
+        /** WeeklyReview */
+        WeeklyReview: {
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Weekday
+             * @default friday
+             * @enum {string}
+             */
+            weekday: "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday";
+            /**
+             * Time
+             * @default 17:00
+             */
+            time: string;
+        };
+        /** WeeklyReviewUpdate */
+        WeeklyReviewUpdate: {
+            /** Enabled */
+            enabled?: boolean;
+            /**
+             * Weekday
+             * @enum {string}
+             */
+            weekday?: "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday";
+            /** Time */
+            time?: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -2387,6 +2798,163 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SavedWatch"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    companion_settings_api_v1_companion_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanionSettings"];
+                };
+            };
+        };
+    };
+    update_companion_settings_api_v1_companion_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompanionSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanionSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    routine_list_api_v1_companion_routines_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoutineInfo"][];
+                };
+            };
+        };
+    };
+    run_routine_api_v1_companion_routines__routine_id__run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                routine_id: "morning_brief" | "closing_brief" | "portfolio_check" | "cash_flow" | "weekly_review" | "follow_up";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoutineRun"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    inbox_api_v1_companion_inbox_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Inbox"];
+                };
+            };
+        };
+    };
+    inbox_seen_api_v1_companion_inbox_seen_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Seen"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Inbox"];
                 };
             };
             /** @description Validation Error */

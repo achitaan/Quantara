@@ -176,6 +176,11 @@ class Store:
         ).hex()
         if not hmac.compare_digest(digest, user["digest"]):
             raise ValueError("Invalid credentials")
+        return self.start_session(username)
+
+    def start_session(self, username):
+        """Open a 24-hour session for an existing account. Callers decide who may ask."""
+        self.get("user", "user:" + username, "system")
         token = secrets.token_urlsafe(32)
         self.create(
             "session",

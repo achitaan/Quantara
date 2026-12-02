@@ -113,6 +113,39 @@ def predict_model(train, days, method):
     raise ValueError("Unknown forecast method")
 
 
+def recurring_payments(transactions):
+    """Categories repeating on a steady period with a steady amount, from recorded history."""
+    categories = defaultdict(list)
+    for t in transactions:
+        categories[t.category].append(t)
+    recurring = []
+    for category, tx in categories.items():
+        tx.sort(key=lambda t: t.timestamp)
+        if len(tx) < 3:
+            continue
+        gaps = np.array([(b.timestamp - a.timestamp).days for a, b in zip(tx, tx[1:])])
+        amounts = np.array([t.amount for t in tx])
+        period = float(np.median(gaps))
+        if (
+            period > 0
+            and np.median(np.abs(gaps - period)) <= 3
+            and np.std(amounts) < max(1, abs(amounts.mean()) * 0.2)
+        ):
+            recurring.append(
+                {
+                    "category": category,
+                    "period_days": period,
+                    "amount": float(np.median(amounts)),
+                    "next_date": (
+                        pd.Timestamp(tx[-1].timestamp) + pd.Timedelta(days=period)
+                    )
+                    .date()
+                    .isoformat(),
+                }
+            )
+    return recurring
+
+
 def forecast(request, progress=lambda *_: None):
     series = daily_transactions(request)
     if len(series) < 14:
@@ -153,34 +186,7 @@ def forecast(request, progress=lambda *_: None):
                 "shortfall": low[i] < request.threshold,
             }
         )
-    categories = defaultdict(list)
-    for t in request.transactions:
-        categories[t.category].append(t)
-    recurring = []
-    for category, tx in categories.items():
-        tx.sort(key=lambda t: t.timestamp)
-        if len(tx) < 3:
-            continue
-        gaps = np.array([(b.timestamp - a.timestamp).days for a, b in zip(tx, tx[1:])])
-        amounts = np.array([t.amount for t in tx])
-        period = float(np.median(gaps))
-        if (
-            period > 0
-            and np.median(np.abs(gaps - period)) <= 3
-            and np.std(amounts) < max(1, abs(amounts.mean()) * 0.2)
-        ):
-            recurring.append(
-                {
-                    "category": category,
-                    "period_days": period,
-                    "amount": float(np.median(amounts)),
-                    "next_date": (
-                        pd.Timestamp(tx[-1].timestamp) + pd.Timedelta(days=period)
-                    )
-                    .date()
-                    .isoformat(),
-                }
-            )
+    recurring = recurring_payments(request.transactions)
     progress(1, "Forecast complete")
     return {
         "method": request.method,

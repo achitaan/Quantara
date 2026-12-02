@@ -5,8 +5,11 @@ from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import io
 import csv
+import ipaddress
 import json
+import os
 from time import monotonic
+from urllib.parse import urlsplit
 
 from fastapi import (
     Depends,
@@ -61,6 +64,7 @@ from .schemas import (
 from .service import Services, payload
 from .serialization import clean
 
+SIGNED_OUT = "signed-out"
 
 def create_app(settings=None, store=None):
     settings = settings or Settings()
@@ -134,6 +138,48 @@ def create_app(settings=None, store=None):
 
     limits = defaultdict(list)
 
+    def auto_sign_in(request: Request, response: Response):
+        """Opt-in local sign-in for the one configured account (AUTO_LOGIN=true).
+
+        Refused unless every check passes; any refusal is the normal 401. The peer address
+        is what the API sees: a reverse proxy on this machine (such as the Next.js one)
+        looks like loopback for every visitor, so this is only safe when nothing but this
+        machine can reach the frontend and the API.
+        """
+        refuse = HTTPException(401, "Sign in to Quantara")
+        if request.cookies.get("quantara_session") == SIGNED_OUT:
+            raise refuse
+        host = request.client.host if request.client else ""
+        try:
+            local = ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            local = False
+        names = ("localhost", "127.0.0.1", "::1")
+        served_as = urlsplit("//" + request.headers.get("host", "")).hostname
+        origin = request.headers.get("origin")
+        forwarded = any(
+            request.headers.get(h) for h in ("forwarded", "x-forwarded-for", "x-real-ip")
+        )
+        if not local or forwarded or served_as not in names:
+            raise refuse
+        if origin and origin not in settings.origins:
+            raise refuse
+        username = os.getenv("TEAM_USERNAME", "demo" if settings.demo_mode else "")
+        try:
+            token = store.start_session(username)
+        except KeyError:
+            raise refuse from None  # only the account that already exists is ever used
+        response.set_cookie(
+            "quantara_session",
+            token,
+            httponly=True,
+            secure=settings.cookie_secure,
+            samesite="strict",
+            max_age=86400,
+            path="/",
+        )
+        return username
+
     companion.install(app, store, jobs, owner)
 
     @app.post("/api/v1/auth/login")
@@ -162,7 +208,13 @@ def create_app(settings=None, store=None):
         return {"username": body.username}
 
     @app.get("/api/v1/auth/me")
-    def me(user=Depends(owner)):
+    def me(request: Request, response: Response):
+        try:
+            user = owner(request)
+        except HTTPException as exc:
+            if exc.status_code != 401 or not settings.auto_login:
+                raise
+            user = auto_sign_in(request, response)
         return {"username": user, "demo": settings.demo_mode}
 
     @app.post("/api/v1/auth/logout")
@@ -172,7 +224,19 @@ def create_app(settings=None, store=None):
             store.delete(
                 "session", "session:" + sha256(token.encode()).hexdigest(), "system"
             )
-        response.delete_cookie("quantara_session", path="/")
+        if settings.auto_login:
+            # Remember the sign-out for this browser session, so auto sign-in does not undo it.
+            # A normal login replaces this value; closing the browser forgets it.
+            response.set_cookie(
+                "quantara_session",
+                SIGNED_OUT,
+                httponly=True,
+                secure=settings.cookie_secure,
+                samesite="strict",
+                path="/",
+            )
+        else:
+            response.delete_cookie("quantara_session", path="/")
         return {"signed_out": True}
 
     @app.get("/health")
@@ -639,14 +703,18 @@ def create_app(settings=None, store=None):
         try:
             return store.get("settings", "settings:" + user, user)
         except KeyError:
-            return {"watchlist": [], "theme": "dark"}
+            return {"watchlist": [], "theme": "light"}
 
     @app.put("/api/v1/settings")
     def set_preferences(body: SettingsInput, user=Depends(owner)):
         ident = "settings:" + user
         try:
             with store.edit("settings", ident, user) as saved:
-                saved.update(body.model_dump())
+                values = body.model_dump()
+                if "theme" not in body.model_fields_set:
+                    # The default applies to accounts that never chose; a saved choice is kept.
+                    values.pop("theme")
+                saved.update(values)
         except KeyError:
             store.create("settings", user, body.model_dump(), ident)
         return preferences(user)

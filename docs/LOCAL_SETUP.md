@@ -53,6 +53,12 @@ For later Python commands in this guide, replace `.\.venv\Scripts\python.exe` wi
 
 Restart the API and sign in with the new password from `.env`. Rotation revokes existing sessions. It does not change the password of an already initialized PostgreSQL role; that requires a separate database password change. Keep `.env` private and do not delete `runtime/` to recover a login, because it contains saved research data.
 
+### Skip the sign-in screen (single-user local only)
+
+Set `AUTO_LOGIN=true` in the root `.env` and restart the API. The frontend's first `auth/me` call then signs a local browser in as the existing `TEAM_USERNAME` account; no account is created. The default is `false`, which keeps the sign-in screen.
+
+Only enable this when you are the only person who can reach the machine's ports. The API decides "local" from the connection it receives, and the frontend's `/api` proxy connects from this machine for every visitor, so anyone who can open the frontend would be signed in as you. Keep the API (`--host 127.0.0.1`) and the frontend bound to loopback, never enable it on a shared computer, a LAN-exposed port, a container or a deployment, and leave it `false` in team configurations. Requests that carry forwarding headers, a non-local `Host` or a foreign `Origin` are never signed in automatically, and every other route still requires the session. Signing out stops automatic sign-in until you sign in again or restart the browser.
+
 ## Local Qwen through Ollama
 
 The default is Ollama with `qwen3.5:4b`. Calculations and simulations remain available when the language model is offline. Local mode rejects cloud model tags and nonlocal Ollama hosts and has no automatic hosted fallback.

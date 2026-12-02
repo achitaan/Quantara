@@ -5,7 +5,7 @@ import logging
 import os
 from threading import Event, Thread
 
-from . import market, news, timeline
+from . import market, news, routines, timeline
 from .schemas import MarketFetch
 from .db import Record
 
@@ -178,15 +178,15 @@ def evaluate(store, owner, watch, day, opening, closing, end):
             )
 
 
-def closing_brief(store, owner, day, closing):
-    stamp = day.date().isoformat()
+def closing_content(store, owner, stamp, closing, tone="detailed"):
+    """The closing brief's text and metadata for one session, or None without watches."""
     watched = [
         w
         for w in store.list("watch", owner)
         if w["enabled"] and datetime.fromisoformat(w["started_at"]) < closing
     ]
     if not watched:
-        return
+        return None
     lines, articles = [], []
     for w in watched:
         if w.get("closed_session") == stamp:
@@ -196,66 +196,126 @@ def closing_brief(store, owner, day, closing):
             articles.extend(w.get("close_news", []))
         else:
             lines.append(f"- {w['symbol']} · {w['status']}")
+    if tone == "brief" and len(lines) > 5:
+        lines[5:] = [f"- …and {len(lines) - 5} more watches."]
     if any(w.get("news_note") for w in watched):
         lines.append("News coverage was unavailable for one or more watches.")
-    with store.lock, store.sessions.begin() as session:
-        timeline.append(
-            session,
-            owner,
-            "brief:" + stamp,
-            "brief",
-            f"Closing brief · {stamp}\n\n" + "\n".join(lines),
+    return f"Closing brief · {stamp}\n\n" + "\n".join(lines), {
+        "observed_at": closing.isoformat(),
+        "source": "Yahoo Finance",
+        "news": articles[:8],
+        "routine": "closing_brief",
+        "as_of": closing.isoformat(),
+        "period": stamp,
+        "sources": [
             {
-                "observed_at": closing.isoformat(),
-                "source": "Yahoo Finance",
-                "news": articles[:8],
-            },
-        )
+                "name": "Yahoo Finance",
+                "as_of": closing.isoformat(),
+                "detail": "Completed five-minute bars from the regular session.",
+            }
+        ],
+        "tone": tone,
+    }
+
+
+def closing_brief(store, owner, day, closing, at=None):
+    at = at or datetime.now(timezone.utc)
+    settings, allowed = routines.closing_allowed(store, owner, closing, at)
+    if not allowed:
+        # Disabled, inside quiet hours or too stale: the tick retries until it is allowed or expires.
+        return
+    stamp = day.date().isoformat()
+    built = closing_content(store, owner, stamp, closing, settings.tone)
+    if not built:
+        return
+    content, meta = built
+    with store.lock, store.sessions.begin() as session:
+        posted = timeline.append(session, owner, "brief:" + stamp, "brief", content, meta)
+    if posted:
+        routines.note_closing(store, owner, stamp, at)
+
+
+def manual_closing_brief(store, owner, settings, at):
+    """Run now: the brief for the latest session any enabled watch has closed."""
+    sessions = [
+        w["closed_session"]
+        for w in store.list("watch", owner)
+        if w["enabled"] and w.get("closed_session")
+    ]
+    if not sessions:
+        return {
+            "status": "nothing_to_report",
+            "message": "No enabled price watch has observed a market close yet.",
+        }, None
+    stamp = max(sessions)
+    closing = market.calendar().session_close(stamp).to_pydatetime()
+    built = closing_content(store, owner, stamp, closing, settings.tone)
+    if not built:
+        return {"status": "nothing_to_report", "message": "No price watches were active for that session."}, None
+    content, meta = built
+    meta["manual"] = True
+    draft = routines.Draft("", "brief", content, meta)
+    draft.key = routines.manual_key("closing_brief", draft, at)
+    entry = routines.post(store, owner, draft, at)
+    return {"status": "posted", "message": f"Posted the closing brief for {stamp}."}, entry
+
+
+def watch_user(store, owner, at):
+    watches = [w for w in store.list("watch", owner) if w["enabled"]]
+    if not watches:
+        return
+    timeline.import_history(store, owner)
+    # A restart between committing a close and delivering its brief is recoverable.
+    completed = {w["closed_session"] for w in watches if w.get("closed_session")}
+    cal = market.calendar()
+    for key in sorted(completed):
+        if all(
+            w.get("closed_session", "") >= key
+            or datetime.fromisoformat(w["started_at"])
+            >= cal.session_close(key).to_pydatetime()
+            for w in watches
+        ):
+            closing_brief(
+                store,
+                owner,
+                cal.date_to_session(key),
+                cal.session_close(key).to_pydatetime(),
+                at,
+            )
+    due = {}
+    for w in watches:
+        for day, opening, closing, end in sessions_due(w, at):
+            due.setdefault(day, []).append((w, opening, closing, end))
+    for day, batch in sorted(due.items()):
+        for w, opening, closing, end in batch:
+            try:
+                evaluate(store, owner, w, day, opening, closing, end)
+            except Exception as exc:
+                log.warning(
+                    "Market observation unavailable for %s (%s)",
+                    w["symbol"],
+                    type(exc).__name__,
+                )
+                with store.edit("watch", w["id"], owner) as saved:
+                    if saved["revision"] == w["revision"]:
+                        saved["status"] = "Price feed stale or unavailable"
+        if end == closing:
+            closing_brief(store, owner, day, closing, at)
 
 
 def tick(store, at=None):
+    """One scheduler pass: price watches first, then the companion's routines.
+
+    An account or routine that fails is logged and skipped so the others still run.
+    """
     at = at or datetime.now(timezone.utc)
     for user in store.list("user", "system"):
         owner = user["username"]
-        watches = [w for w in store.list("watch", owner) if w["enabled"]]
-        if not watches:
-            continue
-        timeline.import_history(store, owner)
-        # A restart between committing a close and delivering its brief is recoverable.
-        completed = {w["closed_session"] for w in watches if w.get("closed_session")}
-        cal = market.calendar()
-        for key in sorted(completed):
-            if all(
-                w.get("closed_session", "") >= key
-                or datetime.fromisoformat(w["started_at"])
-                >= cal.session_close(key).to_pydatetime()
-                for w in watches
-            ):
-                closing_brief(
-                    store,
-                    owner,
-                    cal.date_to_session(key),
-                    cal.session_close(key).to_pydatetime(),
-                )
-        due = {}
-        for w in watches:
-            for day, opening, closing, end in sessions_due(w, at):
-                due.setdefault(day, []).append((w, opening, closing, end))
-        for day, batch in sorted(due.items()):
-            for w, opening, closing, end in batch:
-                try:
-                    evaluate(store, owner, w, day, opening, closing, end)
-                except Exception as exc:
-                    log.warning(
-                        "Market observation unavailable for %s (%s)",
-                        w["symbol"],
-                        type(exc).__name__,
-                    )
-                    with store.edit("watch", w["id"], owner) as saved:
-                        if saved["revision"] == w["revision"]:
-                            saved["status"] = "Price feed stale or unavailable"
-            if end == closing:
-                closing_brief(store, owner, day, closing)
+        try:
+            watch_user(store, owner, at)
+        except Exception:
+            log.exception("Market watch pass failed for one account")
+    routines.tick(store, at)
 
 
 def start_native(store):

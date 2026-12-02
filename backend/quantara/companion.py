@@ -6,8 +6,9 @@ from uuid import uuid4
 from fastapi import Depends, Query
 from pydantic import ConfigDict, Field
 
-from . import timeline
+from . import routine_settings, routines, timeline
 from .db import now
+from .routine_settings import CompanionSettings, CompanionSettingsUpdate
 from .schemas import Chat, JobView, Schema, Symbol
 
 
@@ -56,6 +57,62 @@ class SavedWatch(Watch):
     id: str
     status: str
     observed_at: str | None = None
+
+
+RoutineId = Literal[
+    "morning_brief",
+    "closing_brief",
+    "portfolio_check",
+    "cash_flow",
+    "weekly_review",
+    "follow_up",
+]
+RunStatus = Literal["posted", "nothing_to_report", "could_not_run"]
+
+
+class RoutineResult(Schema):
+    status: RunStatus
+    message: str
+    at: str
+    entry_id: int | None = None
+
+
+class RoutineInfo(Schema):
+    id: RoutineId
+    title: str
+    description: str
+    enabled: bool
+    schedule: str
+    last_run_at: str | None = None
+    next_due_at: str | None = Field(
+        default=None,
+        description="Null for routines that only post when a condition holds, and when disabled.",
+    )
+    last_result: RoutineResult | None = None
+
+
+class RoutineRun(Schema):
+    routine: RoutineId
+    status: RunStatus
+    message: str
+    entry: Message | None = Field(
+        default=None,
+        description="The timeline entry this run posted; null when there was nothing to report.",
+    )
+
+
+class Inbox(Schema):
+    """Proactive entries (routine posts, price alerts and briefs) after the last seen one."""
+
+    unseen_count: int
+    last_seen_id: int | None = None
+    entries: list[Message] = Field(
+        description="The most recent unseen proactive entries, newest first (at most five)."
+    )
+
+
+class Seen(Schema):
+    entry_id: int = Field(ge=1)
 
 
 def install(app, store, jobs, owner):
@@ -175,6 +232,32 @@ def install(app, store, jobs, owner):
                 started_at=now(),
             )
         return store.get("watch", identifier, user)
+
+    @app.get("/api/v1/companion/settings", response_model=CompanionSettings)
+    def companion_settings(user=Depends(owner)):
+        return routine_settings.load(store, user)
+
+    @app.put("/api/v1/companion/settings", response_model=CompanionSettings)
+    def update_companion_settings(body: CompanionSettingsUpdate, user=Depends(owner)):
+        return routine_settings.update(
+            store, user, body.model_dump(exclude_unset=True)
+        )
+
+    @app.get("/api/v1/companion/routines", response_model=list[RoutineInfo])
+    def routine_list(user=Depends(owner)):
+        return routines.listing(store, user)
+
+    @app.post("/api/v1/companion/routines/{routine_id}/run", response_model=RoutineRun)
+    def run_routine(routine_id: RoutineId, user=Depends(owner)):
+        return routines.run_now(store, user, routine_id)
+
+    @app.get("/api/v1/companion/inbox", response_model=Inbox)
+    def inbox(user=Depends(owner)):
+        return routines.inbox(store, user)
+
+    @app.post("/api/v1/companion/inbox/seen", response_model=Inbox)
+    def inbox_seen(body: Seen, user=Depends(owner)):
+        return routines.mark_seen(store, user, body.entry_id)
 
     @app.get("/api/v1/companion/evidence/{kind}/{identifier}")
     def evidence(

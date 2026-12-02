@@ -26,6 +26,8 @@ class Settings:
     task_backend: str = os.getenv("TASK_BACKEND", "local")
     redis_url: str = os.getenv("REDIS_URL", "redis://localhost:6379/0")
     cookie_secure: bool = os.getenv("COOKIE_SECURE", "false").lower() == "true"
+    # Opt-in, single-user machines only: signs a loopback client in as TEAM_USERNAME.
+    auto_login: bool = os.getenv("AUTO_LOGIN", "false").lower() == "true"
     origins: tuple[str, ...] = tuple(
         os.getenv(
             "ALLOWED_ORIGINS",

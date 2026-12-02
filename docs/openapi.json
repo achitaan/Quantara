@@ -375,6 +375,185 @@
         }
       }
     },
+    "/api/v1/companion/settings": {
+      "get": {
+        "summary": "Companion Settings",
+        "operationId": "companion_settings_api_v1_companion_settings_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanionSettings"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Update Companion Settings",
+        "operationId": "update_companion_settings_api_v1_companion_settings_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompanionSettingsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanionSettings"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/companion/routines": {
+      "get": {
+        "summary": "Routine List",
+        "operationId": "routine_list_api_v1_companion_routines_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RoutineInfo"
+                  },
+                  "type": "array",
+                  "title": "Response Routine List Api V1 Companion Routines Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/companion/routines/{routine_id}/run": {
+      "post": {
+        "summary": "Run Routine",
+        "operationId": "run_routine_api_v1_companion_routines__routine_id__run_post",
+        "parameters": [
+          {
+            "name": "routine_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "morning_brief",
+                "closing_brief",
+                "portfolio_check",
+                "cash_flow",
+                "weekly_review",
+                "follow_up"
+              ],
+              "type": "string",
+              "title": "Routine Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutineRun"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/companion/inbox": {
+      "get": {
+        "summary": "Inbox",
+        "operationId": "inbox_api_v1_companion_inbox_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Inbox"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/companion/inbox/seen": {
+      "post": {
+        "summary": "Inbox Seen",
+        "operationId": "inbox_seen_api_v1_companion_inbox_seen_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Seen"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Inbox"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/companion/evidence/{kind}/{identifier}": {
       "get": {
         "summary": "Evidence",
@@ -2659,6 +2838,55 @@
         ],
         "title": "Body_transaction_csv_api_v1_portfolios__identifier__csv_post"
       },
+      "CashFlow": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": true
+          },
+          "days_ahead": {
+            "type": "integer",
+            "maximum": 90.0,
+            "minimum": 1.0,
+            "title": "Days Ahead",
+            "default": 7
+          },
+          "starting_balance": {
+            "type": "number",
+            "maximum": 1000000000000.0,
+            "minimum": -1000000000000.0,
+            "title": "Starting Balance",
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CashFlow"
+      },
+      "CashFlowUpdate": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "days_ahead": {
+            "type": "integer",
+            "maximum": 90.0,
+            "minimum": 1.0,
+            "title": "Days Ahead"
+          },
+          "starting_balance": {
+            "type": "number",
+            "maximum": 1000000000000.0,
+            "minimum": -1000000000000.0,
+            "title": "Starting Balance"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CashFlowUpdate"
+      },
       "CashTransaction": {
         "properties": {
           "external_id": {
@@ -2832,6 +3060,117 @@
           "message"
         ],
         "title": "Chat"
+      },
+      "ClosingBrief": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ClosingBrief"
+      },
+      "ClosingBriefUpdate": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ClosingBriefUpdate"
+      },
+      "CompanionSettings": {
+        "properties": {
+          "proactivity": {
+            "type": "string",
+            "enum": [
+              "quiet",
+              "balanced",
+              "engaged",
+              "custom"
+            ],
+            "title": "Proactivity",
+            "default": "balanced"
+          },
+          "tone": {
+            "type": "string",
+            "enum": [
+              "brief",
+              "detailed"
+            ],
+            "title": "Tone",
+            "default": "brief"
+          },
+          "timezone": {
+            "type": "string",
+            "maxLength": 64,
+            "title": "Timezone",
+            "description": "IANA time zone name, for example America/Toronto.",
+            "default": "America/Toronto"
+          },
+          "quiet_hours": {
+            "$ref": "#/components/schemas/QuietHours",
+            "description": "Window in the account's time zone, which may wrap past midnight. It does not apply to price-watch alerts."
+          },
+          "weekdays_only": {
+            "type": "boolean",
+            "title": "Weekdays Only",
+            "default": false
+          },
+          "routines": {
+            "$ref": "#/components/schemas/RoutineSettings"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CompanionSettings",
+        "description": "How and when the companion reaches out on its own.\n\nQuiet hours, the time zone, weekdays-only and every routine's time apply to the\ncompanion's own routines (briefs, portfolio checks, cash-flow notices, reviews and\nfollow-ups). A routine that falls due inside quiet hours is delivered at the first\nscheduler tick after they end. Price-watch alerts are market events and carry their\nown observation timestamps: they are never delayed, filtered or re-timed by these\nsettings, only by each watch's own switch.\n\n`proactivity` is always derived from the routines' enabled flags: a named level\nmeans exactly that preset is on; any other combination reads `custom`."
+      },
+      "CompanionSettingsUpdate": {
+        "properties": {
+          "proactivity": {
+            "type": "string",
+            "enum": [
+              "quiet",
+              "balanced",
+              "engaged",
+              "custom"
+            ],
+            "title": "Proactivity"
+          },
+          "tone": {
+            "type": "string",
+            "enum": [
+              "brief",
+              "detailed"
+            ],
+            "title": "Tone"
+          },
+          "timezone": {
+            "type": "string",
+            "maxLength": 64,
+            "title": "Timezone"
+          },
+          "quiet_hours": {
+            "$ref": "#/components/schemas/QuietHoursUpdate"
+          },
+          "weekdays_only": {
+            "type": "boolean",
+            "title": "Weekdays Only"
+          },
+          "routines": {
+            "$ref": "#/components/schemas/RoutineSettingsUpdate"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CompanionSettingsUpdate",
+        "description": "Partial update. Omitted fields keep their saved value.\n\nSending a named `proactivity` first applies that preset's enabled flags, then any\nexplicit routine toggles in the same request. `custom` leaves the flags unchanged."
       },
       "CorporateAction": {
         "properties": {
@@ -3027,6 +3366,42 @@
         ],
         "title": "DocumentInput"
       },
+      "FollowUp": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": false
+          },
+          "after_days": {
+            "type": "integer",
+            "maximum": 30.0,
+            "minimum": 1.0,
+            "title": "After Days",
+            "default": 2
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "FollowUp"
+      },
+      "FollowUpUpdate": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "after_days": {
+            "type": "integer",
+            "maximum": 30.0,
+            "minimum": 1.0,
+            "title": "After Days"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "FollowUpUpdate"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -3068,6 +3443,41 @@
           "before"
         ],
         "title": "History"
+      },
+      "Inbox": {
+        "properties": {
+          "unseen_count": {
+            "type": "integer",
+            "title": "Unseen Count"
+          },
+          "last_seen_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen Id"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/Message"
+            },
+            "type": "array",
+            "title": "Entries",
+            "description": "The most recent unseen proactive entries, newest first (at most five)."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "unseen_count",
+          "entries"
+        ],
+        "title": "Inbox",
+        "description": "Proactive entries (routine posts, price alerts and briefs) after the last seen one."
       },
       "JobView": {
         "properties": {
@@ -3349,6 +3759,40 @@
           "meta"
         ],
         "title": "Message"
+      },
+      "MorningBrief": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": true
+          },
+          "time": {
+            "type": "string",
+            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+            "title": "Time",
+            "default": "08:30"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "MorningBrief"
+      },
+      "MorningBriefUpdate": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "time": {
+            "type": "string",
+            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+            "title": "Time"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "MorningBriefUpdate"
       },
       "NewsFetch": {
         "properties": {
@@ -3694,6 +4138,51 @@
         ],
         "title": "Portfolio"
       },
+      "PortfolioCheck": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": true
+          },
+          "concentration_limit_percent": {
+            "type": "number",
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Concentration Limit Percent",
+            "default": 35
+          },
+          "report_changes": {
+            "type": "boolean",
+            "title": "Report Changes",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "PortfolioCheck"
+      },
+      "PortfolioCheckUpdate": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "concentration_limit_percent": {
+            "type": "number",
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Concentration Limit Percent"
+          },
+          "report_changes": {
+            "type": "boolean",
+            "title": "Report Changes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "PortfolioCheckUpdate"
+      },
       "PortfolioView": {
         "properties": {
           "name": {
@@ -3759,6 +4248,51 @@
         ],
         "title": "Preference"
       },
+      "QuietHours": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": true
+          },
+          "start": {
+            "type": "string",
+            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+            "title": "Start",
+            "default": "22:00"
+          },
+          "end": {
+            "type": "string",
+            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+            "title": "End",
+            "default": "07:00"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "QuietHours"
+      },
+      "QuietHoursUpdate": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "start": {
+            "type": "string",
+            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+            "title": "Start"
+          },
+          "end": {
+            "type": "string",
+            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+            "title": "End"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "QuietHoursUpdate"
+      },
       "RiskRequest": {
         "properties": {
           "dataset_id": {
@@ -3805,6 +4339,219 @@
           "weights"
         ],
         "title": "RiskRequest"
+      },
+      "RoutineInfo": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "enum": [
+              "morning_brief",
+              "closing_brief",
+              "portfolio_check",
+              "cash_flow",
+              "weekly_review",
+              "follow_up"
+            ],
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "schedule": {
+            "type": "string",
+            "title": "Schedule"
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          },
+          "next_due_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Due At",
+            "description": "Null for routines that only post when a condition holds, and when disabled."
+          },
+          "last_result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RoutineResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "description",
+          "enabled",
+          "schedule"
+        ],
+        "title": "RoutineInfo"
+      },
+      "RoutineResult": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "posted",
+              "nothing_to_report",
+              "could_not_run"
+            ],
+            "title": "Status"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "at": {
+            "type": "string",
+            "title": "At"
+          },
+          "entry_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status",
+          "message",
+          "at"
+        ],
+        "title": "RoutineResult"
+      },
+      "RoutineRun": {
+        "properties": {
+          "routine": {
+            "type": "string",
+            "enum": [
+              "morning_brief",
+              "closing_brief",
+              "portfolio_check",
+              "cash_flow",
+              "weekly_review",
+              "follow_up"
+            ],
+            "title": "Routine"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "posted",
+              "nothing_to_report",
+              "could_not_run"
+            ],
+            "title": "Status"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "entry": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Message"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The timeline entry this run posted; null when there was nothing to report."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "routine",
+          "status",
+          "message"
+        ],
+        "title": "RoutineRun"
+      },
+      "RoutineSettings": {
+        "properties": {
+          "morning_brief": {
+            "$ref": "#/components/schemas/MorningBrief"
+          },
+          "closing_brief": {
+            "$ref": "#/components/schemas/ClosingBrief"
+          },
+          "portfolio_check": {
+            "$ref": "#/components/schemas/PortfolioCheck"
+          },
+          "cash_flow": {
+            "$ref": "#/components/schemas/CashFlow"
+          },
+          "weekly_review": {
+            "$ref": "#/components/schemas/WeeklyReview"
+          },
+          "follow_up": {
+            "$ref": "#/components/schemas/FollowUp"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "RoutineSettings"
+      },
+      "RoutineSettingsUpdate": {
+        "properties": {
+          "morning_brief": {
+            "$ref": "#/components/schemas/MorningBriefUpdate"
+          },
+          "closing_brief": {
+            "$ref": "#/components/schemas/ClosingBriefUpdate"
+          },
+          "portfolio_check": {
+            "$ref": "#/components/schemas/PortfolioCheckUpdate"
+          },
+          "cash_flow": {
+            "$ref": "#/components/schemas/CashFlowUpdate"
+          },
+          "weekly_review": {
+            "$ref": "#/components/schemas/WeeklyReviewUpdate"
+          },
+          "follow_up": {
+            "$ref": "#/components/schemas/FollowUpUpdate"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "RoutineSettingsUpdate"
       },
       "SavedPreference": {
         "properties": {
@@ -3890,6 +4637,21 @@
         ],
         "title": "SavedWatch"
       },
+      "Seen": {
+        "properties": {
+          "entry_id": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Entry Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "entry_id"
+        ],
+        "title": "Seen"
+      },
       "Selection": {
         "properties": {
           "portfolio_id": {
@@ -3942,7 +4704,7 @@
               "dark"
             ],
             "title": "Theme",
-            "default": "dark"
+            "default": "light"
           }
         },
         "additionalProperties": false,
@@ -4606,6 +5368,67 @@
           "percent"
         ],
         "title": "Watch"
+      },
+      "WeeklyReview": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": true
+          },
+          "weekday": {
+            "type": "string",
+            "enum": [
+              "monday",
+              "tuesday",
+              "wednesday",
+              "thursday",
+              "friday",
+              "saturday",
+              "sunday"
+            ],
+            "title": "Weekday",
+            "default": "friday"
+          },
+          "time": {
+            "type": "string",
+            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+            "title": "Time",
+            "default": "17:00"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "WeeklyReview"
+      },
+      "WeeklyReviewUpdate": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "weekday": {
+            "type": "string",
+            "enum": [
+              "monday",
+              "tuesday",
+              "wednesday",
+              "thursday",
+              "friday",
+              "saturday",
+              "sunday"
+            ],
+            "title": "Weekday"
+          },
+          "time": {
+            "type": "string",
+            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+            "title": "Time"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "WeeklyReviewUpdate"
       }
     }
   }

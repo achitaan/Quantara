@@ -23,6 +23,32 @@ All seven milestones now have executable implementations. The earlier 15–25% e
 
 See [verification results](VERIFICATION.md) for measured tests, local-model results and remaining environment acceptance.
 
+## Companion routines and settings
+
+The companion posts to the timeline on its own through six routines. They share the 60-second scheduler tick that drives price watches (`watches.tick`, run by the native thread or by Celery beat's `quantara.watch_market`), so no extra worker is needed. Code: `backend/quantara/routines.py` (routines, scheduling, inbox) and `backend/quantara/routine_settings.py` (settings models and time helpers).
+
+Rules that hold for every routine:
+
+- Every figure is computed in Python from recorded data; no language model is called. Each entry has `meta.routine`, `meta.as_of` (when the records were read), `meta.source` and `meta.sources` (what was read and how current it is).
+- One entry per routine per period under a stable timeline key, so restarts, overlapping ticks and Celery plus the native thread together cannot post duplicates. Condition routines post only when there is something to say.
+- Holdings are valued at the last recorded buy or sell price per symbol (adjusted for later recorded splits) plus recorded cash. Live prices are not recorded, and entries say so.
+- A failing routine or account is logged and skipped; the next routine or account still runs. The outcome is kept as the routine's `last_result`.
+
+| Routine | Role | Reads | Period key |
+|---|---|---|---|
+| `morning_brief` | `brief` | selected portfolio ledger, enabled watches, jobs and paper accounts since the previous brief, the exchange calendar, recurring cash items due today | `routine:morning_brief:<local date>`; market days only |
+| `closing_brief` | `brief` | enabled watches' closing observations | `brief:<session date>` (unchanged) |
+| `portfolio_check` | `watch` | selected portfolio ledger | hash of portfolio, holdings, cash, limit and a report counter; evaluated at most every 15 minutes |
+| `cash_flow` | `watch` | recorded cash-flow transactions | hash of the newly announced items; evaluated at most hourly |
+| `weekly_review` | `brief` | jobs, price alerts in the timeline, paper fills, all portfolios' transactions over the last seven days | `routine:weekly_review:<ISO week>` |
+| `follow_up` | `assistant` | failed jobs, paper accounts, watches | `routine:follow_up:<local date>`; at most one a day |
+
+Settings are stored per account (`GET`/`PUT /api/v1/companion/settings`; partial updates, validated). A new account is `balanced`. `proactivity` is derived from the routines' enabled flags: `quiet` is portfolio check and cash flow; `balanced` adds the morning and closing briefs and the weekly review; `engaged` adds follow-ups; anything else reads `custom`. Quiet hours (which may wrap midnight), the time zone, weekdays-only and the routine times apply to the routines only; price-watch alerts keep their own market timestamps. A scheduled routine that falls due inside quiet hours is delivered at the first tick after they end, within a late window (six hours for daily routines, a day for the weekly review, a day and a half for the closing brief); a routine is only delivered for due times after it was first seen enabled.
+
+`GET /api/v1/companion/routines` lists each routine with its schedule, last run and next due time. `POST /api/v1/companion/routines/{id}/run` runs one now, ignoring schedule, quiet hours and weekday limits; it posts under its own key (one per minute and content), so it neither uses up the scheduled period nor changes what the scheduled run treats as already reported. `GET /api/v1/companion/inbox` and `POST /api/v1/companion/inbox/seen` track unseen proactive entries (routine posts, price alerts and briefs); the seen marker only moves forward.
+
+Limits: the cash-flow shortfall projection extrapolates only recurring items found in the recorded transactions, starting from the recorded transactions plus an optional `starting_balance` setting, because no account balance is recorded. Time zone data comes from `tzdata`, which `pandas` already requires.
+
 Remaining external acceptance: Docker Desktop's WSL startup failure prevents a complete Compose run here. Redis/Celery transport, live Alpaca/Plaid credentials, and a long-running live paper/social-feed session still need validation in the intended environment. PostgreSQL itself was verified using an isolated native cluster. Remote CI has not been run by this session.
 
 Research limits are explicit: synthetic fixtures are labelled; sparse bars are rejected; action publication can lag. Factor exposure uses one benchmark factor. Benchmark curves exclude simulated benchmark costs. Complex overlapping/affiliated ACB allocation is flagged for manual review. Short model runs demonstrate the workflows and do not establish investment performance.
