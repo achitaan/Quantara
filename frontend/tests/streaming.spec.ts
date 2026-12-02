@@ -3,11 +3,6 @@ import { expect, test, openWorkspace } from "./fixtures";
 test("assistant shows a streamed preview and then cited document evidence", async ({
   page,
 }) => {
-  await openWorkspace(page);
-  await page
-    .getByRole("navigation")
-    .getByRole("button", { name: "Assistant", exact: true })
-    .click();
   const job = {
     id: "stream-preview-test",
     operation: "chat",
@@ -43,10 +38,37 @@ test("assistant shows a streamed preview and then cited document evidence", asyn
     ],
     tools: [],
   };
-  let finished = false;
-  await page.route("**/api/conversations/chat", async (route) =>
-    route.fulfill({ json: job }),
-  );
+  let finished = false,
+    sent = false;
+  await page.route("**/api/companion/timeline*", async (route) => {
+    const after = Number(
+      new URL(route.request().url()).searchParams.get("after") || 0,
+    );
+    const entries = [
+      {
+        id: 1,
+        key: "ask",
+        role: "user",
+        content: "What is the reserve target?",
+        meta: { job_id: job.id },
+      },
+      {
+        id: 2,
+        key: "reply",
+        role: "assistant",
+        content: result.content,
+        meta: result,
+      },
+    ]
+      .slice(0, finished ? 2 : sent ? 1 : 0)
+      .filter((e) => e.id > after);
+    await route.fulfill({ json: { entries, before: null } });
+  });
+  await openWorkspace(page);
+  await page.route("**/api/companion/messages", async (route) => {
+    sent = true;
+    await route.fulfill({ json: job });
+  });
   await page.route("**/api/jobs?include_results=false", async (route) => {
     // A response slower than the poll interval must still append one reply.
     if (finished) await new Promise((resolve) => setTimeout(resolve, 1200));
@@ -66,11 +88,11 @@ test("assistant shows a streamed preview and then cited document evidence", asyn
     route.fulfill({ json: { ...job, status: "complete", result } }),
   );
   await page
-    .getByPlaceholder("Ask about your recorded results…")
+    .getByPlaceholder("Ask Quantara…")
     .fill("According to the document, what is the reserve target?");
   await page.getByRole("button", { name: /Send/ }).click();
   await expect(page.locator(".streaming-reply")).toContainText(
-    "Reply preview — citations checked when complete",
+    "Reply preview · checking sources",
   );
   await expect(page.locator(".streaming-reply")).toContainText(
     "The document says",
@@ -80,7 +102,6 @@ test("assistant shows a streamed preview and then cited document evidence", asyn
   await expect(reply).toHaveCount(1);
   await expect(reply).toContainText("CAD 100");
   await expect(page.locator(".streaming-reply")).toHaveCount(0);
-  await expect(reply).toContainText("Retrieval: local embeddings");
   await reply.getByText("Document sources used", { exact: true }).click();
   await expect(
     reply.getByText("Reserve research note · page 4", { exact: true }),

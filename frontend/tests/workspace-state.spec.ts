@@ -1,3 +1,4 @@
+import { openAction } from "./fixtures";
 import { expect, test, type Page } from "@playwright/test";
 
 async function mockWorkspace(page: Page) {
@@ -7,6 +8,7 @@ async function mockWorkspace(page: Page) {
       "auth/me": { username: "demo" },
       settings: { theme: "light", watchlist: ["NVDA"] },
       health: {},
+      "companion/timeline": { entries: [], before: null },
       "cashflow/transactions": { transactions: [] },
       reports: [
         {
@@ -44,13 +46,9 @@ test("manual refresh loads once and retains recorded evidence across success and
       });
     } else await route.fulfill({ json: [] });
   });
-  await page.goto("/");
-  await expect(page.locator(".current-hero h1")).toBeVisible();
-  await page
-    .getByRole("navigation", { name: "Workspace" })
-    .getByRole("button", { name: "Portfolio", exact: true })
-    .click();
-  await page.getByText("Review saved analyses", { exact: true }).click();
+  await page.goto("/#assistant");
+  await expect(page.getByLabel("Message Quantara")).toBeVisible();
+  await openAction(page, "Review saved analyses");
   await page.getByRole("button", { name: "Saved snapshot · snapsh" }).click();
   const result = page.locator(".panel").filter({
     has: page.getByRole("heading", { name: "Recorded result", exact: true }),
@@ -95,11 +93,11 @@ test("authenticated bootstrap reports a workspace load failure and can recover",
         })
       : route.fulfill({ json: [] }),
   );
-  await page.goto("/");
+  await page.goto("/#assistant");
   await expect(page.locator("main").getByRole("alert")).toContainText(
     "Workspace storage unavailable",
   );
-  await expect(page.locator(".current-hero h1")).toBeVisible();
+  await expect(page.getByLabel("Message Quantara")).toBeVisible();
   await expect(page.getByLabel("Password", { exact: true })).toHaveCount(0);
   unavailable = false;
   await page.getByLabel("Account menu", { exact: true }).click();
@@ -120,7 +118,7 @@ test("expired authentication returns to usable sign-in without loading the works
   await page.route("**/api/auth/me", (route) =>
     route.fulfill({ status: 401, json: { detail: "Not authenticated" } }),
   );
-  await page.goto("/");
+  await page.goto("/#assistant");
   await expect(page.getByLabel("Password", { exact: true })).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Enter workspace" }),

@@ -16,6 +16,7 @@ export default defineConfig({
   use: {
     baseURL: "http://127.0.0.1:3101",
     browserName: "chromium",
+    launchOptions: { args: ["--enable-unsafe-swiftshader"] },
     channel:
       process.env.BROWSER_CHANNEL ||
       (process.platform === "win32" ? "msedge" : undefined),

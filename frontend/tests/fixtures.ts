@@ -33,13 +33,15 @@ export const test = base.extend<{}, { authenticatedState: AuthState }>({
 export { expect };
 
 export async function openWorkspace(page: Page) {
-  await page.goto("/");
-  await expect(page.locator(".current-hero h1")).toBeVisible();
+  await page.goto("/#assistant");
+  await expect(
+    page.getByRole("textbox", { name: "Message Quantara" }),
+  ).toBeVisible();
 }
 
 export async function signIn(page: Page) {
   await page.context().clearCookies();
-  await page.goto("/");
+  await page.goto("/#assistant");
   await page
     .getByRole("textbox", { name: "Username", exact: true })
     .fill("demo");
@@ -47,5 +49,14 @@ export async function signIn(page: Page) {
     .getByLabel("Password", { exact: true })
     .fill(process.env.TEAM_PASSWORD!);
   await page.getByRole("button", { name: "Enter workspace" }).click();
-  await expect(page.locator(".current-hero h1")).toBeVisible();
+  await expect(
+    page.getByRole("textbox", { name: "Message Quantara" }),
+  ).toBeVisible();
+}
+
+export async function openAction(page: Page, name: string) {
+  await page.getByRole("button", { name: "Tools", exact: true }).click();
+  const picker = page.getByRole("dialog", { name: "Research tools" });
+  await picker.getByRole("searchbox").fill(name);
+  await picker.getByRole("button", { name, exact: true }).click();
 }

@@ -122,6 +122,10 @@ class Retrieval:
                     if i >= 0
                 ],
             }
+        return self.lexical(parts, query, limit)
+
+    @staticmethod
+    def lexical(parts, query, limit=4):
         tokens = set(re.findall(r"\w+", query.lower()))
         ranked = sorted(
             parts,

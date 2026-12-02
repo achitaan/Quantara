@@ -16,7 +16,9 @@ All seven milestones now have executable implementations. The earlier 15–25% e
 | Signals/cash flow | Timestamped news/public social/CSV/replay, local DistilBERT and dedup, purged chronological news-impact evaluation; baseline/Prophet/LSTM, recurring payments, intervals, alerts and optional Plaid Sandbox |
 | Canadian tax | Pooled CAD ACB, transaction-date FX, taxable/registered/affiliated distinctions, partial superficial-loss windows, provisional flags, harvesting proposals and CSV export |
 | RL | Shared Gymnasium accounting, actual PPO/DDPG training, seeds/checkpoints, chronological held-out comparisons, executable saved policies |
-| Qwen/documents | Installed local Qwen3.5-4B, registered validated tools, bounded calls/context, progress, persisted conversations, document/page citations, local embeddings/FAISS with revision checks and lexical retrieval |
+| Conversation | One persistent timeline per account, a searchable tool picker, source-linked catch-ups since the previous recap, inline research results, editable memory, and an animated 3D marmot with a reduced-motion portrait |
+| Qwen/documents | Local Qwen3.5-4B with a qualified 16K working window, specialist research and review, validated Python tools, cited document pages and saved records, local embeddings/FAISS with revision checks and lexical retrieval |
+| Market watches | Completed five-minute bars, exchange-calendar scheduling, persistent price alerts, saved research at threshold crossings, combined closing briefs, and optional Alpaca headlines |
 | Operations | Local jobs and shared Celery execution, PostgreSQL locked updates, SSE/polling, job cancellation/retry attempt fencing, Docker/CI configuration and automated demo/evaluation scripts |
 
 See [verification results](VERIFICATION.md) for measured tests, local-model results and remaining environment acceptance.

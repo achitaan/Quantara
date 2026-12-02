@@ -1,4 +1,4 @@
-import { expect, test, openWorkspace, signIn } from "./fixtures";
+import { expect, test, openAction, openWorkspace, signIn } from "./fixtures";
 
 test("import, analyze, simulate, paper trade, forecast, research and explain", async ({
   page,
@@ -6,13 +6,17 @@ test("import, analyze, simulate, paper trade, forecast, research and explain", a
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await signIn(page);
-  await page.getByRole("button", { name: "Load research demo" }).click();
+  await openAction(page, "Load research demo");
+  await page.getByRole("button", { name: "Load demo data" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Recorded result" }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "View holdings", exact: true })
+    .click();
   await expect(page.locator(".holdings-table")).toContainText("AAPL");
   await page.screenshot({ path: "../runtime/overview.png", fullPage: true });
-  await page
-    .getByRole("navigation")
-    .getByRole("button", { name: "Market data", exact: true })
-    .click();
+  await openAction(page, "Edit watchlist");
   await page
     .getByRole("textbox", { name: "Watchlist symbols", exact: true })
     .fill("AAPL,MSFT");
@@ -28,10 +32,7 @@ test("import, analyze, simulate, paper trade, forecast, research and explain", a
         (await (await page.request.get("/api/settings")).json()).watchlist,
     )
     .toEqual(["AAPL", "MSFT"]);
-  await page
-    .getByRole("navigation")
-    .getByRole("button", { name: "Portfolio", exact: true })
-    .click();
+  await openAction(page, "Analyze portfolio risk");
   await page.getByRole("button", { name: "Run analysis", exact: true }).click();
   await expect(page.locator(".result")).toContainText("historical_var", {
     timeout: 30000,
@@ -46,30 +47,23 @@ test("import, analyze, simulate, paper trade, forecast, research and explain", a
   await expect(page.locator(".result")).toContainText("weights", {
     timeout: 30000,
   });
-  await page
-    .getByRole("navigation")
-    .getByRole("button", { name: "Simulator", exact: true })
-    .click();
+  await openAction(page, "Run a backtest");
   await page.getByRole("button", { name: "Run simulation" }).click();
+  await expect(
+    page.getByText("Simulation complete", { exact: false }),
+  ).toBeVisible({ timeout: 30000 });
   await expect(page.locator(".result")).toContainText("dataset_version", {
     timeout: 30000,
   });
-  await expect(
-    page.getByText("Simulation complete", { exact: false }),
-  ).toBeVisible();
   await expect(
     page.getByRole("heading", { name: "Simulation results", exact: true }),
   ).toBeInViewport();
   await expect(
     page.getByText("Solid line: strategy · Dashed line: benchmark"),
   ).toBeVisible();
-  const resultTop = await page
-    .getByRole("heading", { name: "Simulation results", exact: true })
-    .boundingBox();
-  const savedTop = await page
-    .getByRole("heading", { name: "Saved experiments", exact: true })
-    .boundingBox();
-  expect(resultTop!.y).toBeLessThan(savedTop!.y);
+  await expect(
+    page.getByRole("heading", { name: "Saved experiments" }),
+  ).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "Run simulation" }),
   ).toBeEnabled();
@@ -85,13 +79,11 @@ test("import, analyze, simulate, paper trade, forecast, research and explain", a
   await page
     .getByRole("button", { name: "Portfolio value", exact: true })
     .click();
-  await page
-    .getByRole("navigation")
-    .getByRole("button", { name: "Paper trading", exact: true })
-    .click();
+  await openAction(page, "Create a paper account");
   await page
     .getByRole("button", { name: "Create account", exact: true })
     .click();
+  await page.getByRole("button", { name: "Manage paper accounts" }).click();
   const paper = page.locator(".panel").filter({
     has: page.getByRole("heading", {
       name: "Strategy paper account",
@@ -105,43 +97,31 @@ test("import, analyze, simulate, paper trade, forecast, research and explain", a
   await expect(page.locator(".result")).toContainText('"steps": 20', {
     timeout: 30000,
   });
-  await page
-    .getByRole("navigation")
-    .getByRole("button", { name: "Cash flow", exact: true })
-    .click();
+  await openAction(page, "Import cash flow");
   await page
     .getByRole("button", { name: "Load synthetic cash-flow fixture" })
     .click();
+  await openAction(page, "Forecast cash flow");
   await page
     .getByRole("button", { name: "Forecast cash flow", exact: true })
     .click();
   await expect(page.locator(".result")).toContainText("shortfall_alerts", {
     timeout: 30000,
   });
-  await page
-    .getByRole("navigation")
-    .getByRole("button", { name: "Tax research", exact: true })
-    .click();
+  await openAction(page, "Research Canadian tax");
   await page.getByRole("button", { name: "Research tax positions" }).click();
   await expect(page.locator(".result")).toContainText("harvesting_proposals", {
     timeout: 30000,
   });
+  await page.getByLabel("Quantara conversation").click();
+  const replies = page.locator(".message.assistant:not(.streaming-reply)");
+  const priorReplyCount = await replies.count();
   await page
-    .getByRole("navigation")
-    .getByRole("button", { name: "Assistant", exact: true })
-    .click();
-  await page
-    .getByPlaceholder("Ask about your recorded results…")
+    .getByLabel("Message Quantara")
     .fill("Explain the recorded simulation and its limitations.");
-  await page.getByRole("button", { name: "Send", exact: false }).click();
-  await expect(
-    page.locator(".message.assistant:not(.streaming-reply)"),
-  ).toBeVisible({
-    timeout: 30000,
-  });
-  await expect(
-    page.locator(".message.assistant:not(.streaming-reply)"),
-  ).toContainText("calculations run independently");
+  await page.getByRole("button", { name: "Send message" }).click();
+  await expect(replies).toHaveCount(priorReplyCount + 1, { timeout: 30000 });
+  await expect(replies.last()).toContainText("calculations run independently");
   expect(errors).toEqual([]);
 });
 
@@ -156,10 +136,7 @@ test("training charts expose recorded rewards and untouched test comparisons", a
   await page.request.post("/api/demo", { data: {} });
   await page.getByLabel("Account menu", { exact: true }).click();
   await page.getByRole("button", { name: /Refresh/ }).click();
-  await page
-    .getByRole("navigation")
-    .getByRole("button", { name: "Models", exact: true })
-    .click();
+  await openAction(page, "Train a policy");
   await page
     .getByRole("spinbutton", { name: "Training steps", exact: true })
     .fill("384");
@@ -204,13 +181,8 @@ test("training charts expose recorded rewards and untouched test comparisons", a
 test("mobile navigation and safe text rendering", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openWorkspace(page);
-  await page
-    .getByRole("navigation")
-    .getByRole("button", { name: "Assistant", exact: true })
-    .click();
-  await expect(
-    page.getByRole("heading", { name: "Research assistant", exact: true }),
-  ).toBeVisible();
+  await page.getByLabel("Quantara conversation").click();
+  await expect(page.getByLabel("Message Quantara")).toBeVisible();
   await page.screenshot({ path: "../runtime/mobile.png", fullPage: true });
 });
 
@@ -248,7 +220,7 @@ test("appearance persists across reloads and preserves the watchlist", async ({
     fullPage: true,
   });
   await page.reload();
-  await expect(page.locator(".current-hero h1")).toBeVisible();
+  await expect(page.getByLabel("Message Quantara")).toBeVisible();
   await page.getByLabel("Account menu", { exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Switch to light mode" }),

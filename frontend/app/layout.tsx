@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import "./field.css";
 export const metadata: Metadata = {
   title: "Quantara · Research workspace",
   description: "Local-first portfolio research and strategy simulation",

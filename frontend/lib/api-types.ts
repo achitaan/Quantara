@@ -4,6 +4,145 @@
  */
 
 export interface paths {
+    "/api/v1/companion/context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Selection */
+        get: operations["selection_api_v1_companion_context_get"];
+        /** Select Context */
+        put: operations["select_context_api_v1_companion_context_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/companion/timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** History */
+        get: operations["history_api_v1_companion_timeline_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/companion/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send */
+        post: operations["send_api_v1_companion_messages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/companion/memory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Memory */
+        get: operations["memory_api_v1_companion_memory_get"];
+        /** Remember */
+        put: operations["remember_api_v1_companion_memory_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/companion/memory/{identifier}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Forget */
+        delete: operations["forget_api_v1_companion_memory__identifier__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/companion/watches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Watches */
+        get: operations["watches_api_v1_companion_watches_get"];
+        put?: never;
+        /** Watch */
+        post: operations["watch_api_v1_companion_watches_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/companion/watches/{identifier}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Watch */
+        put: operations["update_watch_api_v1_companion_watches__identifier__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/companion/evidence/{kind}/{identifier}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Evidence */
+        get: operations["evidence_api_v1_companion_evidence__kind___identifier__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/login": {
         parameters: {
             query?: never;
@@ -1148,6 +1287,8 @@ export interface components {
         Chat: {
             /** Message */
             message: string;
+            /** Turn Id */
+            turn_id?: string | null;
             /** Conversation Id */
             conversation_id?: string | null;
             /** Portfolio Id */
@@ -1254,6 +1395,13 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /** History */
+        History: {
+            /** Entries */
+            entries: components["schemas"]["Message"][];
+            /** Before */
+            before: number | null;
+        };
         /** JobView */
         JobView: {
             /** Id */
@@ -1348,6 +1496,23 @@ export interface components {
             bars_count: number;
             /** Version */
             version: string;
+        };
+        /** Message */
+        Message: {
+            /** Id */
+            id: number;
+            /** Key */
+            key: string;
+            /** Role */
+            role: string;
+            /** Content */
+            content: string;
+            /** Created At */
+            created_at: string;
+            /** Meta */
+            meta: {
+                [key: string]: unknown;
+            };
         };
         /** NewsFetch */
         NewsFetch: {
@@ -1534,6 +1699,13 @@ export interface components {
             id: string;
             balance: components["schemas"]["Balance"];
         };
+        /** Preference */
+        Preference: {
+            /** Name */
+            name: string;
+            /** Value */
+            value: string;
+        };
         /** RiskRequest */
         RiskRequest: {
             /** Dataset Id */
@@ -1556,6 +1728,51 @@ export interface components {
             shocks?: {
                 [key: string]: number;
             };
+        };
+        /** SavedPreference */
+        SavedPreference: {
+            /** Name */
+            name: string;
+            /** Value */
+            value: string;
+            /** Id */
+            id: string;
+        };
+        /** SavedWatch */
+        SavedWatch: {
+            /** Symbol */
+            symbol: string;
+            /**
+             * Direction
+             * @default below
+             * @enum {string}
+             */
+            direction: "above" | "below";
+            /** Percent */
+            percent: number;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /** Id */
+            id: string;
+            /** Status */
+            status: string;
+            /** Observed At */
+            observed_at?: string | null;
+        };
+        /** Selection */
+        Selection: {
+            /** Portfolio Id */
+            portfolio_id?: string | null;
+            /** Dataset Id */
+            dataset_id?: string | null;
+            /**
+             * Use Rag
+             * @default true
+             */
+            use_rag: boolean;
         };
         /** SettingsInput */
         SettingsInput: {
@@ -1824,6 +2041,34 @@ export interface components {
             /** Transactions */
             transactions: components["schemas"]["Transaction"][];
         };
+        /** Turn */
+        Turn: {
+            /** Message */
+            message: string;
+            /** Turn Id */
+            turn_id: string;
+            /** Conversation Id */
+            conversation_id?: string | null;
+            /** Portfolio Id */
+            portfolio_id?: string | null;
+            /** Dataset Id */
+            dataset_id?: string | null;
+            /**
+             * Use Rag
+             * @default true
+             */
+            use_rag: boolean;
+            /**
+             * Show Thinking
+             * @default false
+             */
+            show_thinking: boolean;
+            /**
+             * Show Reflection
+             * @default false
+             */
+            show_reflection: boolean;
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -1837,6 +2082,24 @@ export interface components {
             /** Context */
             ctx?: Record<string, never>;
         };
+        /** Watch */
+        Watch: {
+            /** Symbol */
+            symbol: string;
+            /**
+             * Direction
+             * @default below
+             * @enum {string}
+             */
+            direction: "above" | "below";
+            /** Percent */
+            percent: number;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+        };
     };
     responses: never;
     parameters: never;
@@ -1846,6 +2109,329 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    selection_api_v1_companion_context_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Selection"];
+                };
+            };
+        };
+    };
+    select_context_api_v1_companion_context_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Selection"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Selection"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    history_api_v1_companion_timeline_get: {
+        parameters: {
+            query?: {
+                before?: number | null;
+                limit?: number;
+                after?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["History"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_api_v1_companion_messages_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Turn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    memory_api_v1_companion_memory_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedPreference"][];
+                };
+            };
+        };
+    };
+    remember_api_v1_companion_memory_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Preference"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedPreference"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    forget_api_v1_companion_memory__identifier__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                identifier: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    watches_api_v1_companion_watches_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedWatch"][];
+                };
+            };
+        };
+    };
+    watch_api_v1_companion_watches_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Watch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedWatch"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_watch_api_v1_companion_watches__identifier__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                identifier: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Watch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedWatch"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    evidence_api_v1_companion_evidence__kind___identifier__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: "report" | "backtest" | "dataset" | "document" | "portfolio" | "entry";
+                identifier: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     login_api_v1_auth_login_post: {
         parameters: {
             query?: never;

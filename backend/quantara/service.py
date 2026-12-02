@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
 from . import analytics, forecast, market, news, rl, simulation, tax
-from .llm import LocalAgent
+from .llm import LocalAgent, compact_result, model_preview
 from .jobs import current_job, resource_id
 from .retrieval import Retrieval
 from .serialization import clean
@@ -51,6 +51,28 @@ class Services:
         return rl.trained_policy(record, self.settings.runtime)
 
     def tool(self, name, request, owner):
+        if name == "inspect_saved_record":
+            if request.identifier:
+                records = [self.store.get(request.kind, request.identifier, owner)]
+            else:
+                words = request.query.casefold().split()
+                records = [row for row in reversed(self.store.list(request.kind, owner))
+                           if all(word in " ".join(str(row.get(field, "")) for field in
+                                  ("id", "name", "symbols", "text")).casefold() for word in words)][:3]
+            found = []
+            for row in records:
+                public = {k: v for k, v in row.items() if k not in ("bars", "checkpoint", "transactions", "state")}
+                if request.kind == "portfolio":
+                    from .accounting import ledger
+                    from .schemas import Portfolio
+                    public["balance"] = ledger(Portfolio.model_validate(payload(row)))
+                elif request.kind == "dataset":
+                    public["bars_count"] = len(row["bars"])
+                    public["symbols"] = sorted({b["symbol"] for b in row["bars"]})
+                elif request.kind == "backtest":
+                    public = compact_result(row)
+                found.append({"record_id": row["id"], "record": model_preview(public)})
+            return {"record_type": request.kind, "matches": found}
         operations = {
             "analyze_risk": "risk",
             "optimize_portfolio": "optimize",

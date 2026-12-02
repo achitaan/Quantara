@@ -24,7 +24,7 @@ import httpx
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from . import accounting, market, simulation
+from . import accounting, market, simulation, companion
 from .config import Settings
 from .db import Store, now
 from .jobs import Jobs
@@ -76,8 +76,14 @@ def create_app(settings=None, store=None):
         for user in store.list("user", "system"):
             if settings.task_backend == "local":
                 jobs.recover(user["username"])
-        yield
-        jobs.close()
+        from .watches import start_native
+        stopping = start_native(store) if settings.task_backend == "local" else None
+        try:
+            yield
+        finally:
+            if stopping:
+                stopping.set()
+            jobs.close()
 
     app = FastAPI(title="Quantara research API", version="1.0.0", lifespan=lifespan)
     app.state.store, app.state.services, app.state.jobs = store, services, jobs
@@ -127,6 +133,8 @@ def create_app(settings=None, store=None):
             raise HTTPException(401, "Sign in to Quantara") from None
 
     limits = defaultdict(list)
+
+    companion.install(app, store, jobs, owner)
 
     @app.post("/api/v1/auth/login")
     def login(body: Login, request: Request, response: Response):
@@ -189,6 +197,7 @@ def create_app(settings=None, store=None):
             "model": settings.llm_model,
             "model_ready": ollama,
             "installed_models": models,
+            "context_tokens": settings.llm_context,
             "hosted_fallback": False,
         }
 

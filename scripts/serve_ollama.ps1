@@ -7,7 +7,7 @@ if (!(Test-Path -LiteralPath $executable)) { throw 'Run scripts/setup_ollama.ps1
 $env:OLLAMA_NO_CLOUD = '1'
 $env:OLLAMA_MODELS = Join-Path $workspace 'runtime/ollama-models'
 $env:OLLAMA_HOST = '127.0.0.1:11434'
-$env:OLLAMA_CONTEXT_LENGTH = '8192'
+if (!$env:OLLAMA_CONTEXT_LENGTH) { $env:OLLAMA_CONTEXT_LENGTH = '16384' }
 $env:OLLAMA_NUM_PARALLEL = '1'
 $env:LLAMA_ARG_CACHE_RAM = '256'
 $env:OLLAMA_KEEP_ALIVE = '10m'

@@ -88,6 +88,18 @@ class Store:
                     )
                 conn.execute(text("INSERT INTO schema_migrations (version) VALUES (2)"))
 
+            if not conn.execute(text("SELECT version FROM schema_migrations WHERE version=3")).first():
+                from .timeline import Entry
+                Entry.__table__.create(conn, checkfirst=True)
+                conn.execute(text("INSERT INTO schema_migrations (version) VALUES (3)"))
+
+    def create_once(self, kind, owner, payload, identifier):
+        from .timeline import insert_once
+        with self.lock, self.sessions.begin() as session:
+            created = insert_once(session, Record, dict(id=identifier, kind=kind, owner=owner,
+                                  payload=payload, version=1, created_at=now()), ["id"])
+        return self.get(kind, identifier, owner), created
+
     def create(self, kind, owner, payload, identifier=None):
         identifier = identifier or str(uuid4())
         with self.lock, self.sessions.begin() as session:
@@ -113,7 +125,7 @@ class Store:
             return [{"id": r.id, **r.payload} for r in rows]
 
     @contextmanager
-    def edit(self, kind, identifier, owner):
+    def edit(self, kind, identifier, owner, with_session=False):
         # FOR UPDATE provides cross-worker serialization on PostgreSQL.
         with self.lock, self.sessions.begin() as session:
             row = session.scalar(
@@ -126,7 +138,7 @@ class Store:
             if not row:
                 raise KeyError("Record not found")
             value = dict(row.payload)
-            yield value
+            yield (value, session) if with_session else value
             row.payload = value
             row.version += 1
 

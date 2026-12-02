@@ -49,7 +49,7 @@ def test_migration_preserves_v1_records_and_orders_new_records(tmp_path):
             connection.scalars(
                 text("SELECT version FROM schema_migrations ORDER BY version")
             )
-        ) == [1, 2]
+        ) == [1, 2, 3]
 
 
 def test_explicit_tool_request_is_not_silently_skipped(tmp_path, monkeypatch):
@@ -85,7 +85,7 @@ def test_oversized_local_context_is_rejected_before_inference(tmp_path, monkeypa
         lambda *_: {},
     )
     with pytest.raises(ValueError, match="context budget"):
-        agent.request([{"role": "system", "content": "x" * 18000}])
+        agent.request([{"role": "system", "content": "token " * agent.settings.llm_context}])
 
 
 def test_impossible_volatility_and_invented_dataset_citation_are_flagged(

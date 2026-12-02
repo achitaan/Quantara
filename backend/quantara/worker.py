@@ -12,7 +12,7 @@ celery_app.conf.update(
     result_serializer="json",
     task_acks_late=True,
     worker_prefetch_multiplier=1,
-    beat_schedule={"forward-paper": {"task": "quantara.poll_paper", "schedule": 60.0}},
+    beat_schedule={"companion-watches": {"task": "quantara.watch_market", "schedule": 60.0}, "forward-paper": {"task": "quantara.poll_paper", "schedule": 60.0}},
 )
 
 
@@ -57,5 +57,15 @@ def poll_paper():
                         )
                         jobs.submit("paper_poll", {"paper_id": account["id"]}, owner)
                         jobs.close()
+    finally:
+        store.engine.dispose()
+
+
+@celery_app.task(name="quantara.watch_market")
+def watch_market():
+    from .watches import tick
+    store = Store(settings.database_url)
+    try:
+        tick(store)
     finally:
         store.engine.dispose()

@@ -2,37 +2,34 @@
 
 [![Quantara checks](https://github.com/achitaan/Quantara/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/achitaan/Quantara/actions/workflows/ci.yml)
 
-Quantara is a local research workspace for portfolio accounting, strategy simulation, and explanations grounded in saved results and documents. Import transactions and market history, test an idea, inspect the trades and assumptions, then ask the assistant about the evidence.
+Quantara is a local-first financial research workspace. The portfolio overview shows recorded cash, holdings, and your latest simulation. Open **Ask Quantara** to bring the selected portfolio into a continuing conversation with the alpine marmot, local Qwen model, and Python research tools.
+
+![Quantara portfolio overview with holdings and simulated equity](docs/assets/current-dashboard.png)
 
 I am building it to learn quantitative finance, machine learning, and full-stack engineering. I want to understand how a result was produced: which data a strategy could see, when an order could fill, and whether a trained model holds up against a simple baseline. That has shaped both the research engine and the interface.
 
-![Current portfolio overview with recorded holdings and a historical simulation](docs/assets/current-dashboard.png)
-
-_The Current interface with a synthetic test portfolio and a fixture-based simulation. The balances, holdings, and results are demonstration data, not a real account or evidence of trading performance._
-
 ## What you can do
 
-The eleven sections cover a workflow from importing records to reviewing results:
+Use the workspace navigation to open a research tool, or open **Tools** in the Assistant composer to search the full collection. Typing `/` in an empty message opens the same picker. Your draft stays available while you work. [View the Assistant](docs/assets/companion-chat.png) · [View the tool picker](docs/assets/research-tools.png).
 
-- Record accounts, transactions, cash, and fractional holdings in Portfolio. Import daily, one-minute, or five-minute history in Market data, with exchange-calendar checks, corporate actions, and provenance. Yahoo history and optional Alpaca feeds are supported.
-- Define rules in Strategies and run them in Simulator. Inspect next-bar execution, market and limit orders, fees, partial fills, chronological partitions, benchmarks, and exported trades. Walk-forward evaluation uses a fixed policy without retraining per fold.
-- Run virtual accounts in Paper trading through historical replay or forward bar polling. Orders and fills persist, with duplicate protection, restart recovery, and stale-feed indicators. Native development uses the Poll action; the container scheduler polls completed provider bars.
+- Use **View holdings** and **Manage transactions** to inspect accounts, cash, and fractional shares. **Import price history** accepts daily, one-minute, or five-minute history, with exchange-calendar checks, corporate actions, and provenance. Yahoo history and optional Alpaca feeds are supported.
+- Use **Create a strategy** to define rules, then **Run a backtest** to test them. Inspect next-bar execution, market and limit orders, fees, partial fills, chronological partitions, benchmarks, and exported trades. Walk-forward evaluation uses a fixed policy without retraining per fold.
+- Use **Manage paper accounts** to run virtual accounts through historical replay or forward bar polling. Orders and fills persist, with duplicate protection, restart recovery, and stale-feed indicators. Native development uses the Poll action; the container scheduler polls completed provider bars.
 - Research allocations and risk, including maximum Sharpe, minimum volatility, risk parity, Black-Litterman, CVaR, VaR, expected shortfall, drawdown, benchmark-factor exposure, and stress scenarios.
-- Replay timestamped news and social records in Signals, compare cash-flow forecasts on chronological holdouts, or explore Canadian adjusted cost base and provisional superficial-loss cases in Tax research.
-- Train seeded PPO/DDPG policies in Models and compare held-out results with buy-and-hold, SMA, momentum, and a benchmark. Learning curves and checkpoint provenance stay with the run; training rewards and held-out returns appear separately.
-- Ask Assistant about saved evidence using local Qwen and validated analytical tools. It supports streamed responses, saved conversations, document excerpts, retrieval, and page citations. Optional model dependencies enable neural training, sentiment, forecasting, and document embeddings.
+- Replay timestamped news and social records with **Browse signals**, compare cash-flow forecasts on chronological holdouts, or explore Canadian adjusted cost base and provisional superficial-loss cases with **Research Canadian tax**.
+- Train seeded PPO/DDPG policies with **Train a policy** and compare held-out results with buy-and-hold, SMA, momentum, and a benchmark. Learning curves and checkpoint provenance stay with the run; training rewards and held-out returns appear separately.
+- Ask in the chat about saved evidence using local Qwen and validated analytical tools. It supports streamed responses, saved conversations, document excerpts, retrieval, and page citations. Optional model dependencies enable neural training, sentiment, forecasting, and document embeddings.
 
 See [implementation status](docs/IMPLEMENTATION.md) for the detailed feature scope and [data conventions](docs/DATA_CONVENTIONS.md) before preparing an import.
 
-## The Current interface
+## Working in the conversation
 
-Current brings all eleven sections into horizontal navigation. Its aqua fabric header, petrol typography, coral accents, and locally bundled DM Sans assets carry through light and dark themes. The overview shows the active portfolio's recorded cash and currency, fractional holdings, latest simulation, watchlist, and activity. Holdings, Research, Simulation, Watchlist, and Activity tabs provide different views of those records.
-
-The fabric header stays in place while the holdings section scrolls over it; reduced-motion settings use normal page scrolling. Responsive simulation and training charts support series toggles, drawdown views, and pointer or keyboard inspection. The browser remembers the theme even when account synchronization fails. Signing out avoids an extra protected-data refresh, and streaming polling avoids appending the same completed reply twice.
-
-The overview is a transaction ledger. It does not supply live prices, holdings market values, daily changes, or market-value allocations. Portfolio risk research uses equal weights over recorded symbols, rather than weights inferred from share counts.
-
-Recent cleanup gives API requests and file uploads the same response handling, so plain-text, HTML, or empty failure responses produce readable HTTP errors. Manual Refresh makes one read pass and preserves recorded results. Errors while loading an authenticated workspace are visible and can be retried.
+- Ask **“Catch me up”** to see new price alerts, closing briefs, and completed tool runs since your previous recap. Each update links back to its source.
+- Use **Context** to select a portfolio, market history, and document retrieval. Your selections and timeline persist across sessions. Research outputs open inside the conversation with their charts, assumptions, trades, and downloadable records.
+- Try “Remember my reporting currency is CAD” or “Watch AMD. If it falls 3% from the previous close, check the news.” **Edit memory** supports inspection, correction, export, and removal. **Set a market watch** lets you edit, pause, or resume a watch. A request like “Let me know if AMD rises 4%” opens a prefilled trigger for review.
+- While the backend is running, watches check completed five-minute bars in regular US equity sessions. A threshold crossing saves a price study and posts an alert. The closing brief combines enabled watches. Alpaca news requires configured credentials. Each observation records its time and identifies unavailable coverage.
+- The lead coordinates evidence retrieval, analytical tools, and review. For complex questions, specialists use the local model in sequence. Research calculations and the action picker also work during a model outage. Portfolio edits, virtual account controls, and model training are user-initiated.
+- Earlier conversations appear as labeled history. Recent dialogue, source-linked summaries, matching historical entries, preferences, and records share a token budget. Open a source link to inspect the evidence behind a reply.
 
 ## Run locally
 
@@ -58,7 +55,7 @@ npm run dev -- --port 3100
 
 Open [http://127.0.0.1:3100](http://127.0.0.1:3100). Sign in with `TEAM_USERNAME` and `TEAM_PASSWORD` from the root `.env` file. The generated username defaults to `demo`. Copy the password value without its surrounding quotes; the browser does not prefill it. Setup saves credentials without printing them. Keep this ignored file private.
 
-Select **Load research demo** in Overview, then inspect the holdings or open Simulator. The demo creates labeled synthetic records in the signed-in account. API documentation is at [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs).
+Search Tools for **Load research demo** and select **Load demo data**. Then open **View holdings** or **Run a backtest**. The demo creates labeled synthetic records in the signed-in account. API documentation is at [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs).
 
 On later runs, start the API and frontend with the same server commands and reuse your credentials. If setup reports `Configuration exists`, continue with the existing root `.env`. See [local setup](docs/LOCAL_SETUP.md) for Linux/macOS commands, login recovery, local AI, optional models, Docker, and team configuration.
 

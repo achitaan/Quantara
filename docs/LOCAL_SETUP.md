@@ -81,7 +81,9 @@ The setup script downloads the pinned official Ollama release and checks its pub
 | `LLM_KEEP_ALIVE`    | `30m`                                    | Requested model residency after inference |
 | `EMBEDDING_MODEL`   | `sentence-transformers/all-MiniLM-L6-v2` | Document encoder                          |
 
-The bundled service uses an 8,192-token context and one parallel inference request. Latency depends on hardware, prompt size, and whether the model is loaded. The [assistant report](VISUALIZATION_AND_ASSISTANT.md) records measurements from a specific local machine; they are not performance guarantees.
+The native launcher, API, and Compose default to a 16,384-token working window with one local inference request at a time. Set `OLLAMA_CONTEXT_LENGTH` in the environment for both the API and Ollama to select another window. Reopen the service after changing it. The composer shows the configured window when the model is available. The transcript, source-linked summaries, and preferences stay in the research database across window changes.
+
+Run `python scripts/qualify_context.py` against a running local Ollama service to test 8K, 16K, and 32K profiles. It uses synthetic history and reports observed prompt tokens, time to first token, elapsed time, and allocated model memory. On the development GTX 1660 SUPER, both 16K trials recalled the target in a 15,585-token prompt within 83 seconds. Both 32K trials exceeded the 180-second deadline. Latency depends on hardware, prompt size, and whether the model is loaded. The [assistant report](VISUALIZATION_AND_ASSISTANT.md) records measurements from a specific local machine; they are not performance guarantees.
 
 Hosted inference is an explicit configuration choice: `LLM_PROVIDER=hosted`, an HTTPS `HOSTED_LLM_URL`, `HOSTED_LLM_KEY`, and a configured model. Python services still perform numerical calculations.
 

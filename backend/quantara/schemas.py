@@ -334,8 +334,15 @@ class TrainRequest(Schema):
         return self
 
 
+class InspectRecord(Schema):
+    kind: Literal["portfolio", "dataset", "strategy", "backtest", "report", "paper", "model", "news", "document"]
+    identifier: str | None = Field(default=None, max_length=80)
+    query: str = Field(default="", max_length=160)
+
+
 class Chat(Schema):
-    message: str = Field(min_length=1, max_length=8000)
+    message: str = Field(min_length=1, max_length=32000)
+    turn_id: str | None = Field(default=None, min_length=8, max_length=80, pattern=r"^[A-Za-z0-9_-]+$")
     conversation_id: str | None = None
     portfolio_id: str | None = None
     dataset_id: str | None = None

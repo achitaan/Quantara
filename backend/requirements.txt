@@ -16,3 +16,4 @@ yfinance==1.2.0
 pypdf==6.8.0
 pytest==9.0.2
 ruff==0.15.5
+tokenizers==0.22.2

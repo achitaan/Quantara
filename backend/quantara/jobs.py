@@ -6,7 +6,8 @@ import json
 import logging
 from uuid import uuid4
 
-from .db import now
+from .db import now, Record
+from .timeline import append, insert_once, stable_key
 
 log = logging.getLogger(__name__)
 current_job = ContextVar("quantara_job", default=None)
@@ -35,30 +36,41 @@ class Jobs:
         self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="quantara")
         self.chat_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="quantara-chat")
 
-    def submit(self, operation, arguments, owner):
-        job = self.store.create(
-            "job",
-            owner,
-            {
-                "operation": operation,
-                "arguments": arguments,
-                "status": "queued",
-                "progress": 0,
-                "message": "Queued",
-                "created_at": now(),
-                "updated_at": now(),
-                "result": None,
-                "error": None,
-                "details": {},
-            },
-        )
+    def submit(self, operation, arguments, owner, identifier=None):
+        payload = {
+            "operation": operation, "arguments": arguments, "status": "queued", "progress": 0,
+            "message": "Queued", "created_at": now(), "updated_at": now(),
+            "result": None, "error": None, "details": {},
+        }
+        if operation == "chat" and arguments.get("turn_id"):
+            identifier = stable_key(owner, "chat", arguments["turn_id"])
+        identifier = identifier or str(uuid4())
+        with self.store.lock, self.store.sessions.begin() as session:
+            created = insert_once(session, Record, dict(id=identifier, kind="job", owner=owner, payload=payload,
+                                  version=1, created_at=payload["created_at"]), ["id"])
+            if created and operation == "chat" and arguments.get("turn_id"):
+                append(session, owner, "ask:" + arguments["turn_id"], "user", arguments["message"], {"job_id": identifier})
+        job = self.store.get("job", identifier, owner)
+        if not created:
+            if job["arguments"] != arguments or job["operation"] != operation:
+                raise ValueError("This request ID is already associated with another action")
+            return job
+        try:
+            self.dispatch(identifier, owner, operation)
+        except Exception:
+            with self.store.edit("job", identifier, owner) as saved:
+                if saved["status"] == "queued":
+                    saved.update(status="failed", error="The worker queue is unavailable. Retry this task.", updated_at=now())
+            return self.store.get("job", identifier, owner)
+        return job
+
+    def dispatch(self, identifier, owner, operation):
         if self.backend == "celery":
             from .worker import celery_app
-
-            celery_app.send_task("quantara.execute", args=[job["id"], owner])
+            celery_app.send_task("quantara.execute", args=[identifier, owner], queue="chat" if operation == "chat" else "celery")
         else:
-            (self.chat_executor if operation == "chat" else self.executor).submit(self.execute, job["id"], owner)
-        return job
+            executor = self.chat_executor if operation == "chat" else self.executor
+            executor.submit(self.execute, identifier, owner)
 
     def execute(self, identifier, owner):
         attempt = uuid4().hex
@@ -81,6 +93,9 @@ class Jobs:
             with self.store.edit("job", identifier, owner) as saved:
                 if saved["status"] != "running" or saved.get("attempt") != attempt:
                     raise Cancelled()
+                steps = saved.get("details", {}).get("steps")
+                if steps and "steps" not in details:
+                    details = {**details, "steps": steps}
                 saved.update(details=details, updated_at=now())
 
         progress.snapshot = snapshot
@@ -89,9 +104,17 @@ class Jobs:
             token = current_job.set(identifier)
             job = self.store.get("job", identifier, owner)
             result = self.runner(job["operation"], job["arguments"], owner, progress)
-            with self.store.edit("job", identifier, owner) as saved:
+            with self.store.edit("job", identifier, owner, with_session=True) as (saved, session):
                 if saved["status"] != "running" or saved.get("attempt") != attempt:
                     return
+                op = job["operation"]
+                if op == "chat" and job["arguments"].get("turn_id"):
+                    meta = {k: v for k, v in result.items() if k not in ("role", "content")}
+                    meta.update(job_id=identifier, reply_to="ask:" + job["arguments"]["turn_id"])
+                    append(session, owner, "reply:" + identifier, "assistant", result["content"], meta)
+                elif op not in ("chat", "paper_poll"):
+                    append(session, owner, "result:" + identifier, "action", op.replace("_", " ").capitalize() + " completed.",
+                           {"job_id": identifier, "operation": op, "artifact_id": result.get("id") or result.get("report_id")})
                 saved.update(
                     status="complete",
                     progress=1,
@@ -127,12 +150,12 @@ class Jobs:
                     details={},
                 updated_at=now(),
             )
-        if self.backend == "celery":
-            from .worker import celery_app
-
-            celery_app.send_task("quantara.execute", args=[identifier, owner])
-        else:
-            (self.chat_executor if job["operation"] == "chat" else self.executor).submit(self.execute, identifier, owner)
+        try:
+            self.dispatch(identifier, owner, job["operation"])
+        except Exception:
+            with self.store.edit("job", identifier, owner) as saved:
+                if saved["status"] == "queued":
+                    saved.update(status="failed", error="The worker queue is unavailable. Retry this task.", updated_at=now())
         return self.store.get("job", identifier, owner)
 
     def recover_stale(self, owner, seconds=900):

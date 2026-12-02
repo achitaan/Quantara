@@ -8,7 +8,14 @@ import {
   type ReactNode,
 } from "react";
 import ReactMarkdown from "react-markdown";
-import { CurrentHero, CurrentOverview } from "@/components/current-overview";
+import { FieldChat } from "@/components/field-chat";
+import type { ToolId } from "@/lib/research-tools";
+import {
+  CurrentHero,
+  CurrentOverview,
+  Holdings,
+  type CurrentSection,
+} from "@/components/current-overview";
 import {
   EquityCharts,
   SeriesChart,
@@ -27,20 +34,27 @@ import {
   type Strategy,
 } from "@/lib/client";
 
-const sections = [
-  "Overview",
-  "Portfolio",
-  "Market data",
-  "Strategies",
-  "Simulator",
-  "Paper trading",
-  "Signals",
-  "Cash flow",
-  "Tax research",
-  "Models",
-  "Assistant",
-] as const;
-type Section = (typeof sections)[number];
+const workspaceTools: Record<CurrentSection, readonly ToolId[]> = {
+  Overview: [],
+  Portfolio: ["holdings", "ledger", "portfolio-create", "risk"],
+  "Market data": [
+    "market-library",
+    "market-import",
+    "market-fetch",
+    "watchlist",
+    "watches",
+  ],
+  Strategies: ["strategies", "strategy-create"],
+  Simulator: ["backtest", "experiments"],
+  "Paper trading": ["paper", "paper-create"],
+  Signals: ["signals", "signal-evaluate", "news", "headline"],
+  "Cash flow": ["forecast", "cash-import"],
+  "Tax research": ["tax"],
+  Models: ["models", "train"],
+  Assistant: ["memory", "reports", "demo", "documents", "catch-up"],
+};
+const workspaceSections = Object.keys(workspaceTools) as CurrentSection[];
+
 const money = (n: number, currency = "USD") =>
   new Intl.NumberFormat("en-CA", {
     style: "currency",
@@ -101,20 +115,11 @@ function ThemeSwitch({
     </button>
   );
 }
-function Icon({ name }: { name: string }) {
-  const paths: Record<string, string> = {
-    Overview: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
-    Portfolio: "M3 7h18v14H3z M8 7V3h8v4 M3 12h18 M10 12v3h4v-3",
-    "Market data": "M3 20V4 M3 20h18 M6 15l4-5 4 3 6-8",
-    Strategies: "M4 4h6v6H4z M14 14h6v6h-6z M10 7h7v7 M7 10v7h7",
-    Simulator: "M4 3l17 9L4 21z",
-    "Paper trading": "M4 3h16v18H4z M8 7h8 M8 12h8 M8 17h4",
-    Signals: "M3 12h4l3-8 4 16 3-8h4",
-    "Cash flow": "M3 8h18 M17 4l4 4-4 4 M21 16H3 M7 12l-4 4 4 4",
-    "Tax research": "M5 3h14v18H5z M9 7h6 M9 11h6 M9 15h6 M9 19h3",
-    Models: "M12 3l9 5v8l-9 5-9-5V8z M3 8l9 5 9-5 M12 13v8",
-    Assistant: "M3 4h18v13H9l-6 4z M7 8h10 M7 12h6",
-  };
+function Icon({ name }: { name: "Simulator" | "Models" }) {
+  const path =
+    name === "Simulator"
+      ? "M4 3l17 9L4 21z"
+      : "M12 3l9 5v8l-9 5-9-5V8z M3 8l9 5 9-5 M12 13v8";
   return (
     <svg
       viewBox="0 0 24 24"
@@ -125,7 +130,7 @@ function Icon({ name }: { name: string }) {
       strokeLinejoin="round"
       aria-hidden
     >
-      <path d={paths[name] || paths.Overview} />
+      <path d={path} />
     </svg>
   );
 }
@@ -226,17 +231,19 @@ function Panel({
   children,
   className = "",
 }: {
-  title: string;
+  title?: string;
   subtitle?: string;
   children: ReactNode;
   className?: string;
 }) {
   return (
     <section className={"panel " + className}>
-      <div className="panel-heading">
-        <h2>{title}</h2>
-        {subtitle && <p>{subtitle}</p>}
-      </div>
+      {(title || subtitle) && (
+        <div className="panel-heading">
+          {title && <h3>{title}</h3>}
+          {subtitle && <p>{subtitle}</p>}
+        </div>
+      )}
       {children}
     </section>
   );
@@ -508,24 +515,49 @@ function Result({ value }: { value: unknown }) {
     </div>
   );
 }
-const titles: Record<Section, string> = {
-  Overview: "Your research, connected.",
-  Portfolio: "Every position starts with a ledger.",
-  "Market data": "Know the history behind the numbers.",
-  Strategies: "Turn an idea into a repeatable rule.",
-  Simulator: "Test the idea before the trade.",
-  "Paper trading": "Follow a strategy as events arrive.",
-  Signals: "Put the headline in context.",
-  "Cash flow": "See what your cash can support.",
-  "Tax research": "Research losses with Canadian rules.",
-  Models: "Train, then challenge the result.",
-  Assistant: "Ask about the evidence.",
-};
-
 export default function Workspace() {
   const [user, setUser] = useState<string | null>(null),
     [checking, setChecking] = useState(true);
-  const [section, setSection] = useState<Section>("Overview");
+  const [section, setSection] = useState<ToolId | null>(null);
+  const [conversation, showConversation] = useState(false);
+  useEffect(() => {
+    function syncLocation() {
+      showConversation(window.location.hash === "#assistant");
+      setSection(null);
+    }
+    syncLocation();
+    window.addEventListener("popstate", syncLocation);
+    return () => window.removeEventListener("popstate", syncLocation);
+  }, []);
+  const activeSection: CurrentSection = !conversation
+    ? "Overview"
+    : workspaceSections.find(
+        (name) => section && workspaceTools[name].includes(section),
+      ) || "Assistant";
+  function switchSurface(inChat: boolean) {
+    if (inChat !== (window.location.hash === "#assistant")) {
+      window.history.pushState(
+        null,
+        "",
+        window.location.pathname +
+          window.location.search +
+          (inChat ? "#assistant" : ""),
+      );
+    }
+    showConversation(inChat);
+    window.scrollTo({ top: 0 });
+  }
+  function navigate(destination: CurrentSection) {
+    if (destination === "Overview") {
+      switchSurface(false);
+      setSection(null);
+      setError("");
+    } else {
+      openInAssistant(
+        destination === "Assistant" ? null : workspaceTools[destination][0],
+      );
+    }
+  }
   const [portfolios, setPortfolios] = useState<Portfolio[]>([]),
     [datasets, setDatasets] = useState<Market[]>([]),
     [strategies, setStrategies] = useState<Strategy[]>([]);
@@ -538,15 +570,23 @@ export default function Workspace() {
     [jobs, setJobs] = useState<Job[]>([]),
     [cashbook, setCashbook] = useState<Json[]>([]);
   const [health, setHealth] = useState<Record<string, Json>>({}),
-    [result, setResult] = useState<unknown>(null),
+    [toolResults, setToolResults] = useState<Partial<Record<ToolId, unknown>>>(
+      {},
+    ),
     [error, setError] = useState("");
+  const jobTools = useRef(new Map<string, ToolId>());
+  const result = section ? (toolResults[section] ?? null) : null;
+  function setResult(value: unknown, tool = section) {
+    if (tool) setToolResults((old) => ({ ...old, [tool]: value }));
+  }
   const [busy, setBusy] = useState(false),
     [selectedPortfolio, setPortfolio] = useState(""),
     [selectedDataset, setDataset] = useState("");
+  const [allocationMode, setAllocationMode] = useState(false);
   const [simulationResult, setSimulationResult] = useState<unknown>(null);
   const simulationResultsRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (section === "Simulator" && simulationResult) {
+    if (simulationResult && simulationResultsRef.current) {
       const frame = requestAnimationFrame(() =>
         simulationResultsRef.current?.scrollIntoView({
           behavior: "smooth",
@@ -555,31 +595,18 @@ export default function Workspace() {
       );
       return () => cancelAnimationFrame(frame);
     }
-  }, [section, simulationResult]);
-  const [messages, setMessages] = useState<
-      {
-        role: string;
-        content: string;
-        warning?: string;
-        meta?: Record<string, Json>;
-      }[]
-    >([]),
-    [conversation, setConversation] = useState<string>();
-  const [conversationList, setConversationList] = useState<RecordData[]>([]);
-  const [trainingResult, setTrainingResult] = useState<unknown>(null);
+  }, [simulationResult]);
   const [useRag, setUseRag] = useState(true);
-  const [clockTick, setClockTick] = useState(Date.now());
-  const [draftMessage, setDraftMessage] = useState("");
-  const chatMessagesRef = useRef<HTMLDivElement>(null);
+  const [trainingResult, setTrainingResult] = useState<unknown>(null);
   const [liveJobs, setLiveJobs] = useState<Record<string, Job>>({});
   const trainingResultsRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (section === "Models" && trainingResult)
+    if (trainingResult && trainingResultsRef.current)
       trainingResultsRef.current?.scrollIntoView({
         block: "start",
         behavior: "smooth",
       });
-  }, [section, trainingResult]);
+  }, [trainingResult]);
   const [pendingJobs, setPendingJobs] = useState<string[]>([]);
   const [preferences, setPreferences] = useState<{
     watchlist: string[];
@@ -637,8 +664,8 @@ export default function Workspace() {
     }
   }
   const refresh = useCallback(async () => {
-    const [p, d, s, b, a, n, m, r, j, doc, c, cb, h, prefs] = await Promise.all(
-      [
+    const [p, d, s, b, a, n, m, r, j, doc, cb, h, prefs, scope] =
+      await Promise.all([
         api<Portfolio[]>("portfolios"),
         api<Market[]>("market"),
         api<Strategy[]>("strategies"),
@@ -649,12 +676,13 @@ export default function Workspace() {
         api<RecordData[]>("reports"),
         api<Job[]>("jobs?include_results=false"),
         api<RecordData[]>("documents"),
-        api<RecordData[]>("conversations"),
         api<{ transactions: Json[] }>("cashflow/transactions"),
         api<Record<string, Json>>("health"),
         api<{ watchlist: string[]; theme: "dark" | "light" }>("settings"),
-      ],
-    );
+        api<{ portfolio_id?: string; dataset_id?: string; use_rag?: boolean }>(
+          "companion/context",
+        ),
+      ]);
     setPortfolios(p);
     setDatasets(d);
     setStrategies(s);
@@ -665,14 +693,24 @@ export default function Workspace() {
     setReports(r);
     setJobs(j);
     setDocuments(doc);
-    setConversationList(c);
     setCashbook(cb.transactions);
     setHealth(h);
     setPreferences({ ...prefs, theme: deviceTheme.current || prefs.theme });
     setPortfolio((v) =>
-      p.some((portfolio) => portfolio.id === v) ? v : p[0]?.id || "",
+      p.some((x) => x.id === scope.portfolio_id)
+        ? scope.portfolio_id!
+        : p.some((portfolio) => portfolio.id === v)
+          ? v
+          : p[0]?.id || "",
     );
-    setDataset((v) => v || d[0]?.id || "");
+    setDataset((v) =>
+      d.some((x) => x.id === scope.dataset_id)
+        ? scope.dataset_id!
+        : d.some((x) => x.id === v)
+          ? v
+          : d[0]?.id || "",
+    );
+    setUseRag(scope.use_rag ?? true);
   }, []);
   useEffect(() => {
     async function bootstrap() {
@@ -735,22 +773,11 @@ export default function Workspace() {
         );
         if (failed) setError(failed.error || "The operation failed.");
         for (const j of completed) {
-          setResult(j.result);
+          const origin = jobTools.current.get(j.id);
+          if (origin) setResult(j.result, origin);
+          jobTools.current.delete(j.id);
           if (j.operation === "backtest") setSimulationResult(j.result);
           if (j.operation === "train") setTrainingResult(j.result);
-          if (j.operation === "chat") {
-            const reply = record(j.result);
-            setConversation(text(reply.conversation_id));
-            setMessages((v) => [
-              ...v,
-              {
-                role: "assistant",
-                content: text(reply.content),
-                warning: text(reply.warning),
-                meta: reply,
-              },
-            ]);
-          }
         }
         if (completed.length || failed) await refresh();
       } catch (e) {
@@ -786,6 +813,7 @@ export default function Workspace() {
         typeof submitted.operation === "string" &&
         typeof submitted.id === "string"
       ) {
+        if (section) jobTools.current.set(submitted.id, section);
         setPendingJobs((ids) => [...new Set([...ids, text(submitted.id)])]);
         setJobs((existing) => [
           ...existing.filter((j) => j.id !== submitted.id),
@@ -860,27 +888,23 @@ export default function Workspace() {
     });
     return () => streams.forEach((stream) => stream.close());
   }, [user, watchIds]);
+  const toolJobs = active.filter(
+    (job) =>
+      job.operation !== "chat" &&
+      (jobTools.current.get(job.id) === section ||
+        (section === "backtest" && job.operation === "backtest") ||
+        (section === "train" && job.operation === "train")),
+  );
   const trainingJob = active.find((j) => j.operation === "train");
-  const chatJob = active.find((j) => j.operation === "chat");
   const backtestJob = active.find((j) => j.operation === "backtest");
   useEffect(() => {
-    if (section === "Models" && trainingJob)
+    if ((section === "train" || section === "models") && trainingJob)
       trainingResultsRef.current?.scrollIntoView({
         block: "start",
         behavior: "smooth",
       });
   }, [section, trainingJob?.id]);
-  useEffect(() => {
-    const element = chatMessagesRef.current;
-    if (element) element.scrollTop = element.scrollHeight;
-  }, [messages, chatJob?.details, section]);
-  useEffect(() => {
-    if (!chatJob) return;
-    const timer = setInterval(() => setClockTick(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [chatJob?.id]);
-  const lastTest = backtests.at(-1),
-    lastEquity = rows(record(lastTest?.state).equity);
+  const lastTest = backtests.at(-1);
   async function fileChange(
     path: string,
     file: File | undefined,
@@ -931,10 +955,26 @@ export default function Workspace() {
       });
     });
   }
-  function selectSection(next: Section) {
+  async function changeContext(
+    field: "portfolio_id" | "dataset_id" | "use_rag",
+    value: string | boolean,
+  ) {
+    try {
+      await api("companion/context", { [field]: value }, "PUT");
+      if (field === "portfolio_id") setPortfolio(String(value));
+      if (field === "dataset_id") setDataset(String(value));
+      if (field === "use_rag") setUseRag(Boolean(value));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Context could not be saved.");
+    }
+  }
+  function openInAssistant(next: ToolId | null) {
+    switchSurface(true);
+    selectSection(next);
+  }
+  function selectSection(next: ToolId | null) {
     setSection(next);
-    window.scrollTo({ top: 0, behavior: "auto" });
-    setResult(null);
+    if (next === "risk") setAllocationMode(false);
     setError("");
   }
   if (checking)
@@ -980,8 +1020,8 @@ export default function Workspace() {
                   username: get(data, "username"),
                   password: get(data, "password"),
                 });
-                setUser(v.username);
                 await refresh();
+                setUser(v.username);
               } catch (e) {
                 setError(e instanceof Error ? e.message : "Sign-in failed");
               } finally {
@@ -1017,8 +1057,17 @@ export default function Workspace() {
       </main>
     );
   return (
-    <div className="current-shell">
-      <a className="skip-link" href="#workspace-content">
+    <div
+      className={"current-shell" + (conversation ? " conversation-shell" : "")}
+    >
+      <a
+        className="skip-link"
+        href="#workspace-content"
+        onClick={(event) => {
+          event.preventDefault();
+          document.getElementById("workspace-content")?.focus();
+        }}
+      >
         Skip to content
       </a>
       <header className="current-header">
@@ -1026,7 +1075,7 @@ export default function Workspace() {
           <button
             type="button"
             className="brand current-brand"
-            onClick={() => selectSection("Overview")}
+            onClick={() => navigate("Overview")}
             aria-label="Quantara overview"
           >
             Quantara
@@ -1043,19 +1092,28 @@ export default function Workspace() {
                 ["Simulation", "Simulator", ["Simulator", "Paper trading"]],
                 ["Markets", "Market data", ["Market data", "Signals"]],
                 ["Insights", "Cash flow", ["Cash flow", "Tax research"]],
-              ] as [string, Section, Section[]][]
+              ] as [string, CurrentSection, CurrentSection[]][]
             ).map(([name, destination, members]) => (
               <button
                 type="button"
                 key={name}
                 aria-label={"Open " + name + " workspace"}
-                aria-pressed={members.includes(section)}
-                onClick={() => selectSection(destination)}
+                aria-pressed={members.includes(activeSection)}
+                onClick={() => navigate(destination)}
               >
                 {name}
               </button>
             ))}
           </div>
+          <button
+            className="current-companion-link"
+            type="button"
+            aria-label="Ask Quantara"
+            onClick={() => navigate("Assistant")}
+          >
+            <img src="/marmot/portrait.webp" alt="" width="32" height="36" />
+            Ask Quantara
+          </button>
           <details
             className="current-account"
             onKeyDown={(e) => {
@@ -1093,6 +1151,17 @@ export default function Workspace() {
                   try {
                     await api("auth/logout", {});
                     setUser(null);
+                    switchSurface(false);
+                    setSection(null);
+                    setToolResults({});
+                    jobTools.current.clear();
+                    setSimulationResult(null);
+                    setTrainingResult(null);
+                    setJobs([]);
+                    setPendingJobs([]);
+                    setLiveJobs({});
+                    setPortfolio("");
+                    setDataset("");
                   } catch (e) {
                     setError(
                       e instanceof Error ? e.message : "Sign-out failed.",
@@ -1119,14 +1188,16 @@ export default function Workspace() {
           </details>
         </div>
         <nav aria-label="Workspace" className="current-tool-nav">
-          {sections.map((s) => (
+          {workspaceSections.map((s) => (
             <button
               type="button"
               key={s}
-              aria-label={s}
-              aria-current={section === s ? "page" : undefined}
-              className={section === s ? "selected" : ""}
-              onClick={() => selectSection(s)}
+              aria-label={
+                s === "Assistant" ? "Assistant · Quantara conversation" : s
+              }
+              aria-current={activeSection === s ? "page" : undefined}
+              className={activeSection === s ? "selected" : ""}
+              onClick={() => navigate(s)}
             >
               {s}
               {s === "Paper trading" &&
@@ -1143,177 +1214,204 @@ export default function Workspace() {
           ))}
         </nav>
       </header>
-      <main className="current-main" id="workspace-content" tabIndex={-1}>
-        {section === "Overview" && (
-          <CurrentHero
-            portfolios={portfolios}
-            portfolio={portfolio}
-            onSelect={setPortfolio}
-          />
+      <main
+        className={conversation ? "current-main field-main" : "current-main"}
+        id="workspace-content"
+        tabIndex={-1}
+      >
+        {error && (
+          <div className="error global-error" role="alert">
+            {error}
+            <button onClick={() => setError("")} aria-label="Dismiss error">
+              ×
+            </button>
+          </div>
         )}
-        <div
-          className={
-            section === "Overview"
-              ? "content current-content current-overview-content"
-              : "content current-content"
-          }
-        >
-          {section !== "Overview" && (
-            <div className="page-heading">
-              <div>
-                <p className="eyebrow">{section.toUpperCase()}</p>
-                <h1>{titles[section]}</h1>
-                <p>
-                  Run the calculation. Keep the evidence. Compare what changes.
-                </p>
-              </div>
-            </div>
-          )}
-          {error && (
-            <div className="error" role="alert">
-              {error}
-              <button onClick={() => setError("")} aria-label="Dismiss error">
-                ×
-              </button>
-            </div>
-          )}
-          {active.length > 0 && (
-            <div className="job-list">
-              {active.map((j) => (
-                <div className="job" key={j.id}>
-                  <div>
-                    <strong>{label(j.operation)}</strong>
-                    <span>{j.message}</span>
-                  </div>
-                  <progress max="1" value={j.progress} />
-                  <button
-                    onClick={() => void submit("jobs/" + j.id + "/cancel", {})}
-                  >
-                    Cancel
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-          {!datasets.length && section !== "Overview" && (
-            <p className="notice">
-              Start with “Load research demo” on Overview, or import your own
-              records and market data.
-            </p>
-          )}
-          {section === "Overview" && (
-            <CurrentOverview
+        {!conversation && (
+          <>
+            <CurrentHero
+              portfolios={portfolios}
               portfolio={portfolio}
-              watchlist={preferences.watchlist}
-              backtests={backtests}
-              reports={reports}
-              datasetCount={datasets.length}
-              strategyCount={strategies.length}
-              busy={busy}
-              onNavigate={selectSection}
-              onDemo={() => void submit("demo", {})}
-              onPortfolioAction={(action) => {
-                selectSection("Portfolio");
-                requestAnimationFrame(() => {
-                  const target = document.getElementById(
-                    action === "risk" ? "portfolio-risk" : "portfolio-records",
-                  );
-                  target?.scrollIntoView({ block: "start" });
-                  target?.focus({ preventScroll: true });
-                });
-              }}
-              simulation={
-                <>
-                  {lastTest && (
-                    <p className="current-experiment-name">
-                      {text(lastTest.name)}
-                    </p>
-                  )}
-                  {lastTest && lastTest.engine_version !== 2 && (
-                    <p className="notice">
-                      Earlier simulator result. Rerun this experiment with the
-                      corrected engine.
-                    </p>
-                  )}
-                  <SeriesChart
-                    title="Simulated equity"
-                    series={[
-                      {
-                        name: "Strategy",
-                        points: lastEquity.map((p) => ({
-                          x: text(p.timestamp ?? p.date),
-                          y: number(p.equity),
-                        })),
-                      },
-                      {
-                        name: "Benchmark",
-                        points: rows(lastTest?.benchmark_curve).map((p) => ({
-                          x: text(p.timestamp ?? p.date),
-                          y: number(p.equity),
-                        })),
-                      },
-                    ]}
-                  />
-                </>
-              }
+              onSelect={(id) => void changeContext("portfolio_id", id)}
             />
-          )}
-          {section === "Portfolio" && (
-            <>
-              <div className="grid" id="portfolio-records" tabIndex={-1}>
-                <Panel title="Your portfolios">
-                  <label className="field">
-                    <span>Active portfolio</span>
-                    <select
-                      value={selectedPortfolio}
-                      onChange={(e) => setPortfolio(e.target.value)}
+            <div className="content current-content current-overview-content">
+              <CurrentOverview
+                portfolio={portfolio}
+                watchlist={preferences.watchlist}
+                backtests={backtests}
+                reports={reports}
+                datasetCount={datasets.length}
+                strategyCount={strategies.length}
+                busy={busy}
+                onNavigate={navigate}
+                onDemo={() => void submit("demo", {})}
+                onWatchlist={() => openInAssistant("watchlist")}
+                onPortfolioAction={(action) =>
+                  openInAssistant(
+                    action === "risk"
+                      ? "risk"
+                      : portfolio
+                        ? "ledger"
+                        : "portfolio-create",
+                  )
+                }
+                simulation={
+                  <>
+                    {lastTest && (
+                      <p className="current-experiment-name">
+                        {text(lastTest.name)}
+                      </p>
+                    )}
+                    {lastTest && lastTest.engine_version !== 2 && (
+                      <p className="notice">
+                        Earlier simulator result. Rerun this experiment with the
+                        corrected engine.
+                      </p>
+                    )}
+                    <SeriesChart
+                      title="Simulated equity"
+                      series={[
+                        {
+                          name: "Strategy",
+                          points: rows(record(lastTest?.state).equity).map(
+                            (p) => ({
+                              x: text(p.timestamp ?? p.date),
+                              y: number(p.equity),
+                            }),
+                          ),
+                        },
+                        {
+                          name: "Benchmark",
+                          points: rows(lastTest?.benchmark_curve).map((p) => ({
+                            x: text(p.timestamp ?? p.date),
+                            y: number(p.equity),
+                          })),
+                        },
+                      ]}
+                    />
+                  </>
+                }
+              />
+              <footer>
+                <span className="current-footer-brand">
+                  Quantara <small>Invest with intention.</small>
+                </span>
+                <span>
+                  Local-first · Reproducible history · Virtual execution
+                </span>
+              </footer>
+            </div>
+          </>
+        )}
+        <div hidden={!conversation} className="conversation-surface">
+          <FieldChat
+            key={user}
+            visible={conversation}
+            activeAction={section}
+            onAction={selectSection}
+            jobs={jobs.map((j) =>
+              j.status === "queued" || j.status === "running"
+                ? liveJobs[j.id] || j
+                : j,
+            )}
+            onJob={(j) => {
+              setJobs((old) => [...old.filter((x) => x.id !== j.id), j]);
+              setPendingJobs((ids) => [...new Set([...ids, j.id])]);
+            }}
+            portfolio={selectedPortfolio}
+            dataset={selectedDataset}
+            useRag={useRag}
+            contextControls={
+              <>
+                <label>
+                  Portfolio
+                  <select
+                    value={selectedPortfolio}
+                    onChange={(e) =>
+                      void changeContext("portfolio_id", e.target.value)
+                    }
+                  >
+                    {portfolios.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Market history
+                  <select
+                    value={selectedDataset}
+                    onChange={(e) =>
+                      void changeContext("dataset_id", e.target.value)
+                    }
+                  >
+                    {datasets.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={useRag}
+                    onChange={(e) =>
+                      void changeContext("use_rag", e.target.checked)
+                    }
+                  />{" "}
+                  Search document library
+                </label>
+              </>
+            }
+            modelStatus={
+              health.model_ready
+                ? text(health.model) +
+                  " · " +
+                  number(health.context_tokens) / 1024 +
+                  "K context"
+                : "Local workspace · research tools available"
+            }
+            render={(v) => <Result value={v} />}
+            onFile={async (f) => {
+              await upload("documents/pdf", f);
+              await refresh();
+            }}
+          >
+            {toolJobs.length > 0 && (
+              <div className="job-list">
+                {toolJobs.map((j) => (
+                  <div className="job" key={j.id}>
+                    <div>
+                      <strong>{label(j.operation)}</strong>
+                      <span>{j.message}</span>
+                    </div>
+                    <progress max="1" value={j.progress} />
+                    <button
+                      onClick={() =>
+                        void submit("jobs/" + j.id + "/cancel", {})
+                      }
                     >
-                      {portfolios.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  {portfolio && (
-                    <>
-                      <div className="balance">
-                        <small>{portfolio.currency} cash</small>
-                        <strong>
-                          {money(portfolio.balance.cash, portfolio.currency)}
-                        </strong>
-                      </div>
-                      <Table
-                        data={Object.entries(portfolio.balance.holdings).map(
-                          ([symbol, quantity]) => ({ symbol, quantity }),
-                        )}
-                        keys={["symbol", "quantity"]}
-                      />
-                      <label className="file">
-                        Import transaction CSV
-                        <input
-                          type="file"
-                          accept=".csv"
-                          onChange={(e) =>
-                            void fileChange(
-                              "portfolios/" + portfolio.id + "/csv",
-                              e.target.files?.[0],
-                            )
-                          }
-                        />
-                      </label>
-                      <small>
-                        Columns: external_id, timestamp (with timezone), type,
-                        symbol, quantity, price, amount, fee, currency, fx_cad,
-                        account, account_type, affiliated.
-                      </small>
-                    </>
-                  )}
-                </Panel>
-                <Panel
-                  title="Create a portfolio"
-                  subtitle="Start with a cash deposit, then import your transactions."
-                >
+                      Cancel
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            {section === "holdings" && (
+              <>
+                <Holdings
+                  portfolios={portfolios}
+                  portfolio={portfolio}
+                  onSelect={(id) => void changeContext("portfolio_id", id)}
+                  open={selectSection}
+                />
+              </>
+            )}
+            {section === "portfolio-create" && (
+              <>
+                <Panel subtitle="Start with a cash deposit, then import your transactions.">
                   <form
                     onSubmit={form((d) =>
                       api("portfolios", {
@@ -1354,34 +1452,98 @@ export default function Workspace() {
                     </button>
                   </form>
                 </Panel>
-              </div>
-              {portfolio && (
-                <Panel title="Transaction ledger">
-                  <Table
-                    data={
-                      portfolio.transactions as unknown as Record<
-                        string,
-                        Json
-                      >[]
-                    }
-                    keys={[
-                      "timestamp",
-                      "type",
-                      "symbol",
-                      "quantity",
-                      "price",
-                      "amount",
-                      "fee",
-                      "fx_cad",
-                    ]}
-                  />
-                </Panel>
-              )}
-              <div id="portfolio-risk" tabIndex={-1}>
-                <Panel
-                  title="Risk and allocation"
-                  subtitle="Equal-weight risk research and allocation proposals from selected market history."
-                >
+              </>
+            )}
+            {section === "ledger" && (
+              <>
+                {portfolio ? (
+                  <>
+                    {" "}
+                    <label className="field">
+                      <span>Active portfolio</span>
+                      <select
+                        value={selectedPortfolio}
+                        onChange={(e) =>
+                          void changeContext("portfolio_id", e.target.value)
+                        }
+                      >
+                        {portfolios.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>{" "}
+                    <label className="file">
+                      Import transaction CSV
+                      <input
+                        type="file"
+                        accept=".csv"
+                        onChange={(e) =>
+                          void fileChange(
+                            "portfolios/" + portfolio.id + "/csv",
+                            e.target.files?.[0],
+                          )
+                        }
+                      />
+                    </label>
+                    <small>
+                      Columns: external_id, timestamp (with timezone), type,
+                      symbol, quantity, price, amount, fee, currency, fx_cad,
+                      account, account_type, affiliated.
+                    </small>{" "}
+                    {portfolio && (
+                      <Panel title="Transaction ledger">
+                        <Table
+                          data={
+                            portfolio.transactions as unknown as Record<
+                              string,
+                              Json
+                            >[]
+                          }
+                          keys={[
+                            "timestamp",
+                            "type",
+                            "symbol",
+                            "quantity",
+                            "price",
+                            "amount",
+                            "fee",
+                            "fx_cad",
+                          ]}
+                        />
+                      </Panel>
+                    )}
+                  </>
+                ) : (
+                  <div className="tool-empty">
+                    <p>Create a portfolio before importing transactions.</p>
+                    <div className="tool-links">
+                      <button
+                        type="button"
+                        onClick={() => selectSection("portfolio-create")}
+                      >
+                        Create a portfolio
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+            {section === "risk" && (
+              <>
+                {!dataset && (
+                  <div className="tool-empty">
+                    <p>Add price history to run an analysis.</p>
+                    <div className="tool-links">
+                      <button onClick={() => selectSection("market-import")}>
+                        {" "}
+                        Import price history
+                      </button>
+                    </div>
+                  </div>
+                )}
+                <Panel subtitle="Equal-weight risk research and allocation proposals from selected market history.">
                   <form
                     className="form-grid"
                     onSubmit={form((d) =>
@@ -1416,7 +1578,9 @@ export default function Workspace() {
                       <span>Market history</span>
                       <select
                         value={selectedDataset}
-                        onChange={(e) => setDataset(e.target.value)}
+                        onChange={(e) =>
+                          void changeContext("dataset_id", e.target.value)
+                        }
                       >
                         {datasetOptions.map((o) => (
                           <option key={o.value} value={o.value}>
@@ -1425,95 +1589,121 @@ export default function Workspace() {
                         ))}
                       </select>
                     </label>
-                    <Field
-                      name="analysis"
-                      title="Analysis"
-                      options={["risk", "optimize"]}
-                    />
-                    <Field
-                      name="method"
-                      title="Allocation method"
-                      options={methods}
-                    />
-                    <Field
-                      name="cap"
-                      title="Maximum asset weight"
-                      type="number"
-                      min={0.01}
-                      max={1}
-                      step={0.01}
-                      value={1}
-                    />
-                    <Field
-                      name="views"
-                      title="Annual return views (Black–Litterman)"
-                      value=""
-                      required={false}
-                    />
+                    <label className="field">
+                      <span>Analysis</span>
+                      <select
+                        name="analysis"
+                        value={allocationMode ? "optimize" : "risk"}
+                        onChange={(event) =>
+                          setAllocationMode(event.target.value === "optimize")
+                        }
+                      >
+                        <option value="risk">Portfolio risk</option>
+                        <option value="optimize">Optimize allocation</option>
+                      </select>
+                    </label>
+                    {allocationMode && (
+                      <>
+                        <Field
+                          name="method"
+                          title="Allocation method"
+                          options={methods}
+                        />
+                        <Field
+                          name="cap"
+                          title="Maximum asset weight"
+                          type="number"
+                          min={0.01}
+                          max={1}
+                          step={0.01}
+                          value={1}
+                        />
+                        <Field
+                          name="views"
+                          title="Annual return views (Black–Litterman)"
+                          value=""
+                          required={false}
+                        />
+                      </>
+                    )}
                     <button className="primary" disabled={busy || !dataset}>
                       Run analysis
                     </button>
                   </form>
                   <small>
                     Risk uses equal weights over recorded holdings (or dataset
-                    symbols when no holdings exist). Return views use
-                    AAPL=0.08,MSFT=0.06.
+                    symbols when no holdings exist).{" "}
+                    {allocationMode && "Return views use AAPL=0.08,MSFT=0.06."}
                   </small>
                 </Panel>
-              </div>
-            </>
-          )}
-          {section === "Market data" && (
-            <>
-              <Panel
-                title="Research watchlist"
-                subtitle="Saved symbols for your research workspace."
-              >
-                <form
-                  className="form-grid"
-                  onSubmit={form((d) =>
-                    api(
-                      "settings",
-                      {
-                        watchlist: [...new Set(split(get(d, "watchlist")))],
-                        theme: preferences.theme,
-                      },
-                      "PUT",
-                    ),
-                  )}
-                >
-                  <Field
-                    key={preferences.watchlist.join(",")}
-                    name="watchlist"
-                    title="Watchlist symbols"
-                    value={preferences.watchlist.join(",")}
-                    required={false}
+              </>
+            )}
+            {section === "watchlist" && (
+              <>
+                <Panel subtitle="Saved symbols for your research workspace.">
+                  <form
+                    className="form-grid"
+                    onSubmit={form((d) =>
+                      api(
+                        "settings",
+                        {
+                          watchlist: [...new Set(split(get(d, "watchlist")))],
+                          theme: preferences.theme,
+                        },
+                        "PUT",
+                      ),
+                    )}
+                  >
+                    <Field
+                      key={preferences.watchlist.join(",")}
+                      name="watchlist"
+                      title="Watchlist symbols"
+                      value={preferences.watchlist.join(",")}
+                      required={false}
+                    />
+                    <button className="primary" disabled={busy}>
+                      Save watchlist
+                    </button>
+                  </form>
+                </Panel>
+              </>
+            )}
+            {section === "market-library" && (
+              <>
+                <Panel subtitle="Fixture labels and provider coverage travel with every result.">
+                  <Table
+                    data={datasets as unknown as Record<string, Json>[]}
+                    keys={[
+                      "name",
+                      "interval",
+                      "source",
+                      "fixture",
+                      "start",
+                      "end",
+                      "bars_count",
+                      "coverage",
+                    ]}
                   />
-                  <button className="primary" disabled={busy}>
-                    Save watchlist
+                </Panel>
+                <div className="tool-links">
+                  <button
+                    type="button"
+                    onClick={() => selectSection("market-import")}
+                  >
+                    Import CSV
                   </button>
-                </form>
-              </Panel>
-              <Panel
-                title="History library"
-                subtitle="Fixture labels and provider coverage travel with every result."
-              >
-                <Table
-                  data={datasets as unknown as Record<string, Json>[]}
-                  keys={[
-                    "name",
-                    "interval",
-                    "source",
-                    "fixture",
-                    "start",
-                    "end",
-                    "bars_count",
-                    "coverage",
-                  ]}
-                />
-              </Panel>
-              <div className="grid">
-                <Panel title="Fetch research history">
+                  <button
+                    type="button"
+                    onClick={() => selectSection("market-fetch")}
+                  >
+                    Fetch prices
+                  </button>
+                </div>
+              </>
+            )}
+            {section === "market-fetch" && (
+              <>
+                <Panel>
                   <form
                     className="form-grid"
                     onSubmit={form((d) =>
@@ -1562,10 +1752,19 @@ export default function Workspace() {
                     credentials and uses IEX coverage.
                   </small>
                 </Panel>
-                <Panel
-                  title="Import an archive"
-                  subtitle="Raw, aligned OHLCV bars and explicit corporate actions."
-                >
+                <div className="tool-links">
+                  <button
+                    type="button"
+                    onClick={() => selectSection("market-library")}
+                  >
+                    Browse saved datasets
+                  </button>
+                </div>
+              </>
+            )}
+            {section === "market-import" && (
+              <>
+                <Panel subtitle="Raw, aligned OHLCV bars and explicit corporate actions.">
                   <form
                     onSubmit={form(async (d) => {
                       const file = d.get("file") as File;
@@ -1603,261 +1802,311 @@ export default function Workspace() {
                     actions with the full dataset JSON API.
                   </small>
                 </Panel>
-              </div>
-            </>
-          )}
-          {section === "Strategies" && (
-            <div className="grid">
-              <Panel title="Strategy library">
-                <Table
-                  data={strategies as unknown as Record<string, Json>[]}
-                  keys={[
-                    "name",
-                    "type",
-                    "symbols",
-                    "fast",
-                    "slow",
-                    "rebalance_every",
-                  ]}
-                />
-              </Panel>
-              <Panel
-                title="Create a strategy"
-                subtitle="Rules are validated before they can execute."
-              >
-                <form
-                  className="form-grid"
-                  onSubmit={form((d) =>
-                    api("strategies", {
-                      name: get(d, "name"),
-                      type: get(d, "type"),
-                      symbols: split(get(d, "symbols")),
-                      fast: num(d, "fast"),
-                      slow: num(d, "slow"),
-                      rebalance_every: num(d, "rebalance"),
-                      method: get(d, "method"),
-                      rsi_buy: num(d, "rsi_buy"),
-                      rsi_sell: num(d, "rsi_sell"),
-                      sentiment_threshold: num(d, "threshold"),
-                      ...(get(d, "limit")
-                        ? { limit_offset_bps: num(d, "limit") }
-                        : {}),
-                      ...(get(d, "model_id")
-                        ? { model_id: get(d, "model_id") }
-                        : {}),
-                    }),
-                  )}
-                >
-                  <Field
-                    name="name"
-                    title="Strategy name"
-                    value="Moving average research"
-                  />
-                  <Field
-                    name="type"
-                    title="Rule template"
-                    value="sma"
-                    options={[
-                      "buy_hold",
-                      "sma",
-                      "rsi",
-                      "momentum",
-                      "rebalance",
-                      "sentiment",
-                      "rl",
-                    ]}
-                  />
-                  <Field name="symbols" title="Symbols" value="AAPL,MSFT" />
-                  <Field
-                    name="fast"
-                    title="Fast / RSI window (bars)"
-                    type="number"
-                    min={2}
-                    value={10}
-                  />
-                  <Field
-                    name="slow"
-                    title="Slow / momentum window (bars)"
-                    type="number"
-                    min={3}
-                    value={30}
-                  />
-                  <Field
-                    name="rebalance"
-                    title="Rebalance every (bars)"
-                    type="number"
-                    min={1}
-                    value={20}
-                  />
-                  <Field
-                    name="method"
-                    title="Rebalance allocation"
-                    options={methods.filter((m) => m !== "black_litterman")}
-                  />
-                  <Field
-                    name="rsi_buy"
-                    title="RSI buy threshold"
-                    type="number"
-                    min={0}
-                    max={100}
-                    value={30}
-                  />
-                  <Field
-                    name="rsi_sell"
-                    title="RSI sell threshold"
-                    type="number"
-                    min={0}
-                    max={100}
-                    value={70}
-                  />
-                  <Field
-                    name="threshold"
-                    title="Sentiment threshold"
-                    type="number"
-                    min={-1}
-                    max={1}
-                    step={0.01}
-                    value={0.2}
-                  />
-                  <Field
-                    name="limit"
-                    title="Limit offset (bps, blank for market)"
-                    type="number"
-                    min={0}
-                    required={false}
-                  />
-                  <Field
-                    name="model_id"
-                    title="Trained policy"
-                    required={false}
-                    options={[
-                      { value: "", label: "No policy" },
-                      ...models.map((m) => ({
-                        value: m.id,
-                        label:
-                          text(m.name) +
-                          (m.observation_version !== 2
-                            ? " · Retrain required"
-                            : ""),
-                      })),
-                    ]}
-                  />
-                  <button className="primary" disabled={busy}>
-                    Save strategy
-                  </button>
-                </form>
-              </Panel>
-            </div>
-          )}
-          {section === "Simulator" && (
-            <>
-              <Panel
-                title="Historical simulation"
-                subtitle="Long-only • next-bar execution • reproducible dataset versions"
-              >
-                <p>
-                  Replay historical prices to test a strategy. Signals use
-                  closing data and orders can fill on a later bar. Results show
-                  portfolio value, return, drawdown and trades. This run
-                  finishes once; use Paper trading for ongoing simulation.
-                </p>
-                <form
-                  className="form-grid"
-                  onSubmit={form((d) =>
-                    api("backtests", {
-                      dataset_id: get(d, "dataset_id"),
-                      strategy_id: get(d, "strategy_id"),
-                      capital: num(d, "capital"),
-                      commission: num(d, "commission"),
-                      slippage_bps: num(d, "slippage"),
-                      spread_bps: num(d, "spread"),
-                      participation: num(d, "participation"),
-                      benchmark: get(d, "benchmark"),
-                      evaluation: get(d, "evaluation"),
-                    }),
-                  )}
-                >
-                  <Field
-                    name="dataset_id"
-                    title="History"
-                    options={datasetOptions}
-                  />
-                  <Field
-                    name="strategy_id"
-                    title="Strategy"
-                    options={strategyOptions}
-                  />
-                  <Field
-                    name="capital"
-                    title="Initial USD capital"
-                    type="number"
-                    min={1}
-                    value={100000}
-                  />
-                  <Field
-                    name="commission"
-                    title="Commission per fill"
-                    type="number"
-                    min={0}
-                    step={0.01}
-                    value={0}
-                  />
-                  <Field
-                    name="slippage"
-                    title="Slippage (basis points)"
-                    type="number"
-                    min={0}
-                    step={0.1}
-                    value={5}
-                  />
-                  <Field
-                    name="spread"
-                    title="Bid/ask spread (basis points)"
-                    type="number"
-                    min={0}
-                    max={1000}
-                    step={0.1}
-                    value={0}
-                  />
-                  <Field
-                    name="participation"
-                    title="Maximum share of bar volume"
-                    type="number"
-                    min={0.000001}
-                    max={1}
-                    step="any"
-                    value={0.01}
-                  />
-                  <Field
-                    name="benchmark"
-                    title="Benchmark symbol"
-                    value="SPY"
-                  />
-                  <Field
-                    name="evaluation"
-                    title="Evaluation period"
-                    options={["full", "test", "walk_forward"]}
-                  />
+                <div className="tool-links">
                   <button
-                    className="primary"
-                    disabled={
-                      busy ||
-                      !strategies.length ||
-                      !datasets.length ||
-                      active.some((j) => j.operation === "backtest")
-                    }
+                    type="button"
+                    onClick={() => selectSection("market-library")}
                   >
-                    {active.some((j) => j.operation === "backtest")
-                      ? "Simulation running…"
-                      : "Run simulation →"}
+                    Browse saved datasets
                   </button>
-                </form>
-                <small>
-                  Chronological split: 60% training, 20% validation, 20% test.
-                  Walk-forward summarizes consecutive test windows using fixed
-                  rules, without retraining.
-                </small>
-              </Panel>
+                </div>
+              </>
+            )}
+            {section === "strategies" && (
+              <>
+                <Panel>
+                  <Table
+                    data={strategies as unknown as Record<string, Json>[]}
+                    keys={[
+                      "name",
+                      "type",
+                      "symbols",
+                      "fast",
+                      "slow",
+                      "rebalance_every",
+                    ]}
+                  />
+                </Panel>
+                <div className="tool-links">
+                  <button
+                    type="button"
+                    onClick={() => selectSection("strategy-create")}
+                  >
+                    Create a strategy
+                  </button>
+                </div>
+              </>
+            )}
+            {section === "strategy-create" && (
+              <>
+                <Panel subtitle="Rules are validated before they can execute.">
+                  <form
+                    className="form-grid"
+                    onSubmit={form((d) =>
+                      api("strategies", {
+                        name: get(d, "name"),
+                        type: get(d, "type"),
+                        symbols: split(get(d, "symbols")),
+                        fast: num(d, "fast"),
+                        slow: num(d, "slow"),
+                        rebalance_every: num(d, "rebalance"),
+                        method: get(d, "method"),
+                        rsi_buy: num(d, "rsi_buy"),
+                        rsi_sell: num(d, "rsi_sell"),
+                        sentiment_threshold: num(d, "threshold"),
+                        ...(get(d, "limit")
+                          ? { limit_offset_bps: num(d, "limit") }
+                          : {}),
+                        ...(get(d, "model_id")
+                          ? { model_id: get(d, "model_id") }
+                          : {}),
+                      }),
+                    )}
+                  >
+                    <Field
+                      name="name"
+                      title="Strategy name"
+                      value="Moving average research"
+                    />
+                    <Field
+                      name="type"
+                      title="Rule template"
+                      value="sma"
+                      options={[
+                        "buy_hold",
+                        "sma",
+                        "rsi",
+                        "momentum",
+                        "rebalance",
+                        "sentiment",
+                        "rl",
+                      ]}
+                    />
+                    <Field name="symbols" title="Symbols" value="AAPL,MSFT" />
+                    <Field
+                      name="fast"
+                      title="Fast / RSI window (bars)"
+                      type="number"
+                      min={2}
+                      value={10}
+                    />
+                    <Field
+                      name="slow"
+                      title="Slow / momentum window (bars)"
+                      type="number"
+                      min={3}
+                      value={30}
+                    />
+                    <Field
+                      name="rebalance"
+                      title="Rebalance every (bars)"
+                      type="number"
+                      min={1}
+                      value={20}
+                    />
+                    <Field
+                      name="method"
+                      title="Rebalance allocation"
+                      options={methods.filter((m) => m !== "black_litterman")}
+                    />
+                    <Field
+                      name="rsi_buy"
+                      title="RSI buy threshold"
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={30}
+                    />
+                    <Field
+                      name="rsi_sell"
+                      title="RSI sell threshold"
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={70}
+                    />
+                    <Field
+                      name="threshold"
+                      title="Sentiment threshold"
+                      type="number"
+                      min={-1}
+                      max={1}
+                      step={0.01}
+                      value={0.2}
+                    />
+                    <Field
+                      name="limit"
+                      title="Limit offset (bps, blank for market)"
+                      type="number"
+                      min={0}
+                      required={false}
+                    />
+                    <Field
+                      name="model_id"
+                      title="Trained policy"
+                      required={false}
+                      options={[
+                        { value: "", label: "No policy" },
+                        ...models.map((m) => ({
+                          value: m.id,
+                          label:
+                            text(m.name) +
+                            (m.observation_version !== 2
+                              ? " · Retrain required"
+                              : ""),
+                        })),
+                      ]}
+                    />
+                    <button className="primary" disabled={busy}>
+                      Save strategy
+                    </button>
+                  </form>
+                </Panel>
+              </>
+            )}
+            {section === "backtest" && (
+              <>
+                {(!datasets.length || !strategies.length) && (
+                  <div className="tool-empty">
+                    <p>
+                      Choose a price history and a strategy to run a backtest.
+                    </p>
+                    <div className="tool-links">
+                      <button
+                        type="button"
+                        onClick={() => selectSection("market-import")}
+                      >
+                        Import prices
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => selectSection("strategy-create")}
+                      >
+                        Create a strategy
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => selectSection("demo")}
+                      >
+                        Try demo data
+                      </button>
+                    </div>
+                  </div>
+                )}
+                <Panel>
+                  {" "}
+                  <form
+                    className="form-grid"
+                    onSubmit={form((d) =>
+                      api("backtests", {
+                        dataset_id: get(d, "dataset_id"),
+                        strategy_id: get(d, "strategy_id"),
+                        capital: num(d, "capital"),
+                        commission: num(d, "commission"),
+                        slippage_bps: num(d, "slippage"),
+                        spread_bps: num(d, "spread"),
+                        participation: num(d, "participation"),
+                        benchmark: get(d, "benchmark"),
+                        evaluation: get(d, "evaluation"),
+                      }),
+                    )}
+                  >
+                    <Field
+                      name="dataset_id"
+                      title="History"
+                      options={datasetOptions}
+                    />
+                    <Field
+                      name="strategy_id"
+                      title="Strategy"
+                      options={strategyOptions}
+                    />
+                    <Field
+                      name="capital"
+                      title="Initial USD capital"
+                      type="number"
+                      min={1}
+                      value={100000}
+                    />{" "}
+                    <Field
+                      name="evaluation"
+                      title="Evaluation period"
+                      options={["full", "test", "walk_forward"]}
+                    />
+                    <details className="tool-advanced">
+                      <summary>Execution settings</summary>
+                      <div className="form-grid">
+                        <ExecutionCosts />
+                      </div>
+                    </details>{" "}
+                    <button
+                      className="primary"
+                      disabled={
+                        busy ||
+                        !strategies.length ||
+                        !datasets.length ||
+                        active.some((j) => j.operation === "backtest")
+                      }
+                    >
+                      {active.some((j) => j.operation === "backtest")
+                        ? "Simulation running…"
+                        : "Run simulation →"}
+                    </button>
+                  </form>
+                  <small>
+                    Chronological split: 60% training, 20% validation, 20% test.
+                    Walk-forward summarizes consecutive test windows using fixed
+                    rules, without retraining.
+                  </small>
+                </Panel>
+              </>
+            )}
+            {section === "experiments" && (
+              <>
+                {!backtests.length ? (
+                  <div className="tool-empty">
+                    <p>Your saved backtests will appear here.</p>
+                    <div className="tool-links">
+                      <button
+                        type="button"
+                        onClick={() => selectSection("backtest")}
+                      >
+                        Run a backtest
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <Panel>
+                    <div className="experiment-list">
+                      {[...backtests].reverse().map((b) => (
+                        <button
+                          key={b.id}
+                          onClick={() => setSimulationResult(b)}
+                        >
+                          <Icon name="Simulator" />
+                          <span>
+                            <strong>{text(b.name)}</strong>
+                            <small>
+                              {b.fixture ? "Synthetic fixture" : text(b.source)}{" "}
+                              · {text(b.evaluation)}
+                              {b.engine_version !== 2 && " · Rerun required"}
+                            </small>
+                          </span>
+                          <b>
+                            {(
+                              number(record(b.metrics).total_return) * 100
+                            ).toFixed(2)}
+                            %
+                          </b>{" "}
+                        </button>
+                      ))}
+                    </div>
+                  </Panel>
+                )}
+              </>
+            )}
+            {((section === "backtest" && (backtestJob || simulationResult)) ||
+              (section === "experiments" && lastTest)) && (
               <div ref={simulationResultsRef} style={{ scrollMarginTop: 120 }}>
                 <Panel
                   title="Simulation results"
@@ -1916,195 +2165,189 @@ export default function Workspace() {
                       );
                     })()
                   ) : (
-                    <p className="empty">
-                      Choose history and a strategy above, then run a
-                      simulation. If the lists are empty, load the research demo
-                      from Overview or import market data and create a strategy.
-                    </p>
+                    <p className="empty">No saved simulation yet.</p>
                   )}
                 </Panel>
               </div>
-              <Panel title="Saved experiments">
-                <div className="experiment-list">
-                  {[...backtests].reverse().map((b) => (
-                    <button key={b.id} onClick={() => setSimulationResult(b)}>
-                      <Icon name="Simulator" />
-                      <span>
-                        <strong>{text(b.name)}</strong>
-                        <small>
-                          {b.fixture ? "Synthetic fixture" : text(b.source)} ·{" "}
-                          {text(b.evaluation)}
-                          {b.engine_version !== 2 && " · Rerun required"}
-                        </small>
-                      </span>
-                      <b>
-                        {(number(record(b.metrics).total_return) * 100).toFixed(
-                          2,
-                        )}
-                        %
-                      </b>
-                      <a
-                        href={"/api/backtests/" + b.id + "/trades.csv"}
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        Trades ↓
-                      </a>
+            )}
+            {section === "paper-create" && (
+              <>
+                {(!datasets.length || !strategies.length) && (
+                  <div className="tool-empty">
+                    <p>
+                      A virtual account needs a price history and a strategy.
+                    </p>
+                    <div className="tool-links">
+                      <button onClick={() => selectSection("market-import")}>
+                        {" "}
+                        Import price history
+                      </button>
+                      <button onClick={() => selectSection("strategy-create")}>
+                        {" "}
+                        Create a strategy
+                      </button>
+                    </div>
+                  </div>
+                )}
+                <Panel subtitle="Replay imported bars or poll arriving provider bars.">
+                  <form
+                    className="form-grid"
+                    onSubmit={form((d) =>
+                      api("paper-accounts", {
+                        name: get(d, "name"),
+                        mode: get(d, "mode"),
+                        feed: get(d, "feed"),
+                        config: {
+                          dataset_id: get(d, "dataset_id"),
+                          strategy_id: get(d, "strategy_id"),
+                          capital: num(d, "capital"),
+                          commission: num(d, "commission"),
+                          slippage_bps: num(d, "slippage"),
+                          spread_bps: num(d, "spread"),
+                          participation: num(d, "participation"),
+                          benchmark: get(d, "benchmark"),
+                        },
+                      }),
+                    )}
+                  >
+                    <Field
+                      name="name"
+                      title="Account name"
+                      value="Strategy paper account"
+                    />
+                    <Field
+                      name="dataset_id"
+                      title="History / warmup"
+                      options={datasetOptions}
+                    />
+                    <Field
+                      name="strategy_id"
+                      title="Strategy"
+                      options={strategyOptions}
+                    />
+                    <Field
+                      name="mode"
+                      title="Mode"
+                      options={["replay", "forward"]}
+                    />
+                    <Field
+                      name="feed"
+                      title="Forward provider"
+                      options={["alpaca", "yahoo"]}
+                    />
+                    <Field
+                      name="capital"
+                      title="Initial USD cash"
+                      type="number"
+                      min={1}
+                      value={100000}
+                    />
+                    <ExecutionCosts />
+                    <button className="primary" disabled={busy}>
+                      Create account
                     </button>
+                  </form>
+                  <small>
+                    Forward mode requires raw provider history. In native
+                    development, use Poll arriving bars. Docker's worker polls
+                    running accounts every minute.
+                  </small>
+                </Panel>
+                <div className="tool-links">
+                  <button type="button" onClick={() => selectSection("paper")}>
+                    Manage paper accounts
+                  </button>
+                </div>
+              </>
+            )}
+            {section === "paper" && (
+              <>
+                {!papers.length && <p>No virtual accounts yet.</p>}{" "}
+                <div className="grid">
+                  {papers.map((p) => (
+                    <Panel
+                      key={p.id}
+                      title={text(p.name)}
+                      subtitle={
+                        label(text(p.mode)) + " · " + label(text(p.status))
+                      }
+                    >
+                      <div className="balance">
+                        <small>Cash remaining</small>
+                        <strong>{money(number(record(p.state).cash))}</strong>
+                      </div>
+                      {p.stale && (
+                        <p className="notice">
+                          Feed is stale. Review the most recent provider
+                          timestamp.
+                        </p>
+                      )}
+                      <p className="muted">
+                        Last event:{" "}
+                        {text(p.last_feed_timestamp) || "Waiting to start"}
+                      </p>
+                      <div className="button-row">
+                        {(["start", "pause", "resume", "stop"] as const).map(
+                          (action) => (
+                            <button
+                              key={action}
+                              disabled={
+                                busy ||
+                                (action === "start"
+                                  ? p.status !== "created"
+                                  : action === "pause"
+                                    ? p.status !== "running"
+                                    : action === "resume"
+                                      ? p.status !== "paused"
+                                      : p.status === "stopped")
+                              }
+                              onClick={() =>
+                                void submit(
+                                  "paper-accounts/" + p.id + "/control",
+                                  { action },
+                                )
+                              }
+                            >
+                              {label(action)}
+                            </button>
+                          ),
+                        )}
+                        <button
+                          className="primary"
+                          disabled={busy || p.status !== "running"}
+                          onClick={() =>
+                            void submit(
+                              "paper-accounts/" +
+                                p.id +
+                                (p.mode === "replay" ? "/step" : "/poll"),
+                              p.mode === "replay" ? { bars: 20 } : {},
+                            )
+                          }
+                        >
+                          {p.mode === "replay"
+                            ? "Replay 20 bars"
+                            : "Poll arriving bars"}
+                        </button>
+                        <button onClick={() => setResult(p)}>
+                          Inspect orders
+                        </button>
+                      </div>
+                    </Panel>
                   ))}
                 </div>
-              </Panel>
-            </>
-          )}
-          {section === "Paper trading" && (
-            <>
-              <Panel
-                title="Create a virtual account"
-                subtitle="Replay imported bars or poll arriving provider bars."
-              >
-                <form
-                  className="form-grid"
-                  onSubmit={form((d) =>
-                    api("paper-accounts", {
-                      name: get(d, "name"),
-                      mode: get(d, "mode"),
-                      feed: get(d, "feed"),
-                      config: {
-                        dataset_id: get(d, "dataset_id"),
-                        strategy_id: get(d, "strategy_id"),
-                        capital: num(d, "capital"),
-                        commission: num(d, "commission"),
-                        slippage_bps: num(d, "slippage"),
-                        spread_bps: num(d, "spread"),
-                        participation: num(d, "participation"),
-                        benchmark: get(d, "benchmark"),
-                      },
-                    }),
-                  )}
-                >
-                  <Field
-                    name="name"
-                    title="Account name"
-                    value="Strategy paper account"
-                  />
-                  <Field
-                    name="dataset_id"
-                    title="History / warmup"
-                    options={datasetOptions}
-                  />
-                  <Field
-                    name="strategy_id"
-                    title="Strategy"
-                    options={strategyOptions}
-                  />
-                  <Field
-                    name="mode"
-                    title="Mode"
-                    options={["replay", "forward"]}
-                  />
-                  <Field
-                    name="feed"
-                    title="Forward provider"
-                    options={["alpaca", "yahoo"]}
-                  />
-                  <Field
-                    name="capital"
-                    title="Initial USD cash"
-                    type="number"
-                    min={1}
-                    value={100000}
-                  />
-                  <ExecutionCosts />
-                  <button className="primary" disabled={busy}>
-                    Create account
-                  </button>
-                </form>
-                <small>
-                  Forward mode requires raw provider history. In native
-                  development, use Poll arriving bars. Docker's worker polls
-                  running accounts every minute.
-                </small>
-              </Panel>
-              <div className="grid">
-                {papers.map((p) => (
-                  <Panel
-                    key={p.id}
-                    title={text(p.name)}
-                    subtitle={
-                      label(text(p.mode)) + " · " + label(text(p.status))
-                    }
+                <div className="tool-links">
+                  <button
+                    type="button"
+                    onClick={() => selectSection("paper-create")}
                   >
-                    <div className="balance">
-                      <small>Cash remaining</small>
-                      <strong>{money(number(record(p.state).cash))}</strong>
-                    </div>
-                    {p.stale && (
-                      <p className="notice">
-                        Feed is stale. Review the most recent provider
-                        timestamp.
-                      </p>
-                    )}
-                    <p className="muted">
-                      Last event:{" "}
-                      {text(p.last_feed_timestamp) || "Waiting to start"}
-                    </p>
-                    <div className="button-row">
-                      {(["start", "pause", "resume", "stop"] as const).map(
-                        (action) => (
-                          <button
-                            key={action}
-                            disabled={
-                              busy ||
-                              (action === "start"
-                                ? p.status !== "created"
-                                : action === "pause"
-                                  ? p.status !== "running"
-                                  : action === "resume"
-                                    ? p.status !== "paused"
-                                    : p.status === "stopped")
-                            }
-                            onClick={() =>
-                              void submit(
-                                "paper-accounts/" + p.id + "/control",
-                                { action },
-                              )
-                            }
-                          >
-                            {label(action)}
-                          </button>
-                        ),
-                      )}
-                      <button
-                        className="primary"
-                        disabled={busy || p.status !== "running"}
-                        onClick={() =>
-                          void submit(
-                            "paper-accounts/" +
-                              p.id +
-                              (p.mode === "replay" ? "/step" : "/poll"),
-                            p.mode === "replay" ? { bars: 20 } : {},
-                          )
-                        }
-                      >
-                        {p.mode === "replay"
-                          ? "Replay 20 bars"
-                          : "Poll arriving bars"}
-                      </button>
-                      <button onClick={() => setResult(p)}>
-                        Inspect orders
-                      </button>
-                    </div>
-                  </Panel>
-                ))}
-              </div>
-            </>
-          )}
-          {section === "Signals" && (
-            <>
-              <div className="grid">
-                <Panel
-                  title="Classify a headline"
-                  subtitle="Local classifiers remain separate from Qwen."
-                >
+                    Create a paper account
+                  </button>
+                </div>
+              </>
+            )}
+            {section === "headline" && (
+              <>
+                <Panel subtitle="Local classifiers remain separate from Qwen.">
                   <form
                     onSubmit={form((d) =>
                       api("signals/import", {
@@ -2159,10 +2402,19 @@ export default function Workspace() {
                     />
                   </label>
                 </Panel>
-                <Panel
-                  title="Evaluate the signal"
-                  subtitle="Labels crossing the train/test boundary are purged."
-                >
+                <div className="tool-links">
+                  <button
+                    type="button"
+                    onClick={() => selectSection("signals")}
+                  >
+                    Browse saved signals
+                  </button>
+                </div>
+              </>
+            )}
+            {section === "signal-evaluate" && (
+              <>
+                <Panel subtitle="Labels crossing the train/test boundary are purged.">
                   <form
                     onSubmit={form((d) =>
                       api("signals/evaluate", {
@@ -2187,6 +2439,13 @@ export default function Workspace() {
                       Evaluate news impact
                     </button>
                   </form>
+                </Panel>
+              </>
+            )}
+            {section === "news" && (
+              <>
+                <Panel>
+                  {" "}
                   <form
                     onSubmit={form((d) =>
                       api("signals/fetch", {
@@ -2197,7 +2456,6 @@ export default function Workspace() {
                       }),
                     )}
                   >
-                    <h3>Provider news</h3>
                     <Field name="symbols" title="Symbols" value="AAPL,MSFT" />
                     <Field
                       name="start"
@@ -2219,274 +2477,345 @@ export default function Workspace() {
                     <button disabled={busy}>Fetch Alpaca news</button>
                   </form>
                 </Panel>
-              </div>
-              <Panel title="Recorded signals">
-                <Table
-                  data={signals}
-                  keys={[
-                    "available_at",
-                    "symbols",
-                    "text",
-                    "score",
-                    "label",
-                    "model",
-                    "source",
-                    "fixture",
-                  ]}
-                />
-              </Panel>
-            </>
-          )}
-          {section === "Cash flow" && (
-            <div className="grid">
-              <Panel
-                title="Cash-flow history"
-                subtitle="Import income and spending in one currency."
-              >
-                <label className="file">
-                  Import cash transaction CSV
-                  <input
-                    type="file"
-                    accept=".csv"
-                    onChange={(e) =>
-                      void fileChange("cashflow/csv", e.target.files?.[0])
-                    }
+              </>
+            )}
+            {section === "signals" && (
+              <>
+                <Panel>
+                  <Table
+                    data={signals}
+                    keys={[
+                      "available_at",
+                      "symbols",
+                      "text",
+                      "score",
+                      "label",
+                      "model",
+                      "source",
+                      "fixture",
+                    ]}
                   />
-                </label>
-                <small>
-                  Columns: external_id,timestamp,amount,category,currency.
-                  Income is positive, spending negative.
-                </small>
-                <button
-                  onClick={() => void submit("cashflow/demo", {})}
-                  disabled={busy}
-                >
-                  Load synthetic cash-flow fixture
-                </button>
-                <button onClick={() => void connectSandbox()} disabled={busy}>
-                  Connect Plaid Sandbox
-                </button>
-                <Table
-                  data={cashbook as Record<string, Json>[]}
-                  keys={["timestamp", "category", "amount", "currency"]}
-                />
-              </Panel>
-              <Panel
-                title="Forecast and shortfall alerts"
-                subtitle="Evaluate a chronological holdout, then refit on recorded history."
-              >
-                <form
-                  onSubmit={form((d) =>
-                    api("cashflow", {
-                      transactions: cashbook,
-                      currency: get(d, "currency"),
-                      balance: num(d, "balance"),
-                      days: num(d, "days"),
-                      threshold: num(d, "threshold"),
-                      method: get(d, "method"),
-                    }),
-                  )}
-                >
-                  <Field
-                    name="balance"
-                    title="Current cash balance"
-                    type="number"
-                    value={10000}
-                  />
-                  <Field
-                    name="currency"
-                    title="Currency"
-                    options={["CAD", "USD"]}
-                  />
-                  <Field
-                    name="days"
-                    title="Forecast horizon (days)"
-                    type="number"
-                    min={1}
-                    max={365}
-                    value={30}
-                  />
-                  <Field
-                    name="threshold"
-                    title="Alert below this balance"
-                    type="number"
-                    value={0}
-                  />
-                  <Field
-                    name="method"
-                    title="Forecast model"
-                    options={["baseline", "prophet", "lstm"]}
-                  />
+                </Panel>
+              </>
+            )}
+            {section === "cash-import" && (
+              <>
+                <Panel subtitle="Import income and spending in one currency.">
+                  <label className="file">
+                    Import cash transaction CSV
+                    <input
+                      type="file"
+                      accept=".csv"
+                      onChange={(e) =>
+                        void fileChange("cashflow/csv", e.target.files?.[0])
+                      }
+                    />
+                  </label>
+                  <small>
+                    Columns: external_id,timestamp,amount,category,currency.
+                    Income is positive, spending negative.
+                  </small>
                   <button
-                    className="primary"
-                    disabled={busy || !cashbook.length}
+                    onClick={() => void submit("cashflow/demo", {})}
+                    disabled={busy}
+                  >
+                    Load synthetic cash-flow fixture
+                  </button>
+                  <button onClick={() => void connectSandbox()} disabled={busy}>
+                    Connect Plaid Sandbox
+                  </button>
+                  <Table
+                    data={cashbook as Record<string, Json>[]}
+                    keys={["timestamp", "category", "amount", "currency"]}
+                  />
+                </Panel>
+                <div className="tool-links">
+                  <button
+                    type="button"
+                    onClick={() => selectSection("forecast")}
                   >
                     Forecast cash flow
                   </button>
-                </form>
-                <small>
-                  Prophet and LSTM require the optional model dependencies and
-                  at least 90 days of history.
-                </small>
-              </Panel>
-            </div>
-          )}
-          {section === "Tax research" && (
-            <>
-              <Panel
-                title="Canadian loss research"
-                subtitle="CAD pooled adjusted cost base across supplied taxable accounts."
-              >
-                <form
-                  className="form-grid"
-                  onSubmit={form((d) =>
-                    api("tax/research", {
-                      portfolio_id: get(d, "portfolio_id"),
-                      as_of: get(d, "as_of") + "T23:59:59Z",
-                      affiliated_records_complete: d.get("complete") === "on",
-                      marks_cad: Object.fromEntries(
-                        get(d, "marks")
-                          .split(",")
-                          .filter(Boolean)
-                          .map((v) => {
-                            const [s, p] = v.trim().split("=");
-                            return [s.toUpperCase(), Number(p)];
-                          }),
-                      ),
-                    }),
-                  )}
-                >
-                  <Field
-                    name="portfolio_id"
-                    title="Transaction ledger"
-                    options={portfolios.map((p) => ({
-                      value: p.id,
-                      label: p.name,
-                    }))}
-                  />
-                  <Field
-                    name="as_of"
-                    title="As of date"
-                    type="date"
-                    value={new Date().toISOString().slice(0, 10)}
-                  />
-                  <Field
-                    name="marks"
-                    title="Current marks in CAD (for harvesting)"
-                    value="AAPL=200,MSFT=500"
-                    required={false}
-                  />
-                  <label className="check">
-                    <input type="checkbox" name="complete" />
-                    All own and affiliated account activity is included
-                  </label>
-                  <button
-                    className="primary"
-                    disabled={busy || !portfolios.length}
+                </div>
+              </>
+            )}
+            {section === "forecast" && (
+              <>
+                <Panel subtitle="Evaluate a chronological holdout, then refit on recorded history.">
+                  <form
+                    onSubmit={form((d) =>
+                      api("cashflow", {
+                        transactions: cashbook,
+                        currency: get(d, "currency"),
+                        balance: num(d, "balance"),
+                        days: num(d, "days"),
+                        threshold: num(d, "threshold"),
+                        method: get(d, "method"),
+                      }),
+                    )}
                   >
-                    Research tax positions
-                  </button>
-                </form>
-                <p className="muted">
-                  USD trades require their transaction-date CAD exchange rate.
-                  Registered accounts inform replacement checks. Unfinished
-                  30-day windows and missing records stay provisional.
-                </p>
-              </Panel>
-              <Panel title="Review the assumptions">
-                <p>
-                  Include all accounts that hold identical property, including
-                  affiliated and registered activity. Complex overlapping
-                  disposals or affiliated ACB transfers are marked for
-                  individual review.
-                </p>
-                <a
-                  href="https://www.canada.ca/en/revenue-agency/services/tax/individuals/topics/about-your-tax-return/tax-return/completing-a-tax-return/personal-income/line-12700-capital-gains/capital-losses-deductions.html/1000"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  CRA superficial-loss guidance ↗
-                </a>
-              </Panel>
-            </>
-          )}
-          {section === "Models" && (
-            <>
-              <Panel
-                title="Train a research policy"
-                subtitle="The environment shares the simulator's costs and accounting."
-              >
-                <form
-                  className="form-grid"
-                  onSubmit={form((d) =>
-                    api("models/train", {
-                      dataset_id: get(d, "dataset_id"),
-                      symbols: split(get(d, "symbols")),
-                      algorithm: get(d, "algorithm"),
-                      timesteps: num(d, "steps"),
-                      seed: num(d, "seed"),
-                      capital: num(d, "capital"),
-                      commission: num(d, "commission"),
-                      slippage_bps: num(d, "slippage"),
-                      spread_bps: num(d, "spread"),
-                      participation: num(d, "participation"),
-                      benchmark: get(d, "benchmark"),
-                    }),
-                  )}
-                >
-                  <Field
-                    name="dataset_id"
-                    title="Training history"
-                    options={datasetOptions}
-                  />
-                  <Field
-                    name="symbols"
-                    title="Policy symbols"
-                    value="AAPL,MSFT"
-                  />
-                  <Field
-                    name="algorithm"
-                    title="Algorithm"
-                    options={["PPO", "DDPG"]}
-                  />
-                  <Field
-                    name="steps"
-                    title="Training steps"
-                    type="number"
-                    min={100}
-                    max={1000000}
-                    value={2000}
-                  />
-                  <Field
-                    name="seed"
-                    title="Random seed"
-                    type="number"
-                    min={0}
-                    value={42}
-                  />
-                  <Field
-                    name="capital"
-                    title="Initial USD capital"
-                    type="number"
-                    min={1}
-                    value={100000}
-                  />
-                  <ExecutionCosts />
+                    <Field
+                      name="balance"
+                      title="Current cash balance"
+                      type="number"
+                      value={10000}
+                    />
+                    <Field
+                      name="currency"
+                      title="Currency"
+                      options={["CAD", "USD"]}
+                    />
+                    <Field
+                      name="days"
+                      title="Forecast horizon (days)"
+                      type="number"
+                      min={1}
+                      max={365}
+                      value={30}
+                    />
+                    <Field
+                      name="threshold"
+                      title="Alert below this balance"
+                      type="number"
+                      value={0}
+                    />
+                    <Field
+                      name="method"
+                      title="Forecast model"
+                      options={["baseline", "prophet", "lstm"]}
+                    />
+                    <button
+                      className="primary"
+                      disabled={busy || !cashbook.length}
+                    >
+                      Forecast cash flow
+                    </button>
+                  </form>
+                  <small>
+                    Prophet and LSTM require the optional model dependencies and
+                    at least 90 days of history.
+                  </small>
+                </Panel>
+                <div className="tool-links">
                   <button
-                    className="primary"
-                    disabled={busy || !!trainingJob || !datasets.length}
+                    type="button"
+                    onClick={() => selectSection("cash-import")}
                   >
-                    {trainingJob ? "Training…" : "Train and evaluate"}
+                    Import cash flow
                   </button>
-                </form>
-                <small>
-                  Training charts update as sampled rewards arrive. Training
-                  reward is not proof of predictive skill. Local CPU training
-                  requires optional model dependencies. A saved checkpoint is
-                  compared with buy-and-hold, SMA and momentum on held-out
-                  history.
-                </small>
-              </Panel>
+                </div>
+              </>
+            )}
+            {section === "tax" && (
+              <>
+                <Panel subtitle="CAD pooled adjusted cost base across supplied taxable accounts.">
+                  <form
+                    className="form-grid"
+                    onSubmit={form((d) =>
+                      api("tax/research", {
+                        portfolio_id: get(d, "portfolio_id"),
+                        as_of: get(d, "as_of") + "T23:59:59Z",
+                        affiliated_records_complete: d.get("complete") === "on",
+                        marks_cad: Object.fromEntries(
+                          get(d, "marks")
+                            .split(",")
+                            .filter(Boolean)
+                            .map((v) => {
+                              const [s, p] = v.trim().split("=");
+                              return [s.toUpperCase(), Number(p)];
+                            }),
+                        ),
+                      }),
+                    )}
+                  >
+                    <Field
+                      name="portfolio_id"
+                      title="Transaction ledger"
+                      options={portfolios.map((p) => ({
+                        value: p.id,
+                        label: p.name,
+                      }))}
+                    />
+                    <Field
+                      name="as_of"
+                      title="As of date"
+                      type="date"
+                      value={new Date().toISOString().slice(0, 10)}
+                    />
+                    <Field
+                      name="marks"
+                      title="Current marks in CAD (for harvesting)"
+                      value="AAPL=200,MSFT=500"
+                      required={false}
+                    />
+                    <label className="check">
+                      <input type="checkbox" name="complete" />
+                      All own and affiliated account activity is included
+                    </label>
+                    <button
+                      className="primary"
+                      disabled={busy || !portfolios.length}
+                    >
+                      Research tax positions
+                    </button>
+                  </form>
+                  <p className="muted">
+                    USD trades require their transaction-date CAD exchange rate.
+                    Registered accounts inform replacement checks. Unfinished
+                    30-day windows and missing records stay provisional.
+                  </p>
+                </Panel>
+                <details className="tool-advanced">
+                  <summary>Tax assumptions</summary>{" "}
+                  <Panel>
+                    <p>
+                      Include all accounts that hold identical property,
+                      including affiliated and registered activity. Complex
+                      overlapping disposals or affiliated ACB transfers are
+                      marked for individual review.
+                    </p>
+                    <a
+                      href="https://www.canada.ca/en/revenue-agency/services/tax/individuals/topics/about-your-tax-return/tax-return/completing-a-tax-return/personal-income/line-12700-capital-gains/capital-losses-deductions.html/1000"
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      CRA superficial-loss guidance ↗
+                    </a>
+                  </Panel>
+                </details>
+              </>
+            )}
+            {section === "train" && (
+              <>
+                {!datasets.length && (
+                  <div className="tool-empty">
+                    <p>Add a price history to train a policy.</p>
+                    <div className="tool-links">
+                      <button onClick={() => selectSection("market-import")}>
+                        {" "}
+                        Import price history
+                      </button>
+                    </div>
+                  </div>
+                )}
+                <Panel subtitle="The environment shares the simulator's costs and accounting.">
+                  <form
+                    className="form-grid"
+                    onSubmit={form((d) =>
+                      api("models/train", {
+                        dataset_id: get(d, "dataset_id"),
+                        symbols: split(get(d, "symbols")),
+                        algorithm: get(d, "algorithm"),
+                        timesteps: num(d, "steps"),
+                        seed: num(d, "seed"),
+                        capital: num(d, "capital"),
+                        commission: num(d, "commission"),
+                        slippage_bps: num(d, "slippage"),
+                        spread_bps: num(d, "spread"),
+                        participation: num(d, "participation"),
+                        benchmark: get(d, "benchmark"),
+                      }),
+                    )}
+                  >
+                    <Field
+                      name="dataset_id"
+                      title="Training history"
+                      options={datasetOptions}
+                    />
+                    <Field
+                      name="symbols"
+                      title="Policy symbols"
+                      value="AAPL,MSFT"
+                    />
+                    <Field
+                      name="algorithm"
+                      title="Algorithm"
+                      options={["PPO", "DDPG"]}
+                    />
+                    <Field
+                      name="steps"
+                      title="Training steps"
+                      type="number"
+                      min={100}
+                      max={1000000}
+                      value={2000}
+                    />
+                    <Field
+                      name="seed"
+                      title="Random seed"
+                      type="number"
+                      min={0}
+                      value={42}
+                    />
+                    <Field
+                      name="capital"
+                      title="Initial USD capital"
+                      type="number"
+                      min={1}
+                      value={100000}
+                    />
+                    <details className="tool-advanced">
+                      <summary>Execution settings</summary>
+                      <div className="form-grid">
+                        <ExecutionCosts />
+                      </div>
+                    </details>
+                    <button
+                      className="primary"
+                      disabled={busy || !!trainingJob || !datasets.length}
+                    >
+                      {trainingJob ? "Training…" : "Train and evaluate"}
+                    </button>
+                  </form>
+                  <small>
+                    Training charts update as sampled rewards arrive. Training
+                    reward is not proof of predictive skill. Local CPU training
+                    requires optional model dependencies. A saved checkpoint is
+                    compared with buy-and-hold, SMA and momentum on held-out
+                    history.
+                  </small>
+                </Panel>
+              </>
+            )}
+            {section === "models" && (
+              <>
+                {!models.length ? (
+                  <div className="tool-empty">
+                    <p>Trained policies will appear here.</p>
+                    <div className="tool-links">
+                      <button
+                        type="button"
+                        onClick={() => selectSection("train")}
+                      >
+                        Train a policy
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <Panel>
+                    <div className="experiment-list">
+                      {models.map((m) => (
+                        <button key={m.id} onClick={() => setTrainingResult(m)}>
+                          <Icon name="Models" />
+                          <span>
+                            <strong>{text(m.name)}</strong>
+                            <small>
+                              Seed {number(m.seed)} · test starts{" "}
+                              {text(m.test_start)}
+                              {m.observation_version !== 2 &&
+                                " · Retrain required"}
+                            </small>
+                          </span>
+                          <b>Inspect ↗</b>
+                        </button>
+                      ))}
+                    </div>
+                  </Panel>
+                )}
+              </>
+            )}
+            {((section === "train" && (trainingJob || trainingResult)) ||
+              (section === "models" && models.length > 0)) && (
               <div ref={trainingResultsRef} style={{ scrollMarginTop: 120 }}>
                 <Panel
                   title="Training and evaluation charts"
@@ -2526,311 +2855,109 @@ export default function Workspace() {
                   )}
                 </Panel>
               </div>
-              <Panel title="Saved checkpoints">
-                <div className="experiment-list">
-                  {models.map((m) => (
-                    <button key={m.id} onClick={() => setTrainingResult(m)}>
-                      <Icon name="Models" />
-                      <span>
-                        <strong>{text(m.name)}</strong>
-                        <small>
-                          Seed {number(m.seed)} · test starts{" "}
-                          {text(m.test_start)}
-                          {m.observation_version !== 2 && " · Retrain required"}
-                        </small>
-                      </span>
-                      <b>Inspect ↗</b>
-                    </button>
-                  ))}
-                </div>
-              </Panel>
-            </>
-          )}
-          {section === "Assistant" && (
-            <div className="grid wide">
-              <Panel
-                title="Research assistant"
-                subtitle={
-                  health.model_ready
-                    ? "Qwen is ready to explain recorded evidence."
-                    : "Qwen is offline. Your research tools remain available."
-                }
-                className="chat-panel"
-              >
-                <label className="field">
-                  <span>Saved conversation</span>
-                  <select
-                    value={conversation || ""}
-                    onChange={(e) => {
-                      const id = e.target.value;
-                      setConversation(id || undefined);
-                      const c = conversationList.find((c) => c.id === id);
-                      setMessages(
-                        rows(c?.messages).map((m) => ({
-                          role: text(m.role),
-                          content: text(m.content),
-                          warning: text(m.warning),
-                          meta: record(m),
-                        })),
-                      );
-                    }}
-                  >
-                    <option value="">New conversation</option>
-                    {conversationList.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {text(c.title)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <div className="chat-messages" ref={chatMessagesRef}>
-                  {!messages.length && (
-                    <div className="chat-empty">
-                      <div className="assistant-mark">✦</div>
-                      <h3>Bring a question. Start with evidence.</h3>
-                      <p>
-                        Ask Qwen to analyze your portfolio, compare a simulation
-                        or explain an imported document. Calculations are run by
-                        registered Python tools.
-                      </p>
-                    </div>
-                  )}
-                  {messages.map((m, i) => (
-                    <div key={i} className={"message " + m.role}>
-                      <small>
-                        {m.role === "user" ? user : "Quantara · Qwen"}
-                      </small>
-                      <ReactMarkdown skipHtml>{m.content}</ReactMarkdown>
-                      {m.warning && <p className="notice">{m.warning}</p>}
-                      {m.meta && (
-                        <small className="reply-meta">
-                          {number(m.meta.latency_seconds).toFixed(1)}s ·
-                          Retrieval:{" "}
-                          {text(m.meta.retrieval_mode).replaceAll("_", " ")} ·{" "}
-                          {rows(m.meta.sources).length} passages ·{" "}
-                          {rows(m.meta.tools).length} tool calls
-                        </small>
-                      )}
-                      {rows(m.meta?.sources).length > 0 && (
-                        <details>
-                          <summary>Document sources used</summary>
-                          {rows(m.meta?.sources).map((source, n) => (
-                            <div className="source-excerpt" key={n}>
-                              <strong>
-                                {text(source.name)} · page {number(source.page)}
-                              </strong>
-                              <p>{text(source.text)}</p>
-                              <small>{text(source.citation)}</small>
-                            </div>
-                          ))}
-                        </details>
-                      )}
-                    </div>
-                  ))}
-                  {chatJob && (
-                    <div
-                      className="message assistant streaming-reply"
-                      role="status"
-                    >
-                      <small>Quantara · {chatJob.message}</small>
-                      <p>
-                        Elapsed{" "}
-                        {Math.max(
-                          0,
-                          (clockTick - Date.parse(chatJob.created_at)) / 1000,
-                        ).toFixed(0)}
-                        s · Retrieval:{" "}
-                        {text(
-                          record(chatJob.details).retrieval_mode,
-                        ).replaceAll("_", " ") || "preparing"}{" "}
-                        · {number(record(chatJob.details).source_count)}{" "}
-                        passages
-                      </p>
-                      {text(record(chatJob.details).draft) ? (
-                        <>
-                          <small>
-                            Reply preview — citations checked when complete
-                          </small>
-                          <ReactMarkdown skipHtml>
-                            {text(record(chatJob.details).draft)}
-                          </ReactMarkdown>
-                        </>
-                      ) : (
-                        <p>Finding evidence or preparing the local model…</p>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void act(async () => {
-                            await api("jobs/" + chatJob.id + "/cancel", {});
-                            setMessages((old) => [
-                              ...old,
-                              {
-                                role: "assistant",
-                                content:
-                                  "Response stopped. The unfinished preview was not saved as a completed explanation.",
-                              },
-                            ]);
-                          })
-                        }
-                      >
-                        Stop response
-                      </button>
-                    </div>
-                  )}
-                </div>
-                <label className="rag-toggle">
-                  <input
-                    type="checkbox"
-                    checked={useRag}
-                    onChange={(e) => setUseRag(e.target.checked)}
-                  />
-                  Search my documents (RAG)
-                </label>
-                <div className="button-row assistant-prompts">
-                  {[
-                    "Explain my latest backtest and its benchmark.",
-                    "Explain my recorded portfolio risk.",
-                    "Summarize the research documents and cite pages.",
-                  ].map((prompt) => (
-                    <button
-                      key={prompt}
-                      type="button"
-                      disabled={!!chatJob}
-                      onClick={() => setDraftMessage(prompt)}
-                    >
-                      {prompt}
-                    </button>
-                  ))}
-                </div>
-                <small>
-                  Uses local embeddings when an index is built, or text search
-                  before indexing. The final reply lists retrieved passages and
-                  page citations.
-                </small>
-                <form
-                  className="chat-compose"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const form = e.currentTarget;
-                    const data = new FormData(form);
-                    const message = get(data, "message");
-                    setMessages((v) => [
-                      ...v,
-                      { role: "user", content: message },
-                    ]);
-                    form.reset();
-                    setDraftMessage("");
-                    void submit("conversations/chat", {
-                      message,
-                      conversation_id: conversation,
-                      portfolio_id: selectedPortfolio || null,
-                      dataset_id: selectedDataset || null,
-                      use_rag: useRag,
-                    });
-                  }}
-                >
-                  <textarea
-                    name="message"
-                    value={draftMessage}
-                    onChange={(e) => setDraftMessage(e.target.value)}
-                    required
-                    maxLength={8000}
-                    placeholder="Ask about your recorded results…"
-                  />
-                  <button className="primary" disabled={busy || !!chatJob}>
-                    {chatJob ? "Responding…" : "Send ↑"}
-                  </button>
-                </form>
-                <small>
-                  {text(health.model)} · {text(health.provider)} · Tool calls
-                  and citations are recorded.
-                </small>
-              </Panel>
-              <Panel
-                title="Document library"
-                subtitle="Give the assistant sources it can cite by page."
-              >
-                <label className="file">
-                  Import a research PDF
-                  <input
-                    type="file"
-                    accept=".pdf"
-                    onChange={(e) =>
-                      void fileChange("documents/pdf", e.target.files?.[0])
-                    }
-                  />
-                </label>
-                <form
-                  onSubmit={form((d) =>
-                    api("documents", {
-                      name: get(d, "name"),
-                      text: get(d, "text"),
-                    }),
-                  )}
-                >
-                  <Field
-                    name="name"
-                    title="Source title"
-                    value="Research notes"
-                  />
-                  <label className="field">
-                    <span>Source text</span>
-                    <textarea name="text" required />
-                  </label>
-                  <button disabled={busy}>Save source</button>
-                </form>
-                <div className="source-list">
-                  {documents.map((d) => (
-                    <div key={d.id}>
-                      <span>▤</span>
-                      <div>
-                        <strong>{text(d.name)}</strong>
-                        <small>Page {number(d.page)}</small>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-                <button
-                  onClick={() => void submit("documents/reindex", {})}
-                  disabled={busy || !documents.length}
-                >
-                  Build local embedding index
-                </button>
-                <small>
-                  Text search works before indexing. Embeddings require the
-                  optional local model dependencies.
-                </small>
-              </Panel>
-            </div>
-          )}
-          {section !== "Simulator" &&
-            section !== "Models" &&
-            section !== "Assistant" &&
-            result !== null &&
-            !record(result).operation && (
-              <Panel title="Recorded result">
-                <Result value={result} />
-              </Panel>
             )}
-          {section !== "Overview" && reports.length > 0 && (
-            <details className="saved-reports">
-              <summary>Review saved analyses</summary>
-              <div className="button-row">
-                {reports.map((r) => (
-                  <button key={r.id} onClick={() => setResult(r.result)}>
-                    {label(text(r.name))} · {r.id.slice(0, 6)}
+            {section === "documents" && (
+              <>
+                <Panel subtitle="Give the assistant sources it can cite by page.">
+                  <label className="file">
+                    Import a research PDF
+                    <input
+                      type="file"
+                      accept=".pdf"
+                      onChange={(e) =>
+                        void fileChange("documents/pdf", e.target.files?.[0])
+                      }
+                    />
+                  </label>
+                  <form
+                    onSubmit={form((d) =>
+                      api("documents", {
+                        name: get(d, "name"),
+                        text: get(d, "text"),
+                      }),
+                    )}
+                  >
+                    <Field
+                      name="name"
+                      title="Source title"
+                      value="Research notes"
+                    />
+                    <label className="field">
+                      <span>Source text</span>
+                      <textarea name="text" required />
+                    </label>
+                    <button disabled={busy}>Save source</button>
+                  </form>
+                  <div className="source-list">
+                    {documents.map((d) => (
+                      <div key={d.id}>
+                        <span>▤</span>
+                        <div>
+                          <strong>{text(d.name)}</strong>
+                          <small>Page {number(d.page)}</small>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <button
+                    onClick={() => void submit("documents/reindex", {})}
+                    disabled={busy || !documents.length}
+                  >
+                    Build local embedding index
                   </button>
-                ))}
-              </div>
-            </details>
-          )}
-          <footer>
-            <span className="current-footer-brand">
-              Quantara <small>Invest with intention.</small>
-            </span>
-            <span>Local-first · Reproducible history · Virtual execution</span>
-          </footer>
+                  <small>
+                    Text search works before indexing. Embeddings require the
+                    optional local model dependencies.
+                  </small>
+                </Panel>
+              </>
+            )}
+            {section === "reports" && (
+              <>
+                {reports.length ? (
+                  <div className="button-row">
+                    {reports.map((r) => (
+                      <button key={r.id} onClick={() => setResult(r.result)}>
+                        {label(text(r.name))} · {r.id.slice(0, 6)}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <p>No saved analyses yet.</p>
+                )}
+              </>
+            )}
+            {section === "demo" && (
+              <>
+                <p>
+                  Load a synthetic portfolio, market history, and strategies
+                  into this account.
+                </p>
+                <div className="tool-links">
+                  <button
+                    className="primary"
+                    disabled={busy}
+                    onClick={() => void submit("demo", {})}
+                  >
+                    Load demo data
+                  </button>
+                  <button onClick={() => selectSection("holdings")}>
+                    View holdings
+                  </button>
+                </div>
+              </>
+            )}
+            {section &&
+              !["backtest", "experiments", "train", "models"].includes(
+                section,
+              ) &&
+              result !== null &&
+              !record(result).operation && (
+                <Panel title="Recorded result">
+                  <Result value={result} />
+                </Panel>
+              )}
+          </FieldChat>
         </div>
       </main>
     </div>
