@@ -2,8 +2,8 @@ import { tools, type ToolId } from "./research-tools";
 
 /**
  * The places you can be in the workspace. To add one (for example a routines
- * screen), add its id here, an entry in `surfaces`, and a component in
- * `components/workspace/surface-view.tsx`; the sidebar, phone bar and address
+ * screen), add its id here, an entry in `surfaces`, and a component in the
+ * surface map in `components/workspace/shell.tsx`; the sidebar, phone bar and address
  * handling pick it up from this list.
  */
 export const surfaces = [
