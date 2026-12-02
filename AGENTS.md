@@ -103,6 +103,12 @@ Background: watches.tick every 60 s (native thread, or Celery beat in Compose) p
 - `docs/` holds setup, data conventions, implementation status and recorded verification runs. Recorded counts describe those runs only.
 - `legacy/`, `quantarafinal/` and the Chainlit files under `backend/.chainlit` are earlier prototypes, outside the supported runtime. Do not wire new work to them.
 
+## Working with the owner
+
+- **Don't ask for permission.** The owner has standing approval for running commands, starting and restarting the local servers, launching agents, committing on the working branch and editing project files. Do the work, then report what changed.
+- **Still check first** before anything destructive or hard to undo: deleting the owner's data in `runtime/`, rewriting git history, pushing, or exposing the app beyond this machine.
+- **Stop only when blocked** on something only the owner can provide, such as credentials, a manual step, or a genuine product decision with no reasonable default. When there is a reasonable default, take it and say which one you took.
+
 ## Rules that hold everywhere
 
 - **Numbers come from Python and recorded data.** The language model explains, cites and chooses tools; it never computes or invents figures, trades, documents or performance. Proactive messages follow the same rule.
