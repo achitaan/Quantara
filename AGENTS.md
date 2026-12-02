@@ -1,0 +1,137 @@
+# Quantara: notes for coding agents
+
+Quantara is a local-first financial research workspace with a companion character, an alpine marmot. A Next.js frontend talks to a FastAPI backend through a same-origin proxy. Research calculations run in Python. A local Qwen model (through Ollama) explains recorded results and never produces the numbers itself. All trading is virtual.
+
+Read `README.md` for the product, `docs/LOCAL_SETUP.md` for setup and `docs/DATA_CONVENTIONS.md` before touching imports.
+
+## Environment
+
+- Development machine: Windows, PowerShell. `rg` is not installed, so use the editor's search tools or `Select-String`.
+- Python 3.12 in `.venv` at the repository root. Use `.\.venv\Scripts\python.exe`.
+- Node.js 22. The frontend lives in `frontend/`.
+- `.env` at the root holds the login (`TEAM_USERNAME`, `TEAM_PASSWORD`) and runtime settings. It is private and ignored. Never print, commit or copy its secrets into other files.
+- `runtime/` (ignored) holds the SQLite database, model checkpoints, embeddings and the Ollama install. Do not delete it: it is the owner's research data.
+
+## Run
+
+```powershell
+# API, from the repository root
+.\.venv\Scripts\python.exe -m uvicorn app:app --app-dir backend --host 127.0.0.1 --port 8000
+# Frontend, from frontend/
+$env:BACKEND_URL = "http://127.0.0.1:8000"; npm run dev -- --port 3100
+```
+
+The owner usually previews a production build on port 3100 (`next start`). After any `npm run build`, that server must be restarted: it keeps serving the old HTML, whose script and style chunks no longer exist, and the page renders blank (the chunks return HTTP 400).
+
+## Verify
+
+From the repository root:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest
+.\.venv\Scripts\python.exe -m ruff check backend\quantara backend\tests scripts
+.\.venv\Scripts\python.exe scripts\export_openapi.py
+```
+
+From `frontend/`: `npm run types`, `npm run typecheck`, `npm run build`, `npm run test:e2e`.
+
+- Browser tests start their own API on port 8101 and production frontend on 3101, with a throwaway SQLite database (`runtime/e2e-<pid>.db`), a random password, and Ollama pointed at an unused port so the model-outage path is exercised deterministically. Build before running them, and keep those ports free.
+- Windows runs Playwright with the installed Edge (`channel: "msedge"`).
+- `QUANTARA_MODEL_TESTS=1` enables the optional neural-model tests and the policy-training browser test.
+- CI (`.github/workflows/ci.yml`) fails if `docs/openapi.json` or `frontend/lib/api-types.ts` differ from what the code generates. Both are generated: change the backend schemas, then run `scripts/export_openapi.py` and `npm run types`. Never edit them by hand.
+- Do not delete, skip or loosen a test to get to green. When navigation changes, update how a test reaches something, not what it protects.
+
+## Architecture
+
+```text
+Browser ── /api/* ──> Next.js route handler ── /api/v1/* ──> FastAPI (backend/quantara/api.py)
+  WorkspaceProvider     app/api/[...path]/route.ts             ├─ companion.py  timeline, memory, watches, evidence
+  FieldChat, tools      (validates path, forwards              ├─ Services      research operations (service.py)
+  Marmot (three.js)      cookie/origin, maps 503)              ├─ Jobs          queued work, progress, retry
+                                                               ├─ LocalAgent    Qwen chat with validated tools (llm.py)
+                                                               └─ Store         one records table + companion_entries
+Background: watches.tick every 60 s (native thread, or Celery beat in Compose) posts alerts and closing briefs to the timeline.
+```
+
+### Backend (`backend/quantara/`)
+
+- **Entry point.** `backend/app.py` calls `create_app()` in `api.py`. On startup it seeds the configured user, marks interrupted local jobs as failed, and starts the native watch scheduler.
+- **Storage (`db.py`).** One generic `records` table: `id`, `kind`, `owner`, JSON `payload`, `version`, `created_at`. Kinds include portfolio, dataset, strategy, backtest, paper, report, model, document, news, job, settings, preference, watch, selection, user and session. `Store.get/list/edit/delete` always filter by `owner`, which is how ownership isolation works. `edit` takes a process lock plus `SELECT ... FOR UPDATE`, so read-modify-write is serialized on PostgreSQL across workers. Schema changes are numbered migrations in `Store.migrate()`: append a new version and never alter an old one. SQLite natively, PostgreSQL in Compose.
+- **Auth.** PBKDF2-SHA256 with 600,000 iterations. A session token is stored only as its SHA-256 hash (kind `session`, 24 hours) and sent as an HttpOnly, SameSite=Strict cookie. The `owner` dependency authenticates every route and rejects cross-origin writes. Login is rate limited per client.
+- **Jobs (`jobs.py`).** `submit` inserts the job record once, so request ids make it idempotent, then dispatches it. Locally that is a pool of two research workers plus one reserved chat worker; in Compose it is Celery with separate `celery` and `chat` queues. `execute` fences each run with an `attempt` id so cancellation and retries cannot be overwritten by a stale worker. Progress goes to `message`/`progress`, and live detail (`steps`, `phase`, `draft`) goes to `details` through `progress.snapshot`. On completion a chat job appends an `assistant` timeline entry, and other jobs append an `action` entry. Interrupted jobs are marked failed and retryable, never silently re-run.
+- **Services (`service.py`).** `Services.run(operation, arguments, owner, progress)` dispatches to the research modules: market fetch, optimize, risk, backtest, paper step and poll, cash-flow forecast, tax, news ingest, fetch and impact, train, reindex, chat. Report-type results are cached by a `resource_id` derived from the job id, so a retried job returns the same record.
+- **Research modules.**
+  - `accounting.py` builds the ledger: cash, holdings and fees.
+  - `market.py` handles data import, exchange calendars, completed bars and providers (Yahoo, optional Alpaca).
+  - `simulation.py` is a shared next-bar execution engine used by backtests, paper replay and the RL environment.
+  - `analytics.py` covers optimization and risk.
+  - `forecast.py` forecasts cash flow.
+  - `tax.py` handles Canadian ACB and superficial loss.
+  - `news.py` covers signals and sentiment.
+  - `rl.py` trains PPO/DDPG.
+  - `retrieval.py` builds a FAISS index with a lexical fallback.
+- **Companion.**
+  - `timeline.py` keeps one persistent timeline per account (table `companion_entries`). Entries are written once per stable key with `append()`. Roles are `user`, `assistant`, `action` (a research result), `watch` (a price alert) and `brief`. The module also provides catch-up, history recall and summarization under a token budget.
+  - `companion.py` exposes the HTTP contract: context selection, timeline paging, sending messages, memory/preferences, price watches and evidence lookup.
+  - `commands.py` answers direct commands such as "remember" and "watch" without the model.
+  - `context.py` fits the prompt into the 16K window with the Qwen tokenizer.
+- **The agent (`llm.py`, `specialists.py`).** `LocalAgent.chat` runs these steps in order:
+  1. Try a direct command.
+  2. Recall relevant history.
+  3. For complex questions, a "Researcher" specialist writes a search query.
+  4. Retrieve document passages.
+  5. Build a context of this owner's recent records.
+  6. Let Qwen call tools whose arguments are validated against Pydantic schemas.
+  7. A "Reviewer" specialist checks claims against the evidence, and a "Lead" repairs the answer once if needed.
+  8. Check citations and save.
+
+  Citations look like `[report:ID]`, `[backtest:ID]`, `[dataset:ID]`, `[portfolio:ID]`, `[entry:ID]` and `[doc:ID:pN]`. Model thinking is currently disabled (`"think": False`). Steps are recorded in `meta.steps` as `{role, activity}`.
+- **Proactive work.** `watches.py` evaluates price watches on completed five-minute bars in regular US sessions, saves a study report at each threshold crossing, posts a `watch` entry and posts a combined closing `brief`. It is driven by `tick(store, at)`, so tests inject time.
+
+### Frontend (`frontend/`)
+
+- **One route.** `app/page.tsx` mounts `WorkspaceProvider` (`components/workspace/workspace-provider.tsx`), the single home of shared state. That covers the session, all record lists, jobs with live SSE progress, theme and preferences, the selected portfolio and dataset, the open tool, and the actions that change them. Components read it with `useWorkspace()`.
+- **API access.** All calls go through `lib/client.ts` (`api`, `upload`) to `/api/...`. `app/api/[...path]/route.ts` proxies them to `BACKEND_URL/api/v1/...`. Types come from the generated `lib/api-types.ts`.
+- **Conversation.** `components/field-chat.tsx` polls `companion/timeline` every four seconds and renders entries, streaming previews, evidence and citations, the tool sheet, the picker and the composer.
+- **Tools.** The 29 research tools are listed in `lib/research-tools.ts` in five groups. Their forms are `components/workspace/*-tools.tsx`, composed by `tool-panels.tsx`. Memory and watch editors are in `components/field-tools.tsx`.
+- **Marmot.** `components/marmot.tsx` lazy-loads three.js and `public/marmot/field-marmot.glb`. It has poses `Welcome`, `Research`, `Ready`, `Listening`, `Presenting`, `Alert` and `Resting`, and sizes `stage`, `thread` and `nav`. Under reduced motion or without WebGL it falls back to `public/marmot/portrait.webp`. Each instance owns a WebGL context, so keep at most two live on screen and use the portrait elsewhere. The model is generated: edit `scripts/build-marmot.mjs` and run `node scripts/build-marmot.mjs`. Never edit the `.glb`.
+- **Styles.** `app/globals.css` holds the theme variables (light and dark through `data-theme`) and `app/field.css` the conversation. Fonts are local in `public/fonts`.
+
+### Other folders
+
+- `scripts/` holds setup, demo data, audits, OpenAPI export and benchmarks.
+- `docs/` holds setup, data conventions, implementation status and recorded verification runs. Recorded counts describe those runs only.
+- `legacy/`, `quantarafinal/` and the Chainlit files under `backend/.chainlit` are earlier prototypes, outside the supported runtime. Do not wire new work to them.
+
+## Rules that hold everywhere
+
+- **Numbers come from Python and recorded data.** The language model explains, cites and chooses tools; it never computes or invents figures, trades, documents or performance. Proactive messages follow the same rule.
+- **Every query is scoped by `owner`.** Never read or list records without it.
+- **Background work is idempotent.** Anything posted to the timeline by background work uses a stable key, so restarts, overlapping ticks and two schedulers cannot duplicate it.
+- **Time is injectable** in anything scheduled, so it can be tested.
+- **Trading is virtual, and results are research.** Tax output is never presented as filing-ready, and nothing is presented as investment advice.
+- **Keep it accessible.** Keep keyboard access, visible focus, labels and landmarks, and do not carry meaning by colour or by the marmot's pose alone. Respect reduced motion.
+
+## Current work: companion redesign (branch `companion-redesign`)
+
+The owner's goal is to turn Quantara into a proactive companion in the style of Dot and Muse:
+
+- the marmot reaches out on a schedule and when something changes, rather than waiting in a chat box;
+- user-tunable proactivity settings;
+- a mainly white theme that keeps the earlier teal-and-coral look;
+- a left sidebar with a few entries instead of the two-row top bar;
+- the former tabs (market data, strategies, simulator, paper trading, signals, cash flow, tax, models) turned into tools;
+- the marmot used throughout;
+- a visible trail of how each answer was reached.
+
+Status at the time of writing:
+
+- **Committed:**
+  - `44c5d30`: a checkpoint of the companion, watches and marmot work.
+  - `3720ae1`: `page.tsx` split into the provider and components, with no visible change.
+  - `35cb152`: four new marmot poses (`Listening`, `Presenting`, `Alert`, `Resting`) and the `stage`/`thread`/`nav` sizes.
+  - `1744cb7`: backend proactive routines (morning and closing briefs, portfolio check, cash flow, weekly review, follow-ups) in `routines.py`, with per-account settings in `routine_settings.py` (proactivity `quiet`/`balanced`/`engaged`/`custom`, tone, timezone, quiet hours, weekdays only). Routes: `companion/settings`, `companion/routines`, `companion/routines/{id}/run`, `companion/inbox`, `companion/inbox/seen`. Routines run after the price watches on the same 60-second tick. It also adds an opt-in `AUTO_LOGIN` for a single-user machine, off by default.
+- **In progress, not yet merged:** the frontend redesign. That covers the sidebar, the Today briefing, the Tools surface, the mascot driven by state, the reasoning trail, the routines settings and the inbox.
+- **Testing note:** on the owner's machine pytest's default temporary and cache folders can be access-denied, which shows up as dozens of setup errors. Run `pytest -p no:cacheprovider --basetemp <a writable folder>` instead.
+
+Update this section as that work lands.
