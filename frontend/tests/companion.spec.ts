@@ -1,4 +1,4 @@
-import { test, expect, openWorkspace, openAction } from "./fixtures";
+import { test, expect, openWorkspace, openAction, goToday } from "./fixtures";
 
 test("the alpine marmot renders and the mobile reduced-motion portrait keeps the composer available", async ({
   page,
@@ -106,10 +106,12 @@ test("an imported dataset and a backtest result can be inspected again in the sa
     page.getByText("Simulation complete", { exact: false }),
   ).toBeVisible({ timeout: 30000 });
   await page.reload();
+  await goToday(page);
   const result = page
     .locator(".field-message.action")
     .filter({ hasText: "Backtest completed." })
     .last();
+  await result.getByText("How this was produced").click();
   await result.getByText("Inspect recorded result").click();
   await expect(result.getByText("Trade log", { exact: false })).toBeVisible();
   await expect(
@@ -169,9 +171,9 @@ test("keyboard tool search, group browsing and dismissal preserve the chat draft
   await page.screenshot({ path: "../runtime/research-tools-mobile.png" });
   await page.keyboard.press("Escape");
   await expect(tools).toBeFocused();
-  await expect(page).toHaveURL(/\/#assistant$/);
+  await expect(page).toHaveURL(/\/#today$/);
 });
-test("specific chat tool links and previously saved action links both open inline", async ({
+test("specific chat tool links and previously saved action links both open their tool", async ({
   page,
 }) => {
   const entries = [
@@ -208,6 +210,8 @@ test("specific chat tool links and previously saved action links both open inlin
   await expect(
     page.getByRole("region", { name: "Manage transactions" }),
   ).toBeVisible();
+  // Each tool has its own address, so the back button returns to the entries.
+  await page.goBack();
   await page
     .locator("#entry-1")
     .getByRole("button", { name: "View holdings" })

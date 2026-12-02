@@ -9,7 +9,6 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
-import type { CurrentSection } from "@/components/current-overview";
 import {
   api,
   record,
@@ -24,51 +23,69 @@ import {
 import { text } from "@/lib/format";
 import type { ToolId } from "@/lib/research-tools";
 import { get } from "./form-data";
-import { workspaceSections, workspaceTools } from "./sections";
+import {
+  addressFor,
+  parseAddress,
+  sameAddress,
+  type Surface,
+} from "@/lib/surfaces";
+import { useAgentState } from "./agent-state";
+import { useArrivals } from "./use-arrivals";
+
+export type WatchPreset = {
+  symbol?: string;
+  direction?: "above" | "below";
+  percent?: number;
+};
 
 function useWorkspaceState() {
   const [user, setUser] = useState<string | null>(null),
     [checking, setChecking] = useState(true);
   const [section, setSection] = useState<ToolId | null>(null);
-  const [conversation, showConversation] = useState(false);
+  const [surface, setSurface] = useState<Surface>("today");
+  // Where the open tool was reached from, so closing it returns there.
+  const [toolOrigin, setToolOrigin] = useState<Surface>("tools");
+  const [toolPreset, setToolPreset] = useState<WatchPreset>();
+  // Counts in-app moves so a screen knows when to move keyboard focus.
+  const [moves, setMoves] = useState(0);
+  const [toolFocusTick, setToolFocusTick] = useState(0);
   useEffect(() => {
     function syncLocation() {
-      showConversation(window.location.hash === "#assistant");
-      setSection(null);
+      const address = parseAddress(window.location.hash);
+      setSurface(address.surface);
+      setSection(address.tool);
+      setMoves((n) => n + 1);
     }
-    syncLocation();
+    const address = parseAddress(window.location.hash);
+    setSurface(address.surface);
+    setSection(address.tool);
     window.addEventListener("popstate", syncLocation);
-    return () => window.removeEventListener("popstate", syncLocation);
+    window.addEventListener("hashchange", syncLocation);
+    return () => {
+      window.removeEventListener("popstate", syncLocation);
+      window.removeEventListener("hashchange", syncLocation);
+    };
   }, []);
-  const activeSection: CurrentSection = !conversation
-    ? "Overview"
-    : workspaceSections.find(
-        (name) => section && workspaceTools[name].includes(section),
-      ) || "Assistant";
-  function switchSurface(inChat: boolean) {
-    if (inChat !== (window.location.hash === "#assistant")) {
+  /** Moves to a surface (and optionally a tool), recording it in history. */
+  function go(next: Surface, tool: ToolId | null = null) {
+    const hash = addressFor(next, tool);
+    if (!sameAddress(window.location.hash, hash))
       window.history.pushState(
         null,
         "",
-        window.location.pathname +
-          window.location.search +
-          (inChat ? "#assistant" : ""),
+        window.location.pathname + window.location.search + hash,
       );
-    }
-    showConversation(inChat);
-    window.scrollTo({ top: 0 });
+    setSurface(next);
+    setSection(tool);
+    setMoves((n) => n + 1);
+    document.getElementById("workspace-content")?.scrollTo({ top: 0 });
   }
-  function navigate(destination: CurrentSection) {
-    if (destination === "Overview") {
-      switchSurface(false);
-      setSection(null);
-      setError("");
-    } else {
-      openInAssistant(
-        destination === "Assistant" ? null : workspaceTools[destination][0],
-      );
-    }
+  function navigate(destination: Surface) {
+    go(destination);
+    setError("");
   }
+  const ownJobs = useRef(new Set<string>());
+  const isOwnJob = useCallback((id: string) => ownJobs.current.has(id), []);
   const [portfolios, setPortfolios] = useState<Portfolio[]>([]),
     [datasets, setDatasets] = useState<Market[]>([]),
     [strategies, setStrategies] = useState<Strategy[]>([]);
@@ -324,6 +341,7 @@ function useWorkspaceState() {
         typeof submitted.operation === "string" &&
         typeof submitted.id === "string"
       ) {
+        ownJobs.current.add(text(submitted.id));
         if (section) jobTools.current.set(submitted.id, section);
         setPendingJobs((ids) => [...new Set([...ids, text(submitted.id)])]);
         setJobs((existing) => [
@@ -392,6 +410,32 @@ function useWorkspaceState() {
     });
     return () => streams.forEach((stream) => stream.close());
   }, [user, watchIds]);
+  const jobsLive = jobs.map((j) =>
+    j.status === "queued" || j.status === "running" ? liveJobs[j.id] || j : j,
+  );
+  const addJob = useCallback((job: Job) => {
+    ownJobs.current.add(job.id);
+    setJobs((old) => [...old.filter((x) => x.id !== job.id), job]);
+    setPendingJobs((ids) => [...new Set([...ids, job.id])]);
+  }, []);
+  const agent = useAgentState({
+    user,
+    jobs: jobsLive,
+    addJob,
+    portfolio: selectedPortfolio,
+    dataset: selectedDataset,
+    useRag,
+    isOwnJob,
+    onSent: () => {
+      if (surface !== "today" || section !== null) go("today");
+    },
+  });
+  const arrivals = useArrivals({
+    user,
+    newestId: agent.entries.reduce((m, e) => Math.max(m, e.id), 0),
+    entries: agent.entries,
+    onToday: surface === "today",
+  });
   const toolJobs = active.filter(
     (job) =>
       job.operation !== "chat" &&
@@ -472,14 +516,23 @@ function useWorkspaceState() {
       setError(e instanceof Error ? e.message : "Context could not be saved.");
     }
   }
-  function openInAssistant(next: ToolId | null) {
-    switchSurface(true);
-    selectSection(next);
-  }
-  function selectSection(next: ToolId | null) {
-    setSection(next);
+  /** Opens a tool on its own page, at `#tools/<id>`. */
+  function openTool(next: ToolId, preset?: WatchPreset) {
+    if (section === null) setToolOrigin(surface);
+    setToolPreset(preset);
+    setToolFocusTick((n) => n + 1);
     if (next === "risk") setAllocationMode(false);
     setError("");
+    go("tools", next);
+  }
+  /** Leaves the open tool, returning to the screen it was opened from. */
+  function closeTool() {
+    setError("");
+    go(toolOrigin);
+  }
+  function selectSection(next: ToolId | null) {
+    if (next) openTool(next);
+    else closeTool();
   }
   async function signIn(data: FormData) {
     setBusy(true);
@@ -503,10 +556,10 @@ function useWorkspaceState() {
     try {
       await api("auth/logout", {});
       setUser(null);
-      switchSurface(false);
-      setSection(null);
+      go("today");
       setToolResults({});
       jobTools.current.clear();
+      ownJobs.current.clear();
       setSimulationResult(null);
       setTrainingResult(null);
       setJobs([]);
@@ -524,8 +577,18 @@ function useWorkspaceState() {
     user,
     checking,
     section,
-    conversation,
-    activeSection,
+    surface,
+    moves,
+    toolFocusTick,
+    toolPreset,
+    toolOrigin,
+    go,
+    openTool,
+    closeTool,
+    jobsLive,
+    agent,
+    arrivals,
+    isOwnJob,
     portfolios,
     datasets,
     strategies,
@@ -567,7 +630,6 @@ function useWorkspaceState() {
     fileChange,
     connectSandbox,
     changeContext,
-    openInAssistant,
     selectSection,
     navigate,
     signIn,

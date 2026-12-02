@@ -1,5 +1,12 @@
 import { tools } from "../lib/research-tools";
-import { expect, test, openAction, openWorkspace, signIn } from "./fixtures";
+import {
+  expect,
+  test,
+  openAction,
+  openWorkspace,
+  signIn,
+  goTo,
+} from "./fixtures";
 import type { Portfolio } from "../lib/client";
 
 const portfolios: Portfolio[] = [
@@ -97,7 +104,7 @@ test("Current uses the active portfolio currency and fractional holdings", async
     }),
   );
   await page.setViewportSize({ width: 1280, height: 900 });
-  await page.goto("/");
+  await page.goto("/#portfolio");
   const hero = page.getByRole("region", { name: "Core portfolio" });
   await expect(hero.getByRole("heading", { level: 1 })).toHaveText(
     "Core portfolio",
@@ -107,9 +114,10 @@ test("Current uses the active portfolio currency and fractional holdings", async
       (el) => getComputedStyle(el, "::before").backgroundImage,
     ),
   ).toContain("/current-fabric.png");
+  // One navigation landmark with four entries replaces the two rows of tabs.
   const nav = page.getByRole("navigation", { name: "Workspace", exact: true });
-  await expect(nav.getByRole("button")).toHaveCount(11);
-  await expect(nav.getByRole("button", { name: "Overview" })).toHaveAttribute(
+  await expect(nav.getByRole("link")).toHaveCount(4);
+  await expect(nav.getByRole("link", { name: "Portfolio" })).toHaveAttribute(
     "aria-current",
     "page",
   );
@@ -140,23 +148,26 @@ test("Current uses the active portfolio currency and fractional holdings", async
     fullPage: true,
   });
   await page
-    .locator(".current-section-tabs")
-    .getByRole("button", { name: "Watchlist" })
-    .click();
+    .getByRole("heading", { name: "Your watchlist", exact: true })
+    .scrollIntoViewIfNeeded();
   await expect(
     page.getByRole("heading", { name: "Your watchlist" }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Manage watchlist" }).click();
   await expect(page.getByLabel("Watchlist symbols")).toHaveValue(/NVDA/);
   await page.setViewportSize({ width: 1280, height: 900 });
-  const ask = page.getByRole("button", { name: "Ask Quantara", exact: true });
+  // The ask bar is on every screen, and a draft survives moving between them.
   const draft = page.getByRole("textbox", { name: "Message Quantara" });
-  await ask.click();
   await draft.fill("Compare my holdings.");
   await page.goBack();
   await expect(hero).toBeVisible();
-  await expect(draft).toBeHidden();
-  await ask.click();
+  await expect(draft).toHaveValue("Compare my holdings.");
+  await goTo(page, "Today");
+  await expect(page.getByRole("region", { name: "Briefing" })).toBeVisible();
+  await goTo(page, "Portfolio");
+  await expect(hero).toBeVisible();
+  await expect(draft).toHaveValue("Compare my holdings.");
+  await page.goForward();
   await expect(draft).toHaveValue("Compare my holdings.");
   await openAction(page, "View holdings");
   await expect(page.getByLabel("Active portfolio")).toHaveValue("current-usd");

@@ -1,13 +1,16 @@
+import { Marmot } from "@/components/marmot";
+import { MarmotAvatar } from "@/components/marmot-avatar";
 import { Field, ThemeSwitch } from "./shared";
 import { useWorkspace } from "./workspace-provider";
 
 export function OpeningWorkspace() {
   return (
-    <main className="login">
+    <main className="login opening">
+      <MarmotAvatar size="lg" working />
       <div className="brand">
         <span>Quantara</span>
       </div>
-      <p>Opening your workspace…</p>
+      <p role="status">Opening your workspace…</p>
     </main>
   );
 }
@@ -24,6 +27,7 @@ export function SignIn() {
       </div>
       <div className="login-card">
         <div className="brand">
+          <MarmotAvatar size="md" />
           <span>Quantara</span>
         </div>
         <p className="eyebrow">LOCAL-FIRST RESEARCH</p>
@@ -60,6 +64,9 @@ export function SignIn() {
         <span className="orbit one" />
         <span className="orbit two" />
         <span className="orbit three" />
+        <div className="login-marmot">
+          <Marmot pose="Welcome" size="stage" />
+        </div>
         <div>
           Ideas.
           <br />

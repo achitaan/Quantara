@@ -60,3 +60,19 @@ export async function openAction(page: Page, name: string) {
   await picker.getByRole("searchbox").fill(name);
   await picker.getByRole("button", { name, exact: true }).click();
 }
+
+/** Opens a screen from the workspace navigation (the sidebar, or the phone's bottom bar). */
+export async function goTo(
+  page: Page,
+  name: "Today" | "Portfolio" | "Tools" | "Settings",
+) {
+  await page
+    .getByRole("navigation", { name: "Workspace", exact: true })
+    .getByRole("link", { name: new RegExp("^" + name + "\\b") })
+    .click();
+}
+
+export async function goToday(page: Page) {
+  await goTo(page, "Today");
+  await expect(page.getByRole("region", { name: "Briefing" })).toBeVisible();
+}

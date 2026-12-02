@@ -1,4 +1,11 @@
-import { expect, test, openAction, openWorkspace, signIn } from "./fixtures";
+import {
+  expect,
+  test,
+  openAction,
+  openWorkspace,
+  signIn,
+  goTo,
+} from "./fixtures";
 
 test("import, analyze, simulate, paper trade, forecast, research and explain", async ({
   page,
@@ -113,7 +120,7 @@ test("import, analyze, simulate, paper trade, forecast, research and explain", a
   await expect(page.locator(".result")).toContainText("harvesting_proposals", {
     timeout: 30000,
   });
-  await page.getByLabel("Quantara conversation").click();
+  await goTo(page, "Today");
   const replies = page.locator(".message.assistant:not(.streaming-reply)");
   const priorReplyCount = await replies.count();
   await page
@@ -121,7 +128,8 @@ test("import, analyze, simulate, paper trade, forecast, research and explain", a
     .fill("Explain the recorded simulation and its limitations.");
   await page.getByRole("button", { name: "Send message" }).click();
   await expect(replies).toHaveCount(priorReplyCount + 1, { timeout: 30000 });
-  await expect(replies.last()).toContainText("calculations run independently");
+  // The activity feed lists the newest entry first.
+  await expect(replies.first()).toContainText("calculations run independently");
   expect(errors).toEqual([]);
 });
 
@@ -179,10 +187,28 @@ test("training charts expose recorded rewards and untouched test comparisons", a
 });
 
 test("mobile navigation and safe text rendering", async ({ page }) => {
+  // The phone gets a bottom tab bar; each screen reaches the same content.
   await page.setViewportSize({ width: 390, height: 844 });
   await openWorkspace(page);
-  await page.getByLabel("Quantara conversation").click();
+  const nav = page.getByRole("navigation", { name: "Workspace", exact: true });
+  const bar = await nav.boundingBox();
+  expect(bar!.y + bar!.height).toBeGreaterThan(844 - 4);
+  expect(bar!.y).toBeGreaterThan(844 / 2);
+  await goTo(page, "Tools");
+  await expect(
+    page.getByRole("heading", { name: "Everything I can do for you." }),
+  ).toBeVisible();
+  await expect(nav.getByRole("link", { name: "Tools" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await goTo(page, "Today");
   await expect(page.getByLabel("Message Quantara")).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBeTruthy();
   await page.screenshot({ path: "../runtime/mobile.png", fullPage: true });
 });
 

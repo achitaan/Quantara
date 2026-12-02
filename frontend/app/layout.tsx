@@ -1,9 +1,13 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import "./field.css";
+import "./shell.css";
+import "./today.css";
+import "./surfaces.css";
 export const metadata: Metadata = {
   title: "Quantara · Research workspace",
   description: "Local-first portfolio research and strategy simulation",
+  icons: { icon: "/marmot/portrait.webp" },
 };
 export default function RootLayout({
   children,

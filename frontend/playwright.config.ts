@@ -37,6 +37,8 @@ export default defineConfig({
         DEMO_MODE: "true",
         TEAM_USERNAME: "demo",
         TEAM_PASSWORD: process.env.TEAM_PASSWORD!,
+        // The sign-in tests need a real sign-in, whatever the owner's .env says.
+        AUTO_LOGIN: "false",
         LLM_PROVIDER: "ollama",
         // Exercise model-outage usability deterministically; real Qwen has a separate benchmark.
         OLLAMA_URL: "http://127.0.0.1:11435",

@@ -1,0 +1,699 @@
+/* Shell: the left rail, the phone bars, the ask bar and the arrival notice. */
+:root {
+  --gutter: clamp(20px, 3.35vw, 56px);
+  --rail: 288px;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.app {
+  height: 100dvh;
+  display: grid;
+  grid-template-columns: var(--rail) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  background: var(--bg);
+}
+.rail-head,
+.rail-nav,
+.rail-foot {
+  grid-column: 1;
+  background: var(--tint);
+  border-right: 1px solid var(--line);
+  min-width: 0;
+}
+.rail-head {
+  grid-row: 1;
+  padding: 26px 20px 18px;
+}
+.rail-nav {
+  grid-row: 2;
+  padding: 6px 12px;
+  overflow-y: auto;
+}
+.rail-foot {
+  grid-row: 3;
+  padding: 14px 14px 16px;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 12px;
+}
+.app-column {
+  grid-column: 2;
+  grid-row: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.app-main {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  isolation: isolate;
+}
+.app-main:focus {
+  outline: none;
+}
+
+/* Brand and the marmot's status card. */
+.brand-mark {
+  display: inline-block;
+  color: var(--text);
+  font-size: 28px;
+  font-weight: 650;
+  letter-spacing: -0.06em;
+  line-height: 1;
+  padding: 4px 0;
+}
+.brand-mark:hover {
+  text-decoration: none;
+}
+.mascot-card {
+  margin-top: 18px;
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  padding: 10px 12px 10px 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.mascot-stage {
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  background: var(--selected);
+  overflow: hidden;
+  position: relative;
+  transition: box-shadow 0.3s var(--ease);
+}
+.mascot-stage .marmot-view.nav {
+  width: 100%;
+  height: 100%;
+}
+.mascot-card[data-reason="alert"] .mascot-stage,
+.mascot-card[data-reason="presenting"] .mascot-stage {
+  box-shadow: 0 0 0 2px var(--coral);
+}
+.mascot-card[data-reason="research"] .mascot-stage {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.mascot-words .eyebrow {
+  margin: 0 0 4px;
+  font-size: 10px;
+  letter-spacing: 0.22em;
+}
+.mascot-status {
+  font-size: 14px;
+  line-height: 1.35;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+/* Navigation. */
+.rail-nav ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+.rail-nav a {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 48px;
+  padding: 0 12px;
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 16px;
+  font-weight: 450;
+  letter-spacing: -0.01em;
+}
+.rail-nav a:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--selected) 60%, transparent);
+  text-decoration: none;
+}
+.rail-nav svg {
+  width: 21px;
+  height: 21px;
+  flex: none;
+}
+.rail-nav a[aria-current="page"] {
+  color: var(--text);
+  font-weight: 650;
+}
+.rail-nav a[aria-current="page"] svg {
+  color: var(--accent);
+}
+.rail-nav a[aria-current="page"] .nav-label {
+  text-decoration: underline;
+  text-decoration-color: var(--coral);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 9px;
+}
+.nav-badge {
+  margin-left: auto;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 7px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 11px;
+  background: var(--badge-bg);
+  color: var(--badge-text);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+}
+.nav-badge.pulse {
+  width: 10px;
+  min-width: 10px;
+  height: 10px;
+  padding: 0;
+  background: var(--accent);
+}
+
+/* Account and model status. */
+.rail-foot .model-status {
+  background: transparent;
+  border: 0;
+  padding: 0 4px;
+}
+.rail-foot .model-status strong {
+  font-size: 12px;
+  font-weight: 600;
+}
+.rail-foot .model-status small {
+  font-size: 12px;
+}
+.model-status i {
+  width: 8px;
+  height: 8px;
+  background: var(--control-line);
+  box-shadow: inset 0 0 0 1.5px var(--muted);
+}
+.model-status i.online {
+  background: var(--green);
+  box-shadow: none;
+}
+.model-status.in-menu {
+  display: none;
+}
+.rail-account {
+  position: relative;
+}
+.rail-account summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  list-style: none;
+}
+.rail-account summary::-webkit-details-marker {
+  display: none;
+}
+.rail-account summary:hover {
+  background: color-mix(in srgb, var(--selected) 60%, transparent);
+}
+.rail-account .avatar {
+  width: 40px;
+  height: 40px;
+  background: var(--selected);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  flex: none;
+}
+.account-name {
+  min-width: 0;
+  display: grid;
+}
+.account-name strong {
+  font-size: 14px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.account-name small {
+  font-size: 12px;
+}
+.rail-account .chevron {
+  margin-left: auto;
+  color: var(--muted);
+}
+.rail-account-panel {
+  position: absolute;
+  z-index: 60;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 8px);
+  padding: 18px;
+  background: var(--menu);
+  border: 1px solid var(--control-line);
+  border-radius: 4px;
+  box-shadow: 0 16px 40px -16px #07343d44;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.rail-account-panel > button {
+  text-align: left;
+  min-height: 44px;
+}
+.rail-account-panel .theme-toggle {
+  justify-content: flex-start;
+}
+.rail-account-panel small {
+  font-size: 12px;
+}
+
+/* The ask bar. */
+.ask-bar {
+  flex: none;
+  position: relative;
+  padding: 12px var(--gutter) max(14px, env(safe-area-inset-bottom));
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+}
+.ask-inner {
+  position: relative;
+  width: min(100%, 880px);
+}
+.ask-bar .action-picker {
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 6px);
+}
+.ask-bar .error {
+  margin: 0 0 10px;
+}
+.ask-form {
+  background: var(--control);
+  border: 1px solid var(--control-line);
+  border-radius: 4px;
+  padding: 10px 12px 9px;
+  box-shadow: 0 14px 34px -24px #07343d66;
+  transition: border-color 0.15s;
+}
+.ask-form:focus-within {
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 1px var(--accent),
+    0 14px 34px -24px #07343d66;
+}
+.ask-form textarea {
+  display: block;
+  width: 100%;
+  resize: none;
+  background: transparent;
+  color: var(--text);
+  border: 0;
+  outline: 0;
+  padding: 4px 6px;
+  font: inherit;
+  font-size: 17px;
+  line-height: 1.5;
+  min-height: 34px;
+  max-height: 6em;
+  field-sizing: content;
+}
+.ask-form textarea::placeholder {
+  color: var(--muted);
+}
+.ask-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+.ask-controls > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 6px 14px;
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--text);
+  font-size: 15px;
+}
+.ask-controls > button:hover {
+  background: var(--control-hover);
+}
+.ask-controls b {
+  font-size: 18px;
+  line-height: 1;
+  font-weight: 500;
+}
+.ask-controls svg {
+  width: 19px;
+  height: 19px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.ask-controls .attach-btn {
+  border-color: transparent;
+}
+.ask-controls .send-btn {
+  margin-left: auto;
+  background: var(--primary-bg);
+  color: var(--primary-text);
+  border-color: transparent;
+}
+.ask-controls .send-btn:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+.ask-controls .send-btn:disabled {
+  opacity: 0.35;
+}
+
+/* Something new arrived while you were elsewhere. */
+.arrival-slot {
+  position: relative;
+  flex: none;
+  height: 0;
+  z-index: 8;
+}
+.arrival-notice {
+  position: absolute;
+  right: var(--gutter);
+  bottom: 8px;
+  max-width: min(460px, calc(100% - 2 * var(--gutter)));
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 8px 10px 12px;
+  background: var(--panel);
+  border: 1px solid var(--control-line);
+  border-left: 3px solid var(--coral);
+  border-radius: 4px;
+  box-shadow: 0 18px 40px -18px #07343d66;
+}
+.arrival-notice p {
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+}
+.arrival-notice strong {
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.arrival-notice span {
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.arrival-notice > button {
+  min-height: 40px;
+  padding: 4px 12px;
+  flex: none;
+}
+.arrival-notice .notice-dismiss {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 20px;
+  padding: 0;
+  width: 40px;
+}
+
+/* The marmot as a still avatar. */
+.marmot-avatar {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--selected);
+}
+.marmot-avatar.sm {
+  width: 30px;
+  height: 30px;
+}
+.marmot-avatar.md {
+  width: 44px;
+  height: 44px;
+}
+.marmot-avatar.lg {
+  width: 84px;
+  height: 84px;
+}
+.marmot-avatar img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scale(1.75);
+  transform-origin: 50% 6%;
+}
+.marmot-portrait {
+  display: block;
+  width: min(100%, 220px);
+  height: auto;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .marmot-avatar.is-working img {
+    animation: avatar-bob 2.4s ease-in-out infinite;
+  }
+  @keyframes avatar-bob {
+    50% {
+      transform: scale(1.75) translateY(-2px);
+    }
+  }
+  .arrival-notice {
+    animation: rise 0.4s var(--ease);
+  }
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+  }
+}
+
+/* Phone: a slim top bar, then content, the ask bar and tabs underneath. */
+@media (max-width: 760px) {
+  .app {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "head foot"
+      "column column"
+      "nav nav";
+  }
+  .rail-head,
+  .rail-foot {
+    border: 0;
+    background: var(--bg);
+    padding: 8px 0 6px;
+  }
+  .rail-head {
+    grid-area: head;
+    padding-left: 16px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+  .brand-mark {
+    font-size: 23px;
+    flex: none;
+  }
+  .rail-foot {
+    grid-area: foot;
+    padding-right: 10px;
+    border: 0;
+  }
+  .app-column {
+    grid-area: column;
+  }
+  .rail-nav {
+    grid-area: nav;
+    padding: 0 6px env(safe-area-inset-bottom);
+    background: var(--bg);
+    border-right: 0;
+    border-top: 1px solid var(--line);
+    overflow: visible;
+  }
+  .rail-nav ul {
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .rail-nav a {
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
+    min-height: 58px;
+    padding: 6px 4px;
+    font-size: 12px;
+    border-radius: 0;
+  }
+  .rail-nav a:hover {
+    background: transparent;
+  }
+  .rail-nav svg {
+    width: 22px;
+    height: 22px;
+  }
+  .rail-nav a[aria-current="page"] .nav-label {
+    text-underline-offset: 6px;
+  }
+  .nav-badge {
+    position: absolute;
+    top: 5px;
+    left: calc(50% + 6px);
+    margin: 0;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    font-size: 11px;
+  }
+  .nav-badge.pulse {
+    min-width: 9px;
+    width: 9px;
+    height: 9px;
+    padding: 0;
+  }
+  .mascot-card {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    grid-template-columns: 44px minmax(0, 1fr);
+    gap: 10px;
+    min-width: 0;
+  }
+  .mascot-stage {
+    width: 44px;
+    height: 44px;
+  }
+  .mascot-words .eyebrow {
+    display: none;
+  }
+  .mascot-status {
+    font-size: 12.5px;
+    line-height: 1.3;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .rail-foot .model-status {
+    display: none;
+  }
+  .model-status.in-menu {
+    display: flex;
+  }
+  .rail-account summary {
+    padding: 0;
+    min-height: 44px;
+  }
+  .account-name,
+  .rail-account .chevron {
+    display: none;
+  }
+  .rail-account-panel {
+    bottom: auto;
+    top: calc(100% + 6px);
+    left: auto;
+    right: 0;
+    width: min(290px, calc(100vw - 24px));
+  }
+  .ask-bar {
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+  .ask-form {
+    padding: 8px 8px 6px;
+  }
+  .ask-form textarea {
+    font-size: 16px;
+  }
+  .ask-controls {
+    gap: 4px;
+  }
+  .ask-controls > button {
+    padding: 4px 10px;
+    font-size: 14px;
+  }
+  .arrival-notice {
+    left: 12px;
+    right: 12px;
+    max-width: none;
+  }
+}
+@media (max-height: 520px) and (max-width: 900px) {
+  /* Landscape phones: give the content the height. */
+  .mascot-status {
+    -webkit-line-clamp: 1;
+  }
+  .ask-controls {
+    margin-top: 0;
+  }
+  .ask-controls > button {
+    min-height: 38px;
+  }
+}
+@media (max-width: 1100px) and (min-width: 761px) {
+  :root {
+    --rail: 232px;
+  }
+  .mascot-card {
+    grid-template-columns: 64px minmax(0, 1fr);
+  }
+  .mascot-stage {
+    width: 64px;
+    height: 64px;
+  }
+  .mascot-status {
+    font-size: 13px;
+  }
+}
+
+/* A problem report at the top of the content, with the marmot beside it. */
+.app-main > .global-error {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: auto;
+  margin: 14px var(--gutter) 0;
+}
+.global-error span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.global-error .marmot-avatar {
+  background: color-mix(in srgb, var(--error-line) 45%, var(--panel));
+}
+
+@media (max-width: 760px) {
+  /* The research-context popover stacks its labels so the selects fit. */
+  .ask-bar .field-scope label:not(:has(input[type="checkbox"])) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+  }
+  .ask-bar .field-scope select {
+    max-width: 100%;
+  }
+}

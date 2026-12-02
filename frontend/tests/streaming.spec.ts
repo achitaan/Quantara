@@ -102,7 +102,9 @@ test("assistant shows a streamed preview and then cited document evidence", asyn
   await expect(reply).toHaveCount(1);
   await expect(reply).toContainText("CAD 100");
   await expect(page.locator(".streaming-reply")).toHaveCount(0);
-  await reply.getByText("Document sources used", { exact: true }).click();
+  // The sources sit in the reply's collapsed "how I worked this out" trail.
+  await reply.getByText("How I worked this out").click();
+  await expect(reply.getByText("Document sources used")).toBeVisible();
   await expect(
     reply.getByText("Reserve research note · page 4", { exact: true }),
   ).toBeVisible();
