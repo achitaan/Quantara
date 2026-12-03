@@ -4,6 +4,7 @@
 .surface-today .app-main {
   overflow: hidden;
   display: flex;
+  flex-direction: column;
 }
 .today {
   flex: 1;

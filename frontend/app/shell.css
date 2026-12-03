@@ -666,6 +666,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
+  flex-shrink: 0;
   width: auto;
   margin: 14px var(--gutter) 0;
 }
@@ -675,5 +676,6 @@
   overflow-wrap: anywhere;
 }
 .global-error .marmot-avatar {
+  flex-shrink: 0;
   background: color-mix(in srgb, var(--error-text) 18%, var(--panel));
 }
