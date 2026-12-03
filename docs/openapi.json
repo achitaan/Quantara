@@ -5244,13 +5244,34 @@
             "enum": [
               "correlation_threshold",
               "volatility_regime",
-              "cointegration_zscore"
+              "cointegration_zscore",
+              "dataset_freshness",
+              "portfolio_concentration",
+              "job_watcher"
             ],
             "title": "Kind"
           },
           "dataset_id": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Dataset Id"
+          },
+          "portfolio_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portfolio Id"
           },
           "threshold": {
             "anyOf": [
@@ -5262,7 +5283,7 @@
               }
             ],
             "title": "Threshold",
-            "description": "Correlation in (0, 1]; volatility percentile in (0, 100]; |z-score| above 0. Defaults: 75 and 2."
+            "description": "Threshold for the selected monitor kind (defaults apply per kind)."
           },
           "symbols": {
             "anyOf": [
@@ -5284,16 +5305,107 @@
             "type": "boolean",
             "title": "Enabled",
             "default": true
+          },
+          "schedule_minutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10080.0,
+                "minimum": 5.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Minutes"
+          },
+          "cooldown_minutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10080.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cooldown Minutes"
+          },
+          "notify_mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "timeline",
+                  "silent"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notify Mode"
+          },
+          "respect_quiet_hours": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Respect Quiet Hours"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "name",
-          "kind",
-          "dataset_id"
+          "kind"
         ],
         "title": "MonitorCreate"
+      },
+      "MonitorTraceItem": {
+        "properties": {
+          "at": {
+            "type": "string",
+            "title": "At"
+          },
+          "outcome": {
+            "type": "string",
+            "title": "Outcome"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "stale_data": {
+            "type": "boolean",
+            "title": "Stale Data",
+            "default": false
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "at",
+          "outcome",
+          "summary"
+        ],
+        "title": "MonitorTraceItem"
       },
       "MonitorUpdate": {
         "properties": {
@@ -5320,6 +5432,17 @@
               }
             ],
             "title": "Dataset Id"
+          },
+          "portfolio_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portfolio Id"
           },
           "threshold": {
             "anyOf": [
@@ -5358,6 +5481,58 @@
               }
             ],
             "title": "Enabled"
+          },
+          "schedule_minutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10080.0,
+                "minimum": 5.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Minutes"
+          },
+          "cooldown_minutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10080.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cooldown Minutes"
+          },
+          "notify_mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "timeline",
+                  "silent"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notify Mode"
+          },
+          "respect_quiet_hours": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Respect Quiet Hours"
           }
         },
         "additionalProperties": false,
@@ -5380,13 +5555,34 @@
             "enum": [
               "correlation_threshold",
               "volatility_regime",
-              "cointegration_zscore"
+              "cointegration_zscore",
+              "dataset_freshness",
+              "portfolio_concentration",
+              "job_watcher"
             ],
             "title": "Kind"
           },
           "dataset_id": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Dataset Id"
+          },
+          "portfolio_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portfolio Id"
           },
           "threshold": {
             "type": "number",
@@ -5410,6 +5606,30 @@
             "type": "boolean",
             "title": "Enabled"
           },
+          "schedule_minutes": {
+            "type": "integer",
+            "title": "Schedule Minutes",
+            "default": 60
+          },
+          "cooldown_minutes": {
+            "type": "integer",
+            "title": "Cooldown Minutes",
+            "default": 1440
+          },
+          "notify_mode": {
+            "type": "string",
+            "enum": [
+              "timeline",
+              "silent"
+            ],
+            "title": "Notify Mode",
+            "default": "timeline"
+          },
+          "respect_quiet_hours": {
+            "type": "boolean",
+            "title": "Respect Quiet Hours",
+            "default": true
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -5430,6 +5650,17 @@
               }
             ],
             "title": "Last Checked At"
+          },
+          "next_check_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Check At"
           },
           "last_triggered_at": {
             "anyOf": [
@@ -5453,6 +5684,17 @@
             ],
             "title": "Last Period"
           },
+          "last_event_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Event Hash"
+          },
           "last_value": {
             "anyOf": [
               {
@@ -5475,6 +5717,34 @@
             ],
             "title": "Last Error"
           },
+          "retry_count": {
+            "type": "integer",
+            "title": "Retry Count",
+            "default": 0
+          },
+          "next_retry_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Retry At"
+          },
+          "stale_data": {
+            "type": "boolean",
+            "title": "Stale Data",
+            "default": false
+          },
+          "trace": {
+            "items": {
+              "$ref": "#/components/schemas/MonitorTraceItem"
+            },
+            "type": "array",
+            "title": "Trace"
+          },
           "created_at": {
             "type": "string",
             "title": "Created At"
@@ -5485,7 +5755,6 @@
           "id",
           "name",
           "kind",
-          "dataset_id",
           "threshold",
           "enabled",
           "status",

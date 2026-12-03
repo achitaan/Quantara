@@ -2290,12 +2290,14 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "correlation_threshold" | "volatility_regime" | "cointegration_zscore";
+            kind: "correlation_threshold" | "volatility_regime" | "cointegration_zscore" | "dataset_freshness" | "portfolio_concentration" | "job_watcher";
             /** Dataset Id */
-            dataset_id: string;
+            dataset_id?: string | null;
+            /** Portfolio Id */
+            portfolio_id?: string | null;
             /**
              * Threshold
-             * @description Correlation in (0, 1]; volatility percentile in (0, 100]; |z-score| above 0. Defaults: 75 and 2.
+             * @description Threshold for the selected monitor kind (defaults apply per kind).
              */
             threshold?: number | null;
             /** Symbols */
@@ -2305,6 +2307,30 @@ export interface components {
              * @default true
              */
             enabled: boolean;
+            /** Schedule Minutes */
+            schedule_minutes?: number | null;
+            /** Cooldown Minutes */
+            cooldown_minutes?: number | null;
+            /** Notify Mode */
+            notify_mode?: ("timeline" | "silent") | null;
+            /** Respect Quiet Hours */
+            respect_quiet_hours?: boolean | null;
+        };
+        /** MonitorTraceItem */
+        MonitorTraceItem: {
+            /** At */
+            at: string;
+            /** Outcome */
+            outcome: string;
+            /** Summary */
+            summary: string;
+            /**
+             * Stale Data
+             * @default false
+             */
+            stale_data: boolean;
+            /** Value */
+            value?: number | null;
         };
         /**
          * MonitorUpdate
@@ -2315,12 +2341,22 @@ export interface components {
             name?: string | null;
             /** Dataset Id */
             dataset_id?: string | null;
+            /** Portfolio Id */
+            portfolio_id?: string | null;
             /** Threshold */
             threshold?: number | null;
             /** Symbols */
             symbols?: string[] | null;
             /** Enabled */
             enabled?: boolean | null;
+            /** Schedule Minutes */
+            schedule_minutes?: number | null;
+            /** Cooldown Minutes */
+            cooldown_minutes?: number | null;
+            /** Notify Mode */
+            notify_mode?: ("timeline" | "silent") | null;
+            /** Respect Quiet Hours */
+            respect_quiet_hours?: boolean | null;
         };
         /** MonitorView */
         MonitorView: {
@@ -2332,9 +2368,11 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "correlation_threshold" | "volatility_regime" | "cointegration_zscore";
+            kind: "correlation_threshold" | "volatility_regime" | "cointegration_zscore" | "dataset_freshness" | "portfolio_concentration" | "job_watcher";
             /** Dataset Id */
-            dataset_id: string;
+            dataset_id?: string | null;
+            /** Portfolio Id */
+            portfolio_id?: string | null;
             /** Threshold */
             threshold: number;
             /** Symbols */
@@ -2342,20 +2380,59 @@ export interface components {
             /** Enabled */
             enabled: boolean;
             /**
+             * Schedule Minutes
+             * @default 60
+             */
+            schedule_minutes: number;
+            /**
+             * Cooldown Minutes
+             * @default 1440
+             */
+            cooldown_minutes: number;
+            /**
+             * Notify Mode
+             * @default timeline
+             * @enum {string}
+             */
+            notify_mode: "timeline" | "silent";
+            /**
+             * Respect Quiet Hours
+             * @default true
+             */
+            respect_quiet_hours: boolean;
+            /**
              * Status
              * @enum {string}
              */
             status: "Watching" | "Triggered" | "Paused" | "Unavailable";
             /** Last Checked At */
             last_checked_at?: string | null;
+            /** Next Check At */
+            next_check_at?: string | null;
             /** Last Triggered At */
             last_triggered_at?: string | null;
             /** Last Period */
             last_period?: string | null;
+            /** Last Event Hash */
+            last_event_hash?: string | null;
             /** Last Value */
             last_value?: number | null;
             /** Last Error */
             last_error?: string | null;
+            /**
+             * Retry Count
+             * @default 0
+             */
+            retry_count: number;
+            /** Next Retry At */
+            next_retry_at?: string | null;
+            /**
+             * Stale Data
+             * @default false
+             */
+            stale_data: boolean;
+            /** Trace */
+            trace?: components["schemas"]["MonitorTraceItem"][];
             /** Created At */
             created_at: string;
         };

@@ -208,20 +208,41 @@ class ProposalView(Schema):
     error: str | None = Field(default=None, description="Why the last approval failed; the proposal stays pending.")
 
 
-MonitorKind = Literal["correlation_threshold", "volatility_regime", "cointegration_zscore"]
+MonitorKind = Literal[
+    "correlation_threshold",
+    "volatility_regime",
+    "cointegration_zscore",
+    "dataset_freshness",
+    "portfolio_concentration",
+    "job_watcher",
+]
+MonitorNotifyMode = Literal["timeline", "silent"]
+
+
+class MonitorTraceItem(Schema):
+    at: str
+    outcome: str
+    summary: str
+    stale_data: bool = False
+    value: float | None = None
 
 
 class MonitorCreate(Schema):
     name: str = Field(min_length=1, max_length=80)
     kind: MonitorKind
-    dataset_id: str
+    dataset_id: str | None = None
+    portfolio_id: str | None = None
     threshold: float | None = Field(
         default=None,
         allow_inf_nan=False,
-        description="Correlation in (0, 1]; volatility percentile in (0, 100]; |z-score| above 0. Defaults: 75 and 2.",
+        description="Threshold for the selected monitor kind (defaults apply per kind).",
     )
     symbols: list[Symbol] | None = Field(default=None, max_length=30)
     enabled: bool = True
+    schedule_minutes: int | None = Field(default=None, ge=5, le=10080)
+    cooldown_minutes: int | None = Field(default=None, ge=0, le=10080)
+    notify_mode: MonitorNotifyMode | None = None
+    respect_quiet_hours: bool | None = None
 
 
 class MonitorUpdate(Schema):
@@ -229,9 +250,14 @@ class MonitorUpdate(Schema):
 
     name: str | None = Field(default=None, min_length=1, max_length=80)
     dataset_id: str | None = None
+    portfolio_id: str | None = None
     threshold: float | None = Field(default=None, allow_inf_nan=False)
     symbols: list[Symbol] | None = Field(default=None, max_length=30)
     enabled: bool | None = None
+    schedule_minutes: int | None = Field(default=None, ge=5, le=10080)
+    cooldown_minutes: int | None = Field(default=None, ge=0, le=10080)
+    notify_mode: MonitorNotifyMode | None = None
+    respect_quiet_hours: bool | None = None
 
 
 class MonitorView(Schema):
@@ -239,16 +265,27 @@ class MonitorView(Schema):
     id: str
     name: str
     kind: MonitorKind
-    dataset_id: str
+    dataset_id: str | None = None
+    portfolio_id: str | None = None
     threshold: float
     symbols: list[str] | None = None
     enabled: bool
+    schedule_minutes: int = 60
+    cooldown_minutes: int = 1440
+    notify_mode: MonitorNotifyMode = "timeline"
+    respect_quiet_hours: bool = True
     status: Literal["Watching", "Triggered", "Paused", "Unavailable"]
     last_checked_at: str | None = None
+    next_check_at: str | None = None
     last_triggered_at: str | None = None
     last_period: str | None = None
+    last_event_hash: str | None = None
     last_value: float | None = None
     last_error: str | None = None
+    retry_count: int = 0
+    next_retry_at: str | None = None
+    stale_data: bool = False
+    trace: list[MonitorTraceItem] = Field(default_factory=list)
     created_at: str
 
 
@@ -468,13 +505,18 @@ def install(app, store, jobs, owner):
             body.threshold,
             body.symbols,
             body.enabled,
+            portfolio_id=body.portfolio_id,
+            schedule_minutes=body.schedule_minutes,
+            cooldown_minutes=body.cooldown_minutes,
+            notify_mode=body.notify_mode,
+            respect_quiet_hours=body.respect_quiet_hours,
         )
 
     @app.put("/api/v1/companion/monitors/{identifier}", response_model=MonitorView)
     def monitor_update(identifier: str, body: MonitorUpdate, user=Depends(owner)):
         updates = body.model_dump(exclude_unset=True)
-        # An explicit null for a required setting means "leave it", except symbols, where it means "all".
-        updates = {k: v for k, v in updates.items() if v is not None or k == "symbols"}
+        # An explicit null for a required setting means "leave it", except symbols/dataset_id on job_watcher.
+        updates = {k: v for k, v in updates.items() if v is not None or k in ("symbols", "dataset_id")}
         return monitors.update_monitor(store, user, identifier, updates)
 
     @app.delete("/api/v1/companion/monitors/{identifier}")
@@ -487,12 +529,12 @@ def install(app, store, jobs, owner):
         monitor = store.get("monitor", identifier, user)
         at = datetime.now(timezone.utc)
         try:
-            entry = monitors.evaluate_monitor(store, user, monitor, at)
+            entry = monitors.evaluate_monitor(store, user, monitor, at, manual=True)
         except ValueError as exc:
             with store.edit("monitor", identifier, user) as saved:
                 saved.update(status="Unavailable", last_checked_at=at.isoformat(), last_error=str(exc)[:300])
             raise
-        return {"monitor": store.get("monitor", identifier, user), "entry": entry}
+        return {"monitor": monitors._normalize(store.get("monitor", identifier, user)), "entry": entry}
 
     @app.get("/api/v1/companion/mcp", response_model=list[McpServerView])
     def mcp_servers(user=Depends(owner)):

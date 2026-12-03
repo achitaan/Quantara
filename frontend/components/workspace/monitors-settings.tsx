@@ -8,6 +8,7 @@ import { useWorkspace } from "./workspace-provider";
 type Monitor = components["schemas"]["MonitorView"];
 type Check = components["schemas"]["MonitorCheck"];
 type Kind = Monitor["kind"];
+type NotifyMode = Monitor["notify_mode"];
 
 const kinds: {
   id: Kind;
@@ -15,6 +16,10 @@ const kinds: {
   threshold: string;
   start: string;
   help: string;
+  needsDataset?: boolean;
+  needsPortfolio?: boolean;
+  hasSymbols?: boolean;
+  defaultSchedule: number;
 }[] = [
   {
     id: "correlation_threshold",
@@ -22,6 +27,9 @@ const kinds: {
     threshold: "Average correlation above",
     start: "0.8",
     help: "Between 0 and 1. Needs at least two symbols if you name any.",
+    needsDataset: true,
+    hasSymbols: true,
+    defaultSchedule: 60,
   },
   {
     id: "volatility_regime",
@@ -29,6 +37,9 @@ const kinds: {
     threshold: "Volatility percentile above",
     start: "75",
     help: "Between 0 and 100.",
+    needsDataset: true,
+    hasSymbols: true,
+    defaultSchedule: 60,
   },
   {
     id: "cointegration_zscore",
@@ -36,8 +47,45 @@ const kinds: {
     threshold: "Spread z-score beyond ±",
     start: "2",
     help: "Needs exactly two symbols.",
+    needsDataset: true,
+    hasSymbols: true,
+    defaultSchedule: 60,
+  },
+  {
+    id: "dataset_freshness",
+    name: "Dataset freshness",
+    threshold: "Max age in days",
+    start: "3",
+    help: "Alerts when the latest recorded bar is this many days old.",
+    needsDataset: true,
+    defaultSchedule: 60,
+  },
+  {
+    id: "portfolio_concentration",
+    name: "Portfolio concentration",
+    threshold: "Single-position limit (%)",
+    start: "35",
+    help: "Alerts when one holding reaches this share of portfolio value.",
+    needsPortfolio: true,
+    defaultSchedule: 60,
+  },
+  {
+    id: "job_watcher",
+    name: "Research job watcher",
+    threshold: "Stale dataset limit (days)",
+    start: "7",
+    help: "Watches failed or finished backtests, simulations and stale histories.",
+    defaultSchedule: 60,
   },
 ];
+
+const scheduleOptions = [
+  { value: 15, label: "Every 15 min" },
+  { value: 60, label: "Every hour" },
+  { value: 360, label: "Every 6 hours" },
+  { value: 1440, label: "Once a day" },
+];
+
 const kindName = (kind: Kind) => kinds.find((k) => k.id === kind)?.name ?? kind;
 
 function rule(m: Monitor) {
@@ -45,7 +93,25 @@ function rule(m: Monitor) {
     return `Alert at correlation ${m.threshold} or higher`;
   if (m.kind === "volatility_regime")
     return `Alert at the ${m.threshold}th percentile or higher`;
-  return `Alert when the z-score passes ±${m.threshold}`;
+  if (m.kind === "cointegration_zscore")
+    return `Alert when the z-score passes ±${m.threshold}`;
+  if (m.kind === "dataset_freshness")
+    return `Alert when data is ${m.threshold}d+ old`;
+  if (m.kind === "portfolio_concentration")
+    return `Alert at ${m.threshold}%+ in one holding`;
+  return `Watch jobs & ${m.threshold}d+ stale data`;
+}
+
+function scheduleLabel(minutes?: number) {
+  if (!minutes) return "Every hour";
+  if (minutes < 60) return `Every ${minutes}m`;
+  if (minutes === 60) return "Every hour";
+  if (minutes % 1440 === 0) {
+    const d = minutes / 1440;
+    return d === 1 ? "Daily" : `Every ${d}d`;
+  }
+  if (minutes % 60 === 0) return `Every ${minutes / 60}h`;
+  return `Every ${minutes}m`;
 }
 
 function number(value: number | null | undefined) {
@@ -100,17 +166,37 @@ function MonitorCard({
   onChange: (next: Monitor) => void;
   onRemoved: (id: string) => void;
 }) {
-  const { datasets, agent, navigate } = useWorkspace();
-  const [working, setWorking] = useState<"" | "check" | "toggle" | "remove">(
-    "",
-  );
+  const { datasets, portfolios, agent, navigate } = useWorkspace();
+  const [working, setWorking] = useState<
+    "" | "check" | "toggle" | "remove" | "save"
+  >("");
   const [outcome, setOutcome] = useState<Check | null>(null);
   const [problem, setProblem] = useState("");
   const [confirm, setConfirm] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [editThreshold, setEditThreshold] = useState(String(monitor.threshold));
+  const [editSchedule, setEditSchedule] = useState(
+    monitor.schedule_minutes ?? 60,
+  );
+  const [editNotify, setEditNotify] = useState<NotifyMode>(
+    monitor.notify_mode ?? "timeline",
+  );
+  const [editQuiet, setEditQuiet] = useState(
+    monitor.respect_quiet_hours ?? true,
+  );
+
   const dataset = datasets.find((d) => d.id === monitor.dataset_id);
+  const portfolio = portfolios.find((p) => p.id === monitor.portfolio_id);
+  const scopeLabel =
+    monitor.kind === "portfolio_concentration"
+      ? portfolio?.name ?? "Portfolio"
+      : monitor.kind === "job_watcher"
+        ? dataset?.name ?? "All jobs & histories"
+        : dataset?.name ?? "Unknown history";
+  const trace = monitor.trace ?? [];
 
   async function run<T>(
-    kind: "check" | "toggle" | "remove",
+    kind: "check" | "toggle" | "remove" | "save",
     action: () => Promise<T>,
     done: (value: T) => void,
   ) {
@@ -148,6 +234,27 @@ function MonitorCard({
         api<Monitor>("companion/monitors/" + monitor.id, { enabled }, "PUT"),
       onChange,
     );
+  const saveEdit = (event: FormEvent) => {
+    event.preventDefault();
+    void run(
+      "save",
+      () =>
+        api<Monitor>(
+          "companion/monitors/" + monitor.id,
+          {
+            threshold: Number(editThreshold),
+            schedule_minutes: editSchedule,
+            notify_mode: editNotify,
+            respect_quiet_hours: editQuiet,
+          },
+          "PUT",
+        ),
+      (updated) => {
+        onChange(updated);
+        setEditing(false);
+      },
+    );
+  };
   const remove = () =>
     run(
       "remove",
@@ -170,7 +277,7 @@ function MonitorCard({
         <div>
           <h3>{monitor.name}</h3>
           <p className="server-url">
-            {kindName(monitor.kind)} · {dataset?.name ?? "Unknown history"}
+            {kindName(monitor.kind)} · {scopeLabel}
             {monitor.symbols?.length ? " · " + monitor.symbols.join(", ") : ""}
           </p>
         </div>
@@ -204,6 +311,13 @@ function MonitorCard({
         </span>
         <span className="soft-pill">{rule(monitor)}</span>
         <span className="soft-pill">
+          {scheduleLabel(monitor.schedule_minutes)}
+        </span>
+        {monitor.notify_mode === "silent" && (
+          <span className="soft-pill">Silent</span>
+        )}
+        {monitor.stale_data && <span className="soft-pill">Stale data</span>}
+        <span className="soft-pill">
           Last value {number(monitor.last_value)}
         </span>
         {monitor.last_checked_at && (
@@ -211,9 +325,72 @@ function MonitorCard({
             Checked {when(monitor.last_checked_at)}
           </span>
         )}
+        {monitor.enabled && monitor.next_check_at && (
+          <span className="server-when">
+            Next {when(monitor.next_check_at)}
+          </span>
+        )}
       </div>
       {monitor.status === "Unavailable" && monitor.last_error && (
         <p className="form-problem">{monitor.last_error}</p>
+      )}
+      {editing && (
+        <form className="monitor-edit" onSubmit={saveEdit}>
+          <label>
+            Threshold
+            <input
+              type="number"
+              step="any"
+              min={0}
+              value={editThreshold}
+              onChange={(e) => setEditThreshold(e.target.value)}
+              required
+            />
+          </label>
+          <label>
+            Schedule
+            <select
+              value={editSchedule}
+              onChange={(e) => setEditSchedule(Number(e.target.value))}
+            >
+              {scheduleOptions.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Notifications
+            <select
+              value={editNotify}
+              onChange={(e) => setEditNotify(e.target.value as NotifyMode)}
+            >
+              <option value="timeline">Post to Today</option>
+              <option value="silent">Silent trace only</option>
+            </select>
+          </label>
+          <label className="monitor-check-opt">
+            <input
+              type="checkbox"
+              checked={editQuiet}
+              onChange={(e) => setEditQuiet(e.target.checked)}
+            />
+            Respect quiet hours
+          </label>
+          <div className="button-row">
+            <button
+              className="primary"
+              type="submit"
+              disabled={working !== ""}
+            >
+              {working === "save" ? "Saving…" : "Save"}
+            </button>
+            <button type="button" onClick={() => setEditing(false)}>
+              Cancel
+            </button>
+          </div>
+        </form>
       )}
       <div className="server-actions">
         <button
@@ -222,6 +399,14 @@ function MonitorCard({
           onClick={() => void check()}
         >
           {working === "check" ? "Checking…" : "Check now"}
+          <span className="sr-only"> {monitor.name}</span>
+        </button>
+        <button
+          type="button"
+          disabled={working !== ""}
+          onClick={() => setEditing((v) => !v)}
+        >
+          {editing ? "Close edit" : "Edit"}
           <span className="sr-only"> {monitor.name}</span>
         </button>
         {confirm ? (
@@ -250,6 +435,20 @@ function MonitorCard({
           </button>
         )}
       </div>
+      {trace.length > 0 && (
+        <details className="monitor-trace">
+          <summary>Activity trace ({trace.length})</summary>
+          <ul>
+            {[...trace].reverse().map((item, idx) => (
+              <li key={item.at + "-" + idx}>
+                <span className="trace-when">{when(item.at)}</span>{" "}
+                <strong>{item.outcome}</strong>: {item.summary}
+                {item.stale_data ? " (stale data)" : ""}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       <p className="server-note" role="status">
         {problem ? (
           <span className="form-problem">{problem}</span>
@@ -268,7 +467,8 @@ function MonitorCard({
           ) : (
             <>
               <strong>Nothing to report.</strong> The value is{" "}
-              {number(outcome.monitor.last_value)}, or I already told you today.
+              {number(outcome.monitor.last_value)}, or nothing changed since the
+              last alert.
             </>
           )
         ) : (
@@ -281,21 +481,34 @@ function MonitorCard({
 
 function AddMonitor({ onAdded }: { onAdded: (monitor: Monitor) => void }) {
   const id = useId();
-  const { datasets, selectedDataset } = useWorkspace();
+  const { datasets, portfolios, selectedDataset, selectedPortfolio } =
+    useWorkspace();
   const [kind, setKind] = useState<Kind>("correlation_threshold");
   const [name, setName] = useState("");
   const [datasetId, setDatasetId] = useState("");
+  const [portfolioId, setPortfolioId] = useState("");
   const [threshold, setThreshold] = useState("0.8");
   const [symbols, setSymbols] = useState("");
+  const [schedule, setSchedule] = useState(60);
+  const [notifyMode, setNotifyMode] = useState<NotifyMode>("timeline");
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState("");
   const [done, setDone] = useState("");
   const info = kinds.find((k) => k.id === kind)!;
-  const chosen = datasetId || selectedDataset || datasets[0]?.id || "";
+  const chosenDataset = datasetId || selectedDataset || datasets[0]?.id || "";
+  const chosenPortfolio =
+    portfolioId || selectedPortfolio || portfolios[0]?.id || "";
+  const canSubmit = info.needsDataset
+    ? Boolean(chosenDataset)
+    : info.needsPortfolio
+      ? Boolean(chosenPortfolio)
+      : true;
 
   function pick(next: Kind) {
+    const nextInfo = kinds.find((k) => k.id === next)!;
     setKind(next);
-    setThreshold(kinds.find((k) => k.id === next)!.start);
+    setThreshold(nextInfo.start);
+    setSchedule(nextInfo.defaultSchedule);
     setProblem("");
   }
 
@@ -312,10 +525,14 @@ function AddMonitor({ onAdded }: { onAdded: (monitor: Monitor) => void }) {
       const body: Record<string, unknown> = {
         name: name.trim() || info.name + " monitor",
         kind,
-        dataset_id: chosen,
         threshold: Number(threshold),
       };
-      if (list.length) body.symbols = list;
+      if (schedule !== info.defaultSchedule) body.schedule_minutes = schedule;
+      if (notifyMode !== "timeline") body.notify_mode = notifyMode;
+      if (info.needsDataset) body.dataset_id = chosenDataset;
+      else if (kind === "job_watcher" && datasetId) body.dataset_id = datasetId;
+      if (info.needsPortfolio) body.portfolio_id = chosenPortfolio;
+      if (info.hasSymbols && list.length) body.symbols = list;
       const added = await api<Monitor>("companion/monitors", body);
       onAdded(added);
       setName("");
@@ -330,12 +547,6 @@ function AddMonitor({ onAdded }: { onAdded: (monitor: Monitor) => void }) {
     }
   }
 
-  if (!datasets.length)
-    return (
-      <p className="quiet-note">
-        Add a price history first, then I can watch it for you.
-      </p>
-    );
   return (
     <form className="settings-form add-server" onSubmit={submit}>
       <fieldset disabled={saving}>
@@ -354,20 +565,55 @@ function AddMonitor({ onAdded }: { onAdded: (monitor: Monitor) => void }) {
             ))}
           </select>
         </div>
-        <div className="field">
-          <label htmlFor={id + "-dataset"}>Price history</label>
-          <select
-            id={id + "-dataset"}
-            value={chosen}
-            onChange={(e) => setDatasetId(e.target.value)}
-          >
-            {datasets.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.name}
-              </option>
-            ))}
-          </select>
-        </div>
+        {info.needsDataset && !datasets.length && (
+          <p className="quiet-note">
+            Add a price history first, or switch to Research job watcher.
+          </p>
+        )}
+        {info.needsPortfolio && !portfolios.length && (
+          <p className="quiet-note">
+            Create a portfolio first, or switch to another watch.
+          </p>
+        )}
+        {(info.needsDataset || kind === "job_watcher") && (
+          <div className="field">
+            <label htmlFor={id + "-dataset"}>
+              {kind === "job_watcher"
+                ? "Price history scope (optional)"
+                : "Price history"}
+            </label>
+            <select
+              id={id + "-dataset"}
+              value={kind === "job_watcher" ? datasetId : chosenDataset}
+              onChange={(e) => setDatasetId(e.target.value)}
+            >
+              {kind === "job_watcher" && (
+                <option value="">All price histories</option>
+              )}
+              {datasets.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+        {info.needsPortfolio && (
+          <div className="field">
+            <label htmlFor={id + "-portfolio"}>Portfolio</label>
+            <select
+              id={id + "-portfolio"}
+              value={chosenPortfolio}
+              onChange={(e) => setPortfolioId(e.target.value)}
+            >
+              {portfolios.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
         <div className="field">
           <label htmlFor={id + "-threshold"}>{info.threshold}</label>
           <input
@@ -383,24 +629,53 @@ function AddMonitor({ onAdded }: { onAdded: (monitor: Monitor) => void }) {
           />
           <small id={id + "-threshold-help"}>{info.help}</small>
         </div>
+        {info.hasSymbols && (
+          <div className="field">
+            <label htmlFor={id + "-symbols"}>Symbols (optional)</label>
+            <input
+              id={id + "-symbols"}
+              value={symbols}
+              onChange={(e) => setSymbols(e.target.value)}
+              placeholder={
+                kind === "cointegration_zscore"
+                  ? "AAPL, MSFT"
+                  : "All in history"
+              }
+              required={kind === "cointegration_zscore"}
+              autoComplete="off"
+              spellCheck={false}
+            />
+            <small>
+              {kind === "cointegration_zscore"
+                ? "Two symbols, comma separated."
+                : "Comma separated."}
+            </small>
+          </div>
+        )}
         <div className="field">
-          <label htmlFor={id + "-symbols"}>Symbols (optional)</label>
-          <input
-            id={id + "-symbols"}
-            value={symbols}
-            onChange={(e) => setSymbols(e.target.value)}
-            placeholder={
-              kind === "cointegration_zscore" ? "AAPL, MSFT" : "All in history"
-            }
-            required={kind === "cointegration_zscore"}
-            autoComplete="off"
-            spellCheck={false}
-          />
-          <small>
-            {kind === "cointegration_zscore"
-              ? "Two symbols, comma separated."
-              : "Comma separated."}
-          </small>
+          <label htmlFor={id + "-schedule"}>Check schedule</label>
+          <select
+            id={id + "-schedule"}
+            value={schedule}
+            onChange={(e) => setSchedule(Number(e.target.value))}
+          >
+            {scheduleOptions.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor={id + "-notify"}>Notifications</label>
+          <select
+            id={id + "-notify"}
+            value={notifyMode}
+            onChange={(e) => setNotifyMode(e.target.value as NotifyMode)}
+          >
+            <option value="timeline">Post to Today</option>
+            <option value="silent">Silent trace only</option>
+          </select>
         </div>
         <div className="field">
           <label htmlFor={id + "-name"}>Name (optional)</label>
@@ -414,7 +689,11 @@ function AddMonitor({ onAdded }: { onAdded: (monitor: Monitor) => void }) {
         </div>
       </fieldset>
       <div className="button-row">
-        <button className="primary" type="submit" disabled={saving || !chosen}>
+        <button
+          className="primary"
+          type="submit"
+          disabled={saving || !canSubmit}
+        >
           {saving ? "Adding…" : "Add monitor"}
         </button>
       </div>
@@ -428,14 +707,14 @@ function AddMonitor({ onAdded }: { onAdded: (monitor: Monitor) => void }) {
   );
 }
 
-/** Standing statistical checks: the marmot tells you when a number crosses a line. */
+/** Standing background checks: the marmot tells you when a watched condition trips. */
 export function MonitorsSettings() {
   const { monitors, setMonitors, loadError, load } = useMonitors();
   return (
     <section className="settings-block" aria-labelledby="settings-monitors">
       <div className="settings-label">
         <h2 id="settings-monitors">Statistical monitors</h2>
-        <p>I check these on your price history and tell you when one trips.</p>
+        <p>I check these in the background and tell you when something changes.</p>
       </div>
       <div className="settings-body">
         {!monitors ? (

@@ -432,6 +432,56 @@
 .settings-body > .source-pills + .quiet-note {
   margin-top: 16px;
 }
+.monitor-edit {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+.monitor-edit label {
+  display: grid;
+  gap: 4px;
+  font-size: 14px;
+  color: var(--text);
+}
+.monitor-edit :is(input[type="number"], select) {
+  background: var(--control);
+  border: 1px solid var(--control-line);
+  border-radius: var(--r-md);
+  padding: 8px 10px;
+  color: var(--text);
+  font-size: 15px;
+  min-height: 40px;
+}
+.monitor-check-opt {
+  display: flex !important;
+  align-items: center;
+  gap: 8px;
+}
+.monitor-trace {
+  margin-top: 6px;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+.monitor-trace summary {
+  cursor: pointer;
+  color: var(--text);
+  font-weight: 500;
+}
+.monitor-trace ul {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.monitor-trace li {
+  line-height: 1.4;
+}
+.monitor-trace .trace-when {
+  color: var(--muted);
+}
 
 /* Statistical tools and data sources. */
 .takeaways {
