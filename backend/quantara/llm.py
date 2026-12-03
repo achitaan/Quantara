@@ -2,6 +2,7 @@ import json
 import os
 import re
 from contextvars import ContextVar
+from datetime import datetime, timezone
 from time import perf_counter
 from urllib.parse import urlparse
 
@@ -116,7 +117,7 @@ TOOL_DESCRIPTIONS = {
     "fetch_fundamentals": "Valuation and profitability ratios for a ticker from Yahoo Finance. Cite the returned source with its [web:W1] token.",
 }
 
-# Questions that ask for a statistical study: tool -> pattern. Used to run the study before the model answers.
+# Explicit technical patterns (trigger whenever a dataset is in scope).
 QUANT_INTENTS = (
     (
         "analyze_covariance",
@@ -145,6 +146,85 @@ QUANT_INTENTS = (
     ),
     ("simulate_monte_carlo", re.compile(r"monte[- ]?carlo|bootstrap", re.I)),
     ("allocate_hrp", re.compile(r"\bhrp\b|hierarchical risk parity", re.I)),
+)
+# Ordinary natural-language patterns (no jargon required); gated by workspace/ticker/follow-up context.
+NATURAL_QUANT_INTENTS = (
+    (
+        "analyze_covariance",
+        re.compile(
+            r"\b(?:actually |really |well[- ])?diversif(?:ied|ication)\b"
+            r"|(?:holdings|stocks|assets|positions|names)\s+(?:all\s+)?move together"
+            r"|\bmove together\b|\boverlap(?:ping)?\b|\btoo correlated\b",
+            re.I,
+        ),
+    ),
+    (
+        "analyze_distribution",
+        re.compile(
+            r"\b(?:how bad|worst[- ]case|severe)\b.{0,30}\b(?:crash|drawdown|loss|drop|sell-?off)\b"
+            r"|\bwhat about crashes\b|\btail losses?\b|\bextreme (?:losses?|drops?|days?)\b",
+            re.I,
+        ),
+    ),
+    (
+        "analyze_regime",
+        re.compile(
+            r"\b(?:choppier|bumpier|more volatile|rocky|turbulent|calmer)\b"
+            r"|\bvolatility (?:spik|pick|jump|calm)\w*\b"
+            r"|\bhow bumpy\b",
+            re.I,
+        ),
+    ),
+    (
+        "test_cointegration",
+        re.compile(
+            r"\b(?:drift apart|stay in sync|track each other|move together over time)\b",
+            re.I,
+        ),
+    ),
+    (
+        "allocate_hrp",
+        re.compile(
+            r"\b(?:spread|balance|split)\s+(?:my\s+|the\s+)?risk\s+(?:more\s+)?evenly\b"
+            r"|\bless concentrated (?:weights?|mix|allocation)\b",
+            re.I,
+        ),
+    ),
+    (
+        "simulate_monte_carlo",
+        re.compile(
+            r"\b(?:next\s+(?:few|couple|\d+)\s+(?:days?|weeks?|months?)|range of (?:possible )?outcomes?)\b",
+            re.I,
+        ),
+    ),
+)
+# Requests asking to execute trades or mutate external/workspace state must abstain and ask for confirmation.
+MUTATION_OR_TRADE_GUARD = re.compile(
+    r"\b(?:buy|sell|short|liquidate)\s+(?:\d+|all|everything|my|shares?\b|[A-Z]{1,5}\b)"
+    r"|\bplace\s+(?:an?\s+)?(?:real\s+|live\s+|market\s+|limit\s+)?order\b"
+    r"|\bexecute\s+(?:a\s+)?(?:real\s+|live\s+)?trade\b"
+    r"|\brebalance\s+my\s+(?:real\s+|live\s+)?(?:brokerage\s+)?(?:account|brokerage|portfolio)\s+now\b"
+    r"|\bconnect\s+(?:my\s+)?broker\b"
+    r"|\bdelete\s+my\s+(?:dataset|portfolio|history|account)\b",
+    re.I,
+)
+WORKSPACE_SCOPE_CUE = re.compile(
+    r"\b(?:my|our|the|this)\s+(?:portfolio|holdings|positions|stocks|assets|dataset|history|returns|basket|allocation|investments?)\b"
+    r"|\bam i\b",
+    re.I,
+)
+FOLLOW_UP_CONTEXT_CUE = re.compile(
+    r"\b(?:diversif|correlat|covarian|volatil|regime|tail|drawdown|crash|cointegrat|spread|monte carlo|hrp|portfolio|holdings|dataset|\[report:|\[dataset:)\b",
+    re.I,
+)
+STALE_DATASET_DAYS = 7.0
+EXPLAIN_QUANT_NOTE = (
+    "Explain the completed calculation in plain, accessible language: "
+    "(1) what was calculated and why it matters, "
+    "(2) inputs and data as-of date (explicitly warn if data is stale or synthetic/fixture), "
+    "(3) key assumptions, sample-size limits and uncertainty (past data is not a forecast; virtual research only), "
+    "and (4) optional technical metrics cited with their exact [report:R1] / [dataset:M1] tokens. "
+    "Never invent or round away a number that is not in the tool output."
 )
 DEEP_RESEARCH = re.compile(r"deep research|deep dive|thoroughly analy[sz]e|comprehensive research", re.I)
 DEEP_DEFAULT_TOOLS = ("analyze_covariance", "analyze_regime", "analyze_distribution")
@@ -196,18 +276,47 @@ def quant_arguments(tool, dataset_id, available, named, held):
     return arguments
 
 
-def proactive_quant_triggers(message, dataset, portfolio=None, deep=False):
+def _has_follow_up_context(history):
+    """True when the recent conversation turns already discussed a portfolio, dataset or quant study."""
+    if not history:
+        return False
+    tail = history[-4:]
+    return any(
+        isinstance(m, dict)
+        and isinstance(m.get("content"), str)
+        and bool(FOLLOW_UP_CONTEXT_CUE.search(m["content"]))
+        for m in tail
+    )
+
+
+def _match_quant_tools(message, available=(), history=None):
+    """Return ordered quant tool names matched by explicit jargon or contextual natural language."""
+    if MUTATION_OR_TRADE_GUARD.search(message):
+        return []
+    matched = [tool for tool, pattern in QUANT_INTENTS if pattern.search(message)]
+    named = [s for s in dict.fromkeys(re.findall(r"\b[A-Z][A-Z0-9.\-]{0,14}\b", message)) if s in available]
+    in_scope = bool(named or WORKSPACE_SCOPE_CUE.search(message) or _has_follow_up_context(history))
+    if in_scope:
+        for tool, pattern in NATURAL_QUANT_INTENTS:
+            if pattern.search(message) and tool not in matched:
+                # Natural cointegration needs >= 2 named tickers so "do my holdings move together" routes to covariance.
+                if tool == "test_cointegration" and len(named) < 2:
+                    continue
+                matched.append(tool)
+    return list(dict.fromkeys(matched))[:2]
+
+
+def proactive_quant_triggers(message, dataset, portfolio=None, deep=False, history=None):
     """The statistical studies a message asks for, as [(tool, arguments)] for the dataset in scope.
 
-    `dataset` is {"id", "symbols"} and `portfolio` {"holdings": {symbol: shares}} or None. A question about
-    covariance, tail risk, cointegration, volatility regimes, Monte Carlo or HRP is answered from a Python
-    study run first. Deep research adds the core checks (covariance, regime, distribution) when the dataset
-    has enough symbols. Nothing is returned without a dataset."""
+    Supports both explicit quantitative terms and narrowly scoped natural-language questions
+    (plus multi-turn follow-ups). Abstains on trade/mutation requests and when no dataset exists."""
+    if MUTATION_OR_TRADE_GUARD.search(message):
+        return []
     if not dataset or not dataset.get("id"):
         return []
     available = list(dataset.get("symbols") or [])
-    matched = [tool for tool, pattern in QUANT_INTENTS if pattern.search(message)]
-    tools = list(dict.fromkeys(matched))[:2]
+    tools = _match_quant_tools(message, available=available, history=history)
     if deep:
         tools += [t for t in DEEP_DEFAULT_TOOLS if t not in tools]
     if not tools:
@@ -220,6 +329,49 @@ def proactive_quant_triggers(message, dataset, portfolio=None, deep=False):
         if arguments is not None:
             triggers.append((tool, arguments))
     return triggers
+
+
+def _dataset_provenance(row, at=None):
+    """Latest bar date, stale flag (>7d), and fixture flag for a dataset record."""
+    if not row or not row.get("bars"):
+        return None
+    at = at or datetime.now(timezone.utc)
+    latest_raw = max(b["timestamp"] for b in row["bars"])
+    latest = datetime.fromisoformat(str(latest_raw).replace("Z", "+00:00"))
+    if latest.tzinfo is None:
+        latest = latest.replace(tzinfo=timezone.utc)
+    age_days = round(max(0.0, (at - latest).total_seconds() / 86400.0), 1)
+    return {
+        "dataset_id": row["id"],
+        "dataset_name": row.get("name") or row["id"],
+        "data_through": latest.date().isoformat(),
+        "age_days": age_days,
+        "stale_data": age_days > STALE_DATASET_DAYS,
+        "fixture": bool(row.get("fixture")),
+    }
+
+
+def _offline_quant_summary(calls, provenance):
+    """Grounded plain-English fallback built strictly from recorded Python takeaways when Ollama is offline."""
+    lines = ["The local model is unavailable, so here is the recorded Python calculation directly:"]
+    if provenance:
+        flags = []
+        if provenance.get("fixture"):
+            flags.append("synthetic fixture data")
+        if provenance.get("stale_data"):
+            flags.append(f"stale ({provenance['age_days']:g} days old)")
+        note = f" ({', '.join(flags)})" if flags else ""
+        lines.append(
+            f"Data: {provenance['dataset_name']} [dataset:{provenance['dataset_id']}], "
+            f"through {provenance['data_through']}{note}."
+        )
+    for call in calls:
+        takeaways = call.get("takeaways") or []
+        cite = f" [report:{call['report_id']}]" if call.get("report_id") else ""
+        for t in takeaways[:4]:
+            lines.append(f"- {t}{cite}")
+    lines.append("Research only (virtual); past statistics are not forecasts.")
+    return "\n".join(lines)
 
 
 def follow_up_actions(ran, limit=3):
@@ -984,26 +1136,74 @@ class LocalAgent:
         retrieval_seconds = perf_counter() - start
         token = None
         pre_dataset = None
+        pre_provenance = None
+        routing = {"status": "none", "tools": []}
         try:
             if complex_task:
                 specialists.stage(steps, progress, "Analyst", "Checking the available data and analytical tools", .15)
             pre_dataset = None
+            pre_provenance = None
             if selected_datasets and not greeting:
                 row = selected_datasets[0]
                 pre_dataset = {"id": row["id"], "symbols": sorted({b["symbol"] for b in row["bars"]})}
-            # A question that asks for a statistical study is answered from the study, run here in Python first.
-            for index, (name, arguments) in enumerate(proactive_quant_triggers(request.message, pre_dataset, portfolio_info, deep)):
-                label = name.replace("_", " ")
-                prefix = "Deep research: " if deep else ""
-                specialists.stage(steps, progress, "Analyst", f"{prefix}Running {label} on the saved dataset", min(.2, .15 + .01 * index))
-                try:
-                    output, record = analytical_tool(name, arguments)
-                except (ValueError, KeyError, ValidationError) as exc:
-                    specialists.stage(steps, progress, "Analyst", f"{prefix}Skipped {label}: {str(exc)[:120]}", .15)
-                    continue
-                calls.append({**record, "proactive": True})
-                messages.append({"role": "assistant", "content": "", "tool_calls": [{"function": {"name": name, "arguments": arguments}}]})
-                messages.append({"role": "tool", "tool_name": name, "content": json.dumps(output, default=str)})
+                pre_provenance = _dataset_provenance(row)
+            recent_history = messages[1:-1] if len(messages) > 2 else []
+            routing = {"status": "none", "tools": []}
+            if not greeting and MUTATION_OR_TRADE_GUARD.search(request.message):
+                routing = {"status": "abstained_confirmation_needed", "tools": []}
+                messages[0]["content"] += (
+                    "\nRouting note: The user asked to place a trade, modify a live/brokerage account, "
+                    "or delete records. Do not call tools or claim any action was executed; explain plainly "
+                    "that Quantara is paper-only research and requires explicit confirmation for workspace actions."
+                )
+            elif not greeting:
+                planned = proactive_quant_triggers(
+                    request.message, pre_dataset, portfolio_info, deep, history=recent_history
+                )
+                if planned:
+                    routing = {
+                        "status": "ran",
+                        "tools": [name for name, _ in planned],
+                        "provenance": pre_provenance,
+                    }
+                    messages[0]["content"] += "\n" + EXPLAIN_QUANT_NOTE
+                    if pre_provenance:
+                        messages[0]["content"] += (
+                            f"\nDataset provenance: name={pre_provenance['dataset_name']}, "
+                            f"data_through={pre_provenance['data_through']}, "
+                            f"stale_data={pre_provenance['stale_data']}, "
+                            f"fixture={pre_provenance['fixture']}."
+                        )
+                elif not pre_dataset and _match_quant_tools(request.message, available=(), history=recent_history):
+                    routing = {
+                        "status": "abstained_missing_data",
+                        "tools": _match_quant_tools(request.message, available=(), history=recent_history),
+                    }
+                    messages[0]["content"] += (
+                        "\nRouting note: The user asked a quantitative question about their portfolio or market data, "
+                        "but no saved market dataset is available in this account. Ask them to add or select a dataset "
+                        "first and do not invent any numbers."
+                    )
+                for index, (name, arguments) in enumerate(planned):
+                    label = name.replace("_", " ")
+                    prefix = "Deep research: " if deep else ""
+                    specialists.stage(steps, progress, "Analyst", f"{prefix}Running {label} on the saved dataset", min(.2, .15 + .01 * index))
+                    try:
+                        output, record = analytical_tool(name, arguments)
+                    except (ValueError, KeyError, ValidationError) as exc:
+                        specialists.stage(steps, progress, "Analyst", f"{prefix}Skipped {label}: {str(exc)[:120]}", .15)
+                        continue
+                    takeaways = output.get("statistical_takeaways") if isinstance(output, dict) else None
+                    calls.append({
+                        **record,
+                        "proactive": True,
+                        **({"provenance": pre_provenance} if pre_provenance else {}),
+                        **({"takeaways": takeaways} if isinstance(takeaways, list) else {}),
+                    })
+                    if pre_provenance and isinstance(output, dict):
+                        output = {**output, "provenance": pre_provenance}
+                    messages.append({"role": "assistant", "content": "", "tool_calls": [{"function": {"name": name, "arguments": arguments}}]})
+                    messages.append({"role": "tool", "tool_name": name, "content": json.dumps(output, default=str)})
             for turn in range(max_turns):
                 progress(
                     (turn + 1) / (max_turns + 1),
@@ -1139,10 +1339,13 @@ class LocalAgent:
             detail = ": " + str(exc)[:160] if isinstance(exc, ValueError) else ""
             warning = f"AI explanation unavailable ({type(exc).__name__}{detail}). No hosted fallback was used."
             reasoning_valid = False
-            content = "The local model is unavailable or returned an invalid response. Use the research actions in the composer. "
-            content += "Their calculations run independently. " + (
-                "Completed tool results are saved." if calls else ""
-            )
+            if calls and any(c.get("takeaways") for c in calls):
+                content = _offline_quant_summary(calls, pre_provenance)
+            else:
+                content = "The local model is unavailable or returned an invalid response. Use the research actions in the composer. "
+                content += "Their calculations run independently. " + (
+                    "Completed tool results are saved." if calls else ""
+                )
         finally:
             if token is not None:
                 stream_observer.reset(token)
@@ -1197,6 +1400,7 @@ class LocalAgent:
             },
             "sources": retrieved["sources"],
             "retrieval_mode": retrieved["mode"],
+            "routing": routing,
             "warning": warning,
             "model": self.settings.llm_model,
             "provider": self.settings.llm_provider,
