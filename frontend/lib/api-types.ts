@@ -1477,6 +1477,12 @@ export interface components {
              * @default false
              */
             weekdays_only: boolean;
+            /**
+             * Show Reasoning
+             * @description Ask the local model to think before it answers and keep its reasoning with each reply. Off means no thinking is requested, which also saves time. The server-wide LLM_THINK=false switch overrides this.
+             * @default true
+             */
+            show_reasoning: boolean;
             routines?: components["schemas"]["RoutineSettings"];
         };
         /**
@@ -1502,6 +1508,8 @@ export interface components {
             quiet_hours?: components["schemas"]["QuietHoursUpdate"];
             /** Weekdays Only */
             weekdays_only?: boolean;
+            /** Show Reasoning */
+            show_reasoning?: boolean;
             routines?: components["schemas"]["RoutineSettingsUpdate"];
         };
         /** CorporateAction */

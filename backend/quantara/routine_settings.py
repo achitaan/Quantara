@@ -153,6 +153,12 @@ class CompanionSettings(Schema):
         "It does not apply to price-watch alerts.",
     )
     weekdays_only: bool = False
+    show_reasoning: bool = Field(
+        default=True,
+        description="Ask the local model to think before it answers and keep its reasoning "
+        "with each reply. Off means no thinking is requested, which also saves time. "
+        "The server-wide LLM_THINK=false switch overrides this.",
+    )
     routines: RoutineSettings = Field(default_factory=RoutineSettings)
 
     @field_validator("timezone")
@@ -239,6 +245,7 @@ class CompanionSettingsUpdate(Schema):
     timezone: str = Field(default=None, max_length=64)
     quiet_hours: QuietHoursUpdate = Field(default=None)
     weekdays_only: bool = Field(default=None)
+    show_reasoning: bool = Field(default=None)
     routines: RoutineSettingsUpdate = Field(default=None)
 
 

@@ -8,6 +8,8 @@ Preview: http://127.0.0.1:3100. API: http://127.0.0.1:8200. Existing records are
 - Models: live mean log rewards in windows of up to 100 training steps, completed episode returns, and held-out policy/buy-and-hold/SMA/momentum/benchmark curves. These are actual recorded observations. Training rewards are explicitly distinguished from untouched test performance. Curves preserve starting capital and endpoints; metrics use the full evaluation history. Benchmarks exclude execution costs. Old checkpoints have no recoverable learning telemetry and must be retrained to record it.
 - Assistant: streamed previews, elapsed time, retrieval mode, source count, tool progress, source excerpts with pages, stop control and prompt examples. Preview citations are unchecked until the completed answer replaces the draft. Failed/cancelled streams never become final explanations.
 
+Reasoning (`meta.reasoning`, `details.reasoning`) is recorded when the account's `show_reasoning` setting and `LLM_THINK` allow it; see [Model reasoning](IMPLEMENTATION.md#model-reasoning) and the measurements below.
+
 ## Changes behind the interface
 
 Ollama streaming preserves validated tool calls and final citation checks. Greetings and document-only questions avoid unnecessary analytical schemas and saved records. Default maximum output is 600 tokens, with a configurable 30-minute keep-alive. A dedicated local chat worker avoids waiting behind two occupied research workers. Job polling and SSE can omit completed result payloads; the UI fetches each newly completed result separately.
@@ -32,6 +34,30 @@ These are warm measurements on this machine, not service-level guarantees. Cold 
 The pre-change greeting took 139.54 seconds. That run included different residency/prompt conditions, so it is not a controlled throughput comparison. Actual analytical explanations remain model output: valid citation identifiers do not prove every inference is correct. Numerical calculations stay in Python and their records remain inspectable. No hosted inference fallback was added.
 
 Fresh PPO (2,048 actual steps, 21 reward samples, 13 completed episodes) and DDPG (2,000 steps, 20 samples, 13 episodes) records are saved in the demo workspace. Their held-out charts show the policy alongside simple strategies; model outperformance is not asserted.
+
+## Reasoning on and off
+
+Measured 2026-12-02 on the same GTX 1660 SUPER with `qwen3.5:4b` (Ollama 0.35.0), warm, through the real application with `scripts/benchmark_thinking.py`: a throwaway database, one run per fresh conversation so earlier turns do not lengthen the prompt, three runs per cell (ranges shown). "First answer" is when answer text first appeared in the job details; "first reasoning" is when reasoning first appeared. These are measurements on one machine, not guarantees.
+
+| Case | Reasoning | First reasoning | First answer | Total | Reasoning recorded |
+| --- | --- | ---: | ---: | ---: | --- |
+| Greeting | off or on (a greeting does not think) | n/a | 0.3 s | 0.7–1.0 s | none |
+| Document question | off | n/a | 2.2–2.3 s | 6.1–6.8 s | none |
+| Document question | on, 250 tokens | 2.2–2.6 s | 6.1–6.8 s | 9.7–9.9 s | about 850 characters, cut |
+| Document question | on, 400 tokens (default) | 2.2–2.5 s | 8.6–8.8 s | 11.5–12.3 s | about 1,290 characters, cut |
+| Document question | on, 500 tokens | 2.4–2.8 s | 10.9–11.4 s | 15.0–15.1 s | about 1,590 characters, cut |
+| Risk tool question | off | n/a | 13.9–17.1 s | 21.7–25.9 s | none |
+| Risk tool question | on, 250 tokens | 10.3–10.7 s | 20.7–21.4 s | 27.6–29.0 s (one run 45 s) | about 850 characters, cut |
+| Risk tool question | on, 400 tokens (default) | 9.9–10.3 s | 22.1–23.1 s | 29.5–30.3 s | about 1,270 characters, cut |
+| Risk tool question | on, 500 tokens | 11.0–11.3 s | 22.1–23.7 s | 38.1–55.8 s | about 1,130–1,300 characters, not cut |
+
+- **Cost.** With the default budget, thinking adds about 6 s to the first answer text and 5–6 s to the total of a document or tool question, roughly doubling a document answer. The reasoning itself starts to appear after about 2 s (document) or 10 s (tool, which includes the Researcher step and loading the tool schemas). The greeting is unaffected.
+- **Unbounded thinking is much worse.** With a 3,000-token budget, document questions thought for about 1,100 to 2,300 tokens (3,700 to 8,000 characters, 23 to 100 s in total), and one run looped until it hit the length cap. On this model the budget is what keeps the cost bounded, and the thinking usually passes it: the model writes a long numbered outline before answering. Most reasoning is therefore a cut outline that ends with the cut note, and the answer is then written without further thinking.
+- **Quality.** In these runs the document answers were the same text and citation with and without thinking, and the risk question called the same tool (`analyze_risk`) with the same weights and dataset. The evidence Reviewer's verdict on the risk answer is noisy in both modes (some runs end "limited" either way), and three runs per cell are too few to claim a difference.
+- **Specialists.** With thinking on, the Researcher and the JSON-constrained Reviewer each spent all 600 tokens thinking and returned nothing (the Reviewer in 4 of 4 runs, the Researcher in 2 of 2, direct calls to Ollama), against 0.2–2 s with thinking off. They never think.
+- **Token budget.** `think: true` with `num_predict: 100` returned 100 tokens of thinking, no answer and `done_reason: length`: thinking tokens count against `num_predict`.
+
+If the extra wait is not wanted, turn reasoning off per account (`show_reasoning`), globally (`LLM_THINK=false`), or shorten it with `LLM_THINK_TOKENS`.
 
 ## Checks and artifacts
 

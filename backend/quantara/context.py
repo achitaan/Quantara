@@ -28,11 +28,14 @@ def count(value, model):
     return len(text.encode()) + 8
 
 
-def fit(messages, tools, settings):
-    """Reserve the chat template and generation, trimming earlier dialogue first."""
+def fit(messages, tools, settings, reserve=0):
+    """Reserve the chat template and generation, trimming earlier dialogue first.
+
+    `reserve` is extra generation room, such as a thinking budget."""
     budget = (
         settings.llm_context
         - settings.llm_max_tokens
+        - reserve
         - 256
         - count(tools, settings.llm_model)
     )

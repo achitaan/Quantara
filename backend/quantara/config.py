@@ -18,6 +18,12 @@ class Settings:
     llm_context: int = int(os.getenv("OLLAMA_CONTEXT_LENGTH", "16384"))
     llm_max_tokens: int = int(os.getenv("LLM_MAX_TOKENS", "600"))
     llm_keep_alive: str = os.getenv("LLM_KEEP_ALIVE", "30m")
+    # Global switch for the model's visible reasoning. "false" turns it off for every account,
+    # whatever the per-account show_reasoning setting says.
+    llm_think: bool = os.getenv("LLM_THINK", "true").lower() == "true"
+    # Thinking budget in tokens, on top of LLM_MAX_TOKENS (which stays the answer's own budget).
+    # Ollama has no native thinking budget for this model, so Quantara enforces it while streaming.
+    llm_think_tokens: int = int(os.getenv("LLM_THINK_TOKENS", "400"))
     ollama_url: str = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434")
     embedding_model: str = os.getenv(
         "EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2"

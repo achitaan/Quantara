@@ -93,9 +93,11 @@ class Jobs:
             with self.store.edit("job", identifier, owner) as saved:
                 if saved["status"] != "running" or saved.get("attempt") != attempt:
                     raise Cancelled()
-                steps = saved.get("details", {}).get("steps")
-                if steps and "steps" not in details:
-                    details = {**details, "steps": steps}
+                # Later phases replace the details; the trail they belong to must survive them.
+                for kept in ("steps", "reasoning"):
+                    value = saved.get("details", {}).get(kept)
+                    if value and kept not in details:
+                        details = {**details, kept: value}
                 saved.update(details=details, updated_at=now())
 
         progress.snapshot = snapshot
