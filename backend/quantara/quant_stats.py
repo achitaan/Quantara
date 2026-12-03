@@ -434,8 +434,55 @@ def _hurst(spread):
     return float(min(1.0, max(0.0, slope)))
 
 
-def cointegration_analysis(dataset, symbol_a, symbol_b):
-    """Engle-Granger two-step cointegration test with spread diagnostics."""
+def _mackinnon_eg_critical(n_obs):
+    """MacKinnon (2010) finite-sample Engle-Granger critical values (2 variables, constant)."""
+    t = max(float(n_obs), 20.0)
+    return {
+        "1%": round(-3.9001 - 10.534 / t - 30.03 / (t**2), 3),
+        "5%": round(-3.3377 - 5.967 / t - 8.98 / (t**2), 3),
+        "10%": round(-3.0462 - 4.069 / t - 5.73 / (t**2), 3),
+    }
+
+
+def _adf_regression(spread, lags):
+    """Run ADF regression d(e_t) = c + gamma * e_{t-1} + sum phi_k d(e_{t-k}) + u_t."""
+    diff = np.diff(spread)
+    lagged = spread[:-1]
+    t_eff = len(diff) - lags
+    if t_eff <= lags + 3:
+        return None
+    y = diff[lags:]
+    cols = [np.ones(t_eff), lagged[lags:]]
+    for k in range(1, lags + 1):
+        cols.append(diff[lags - k : len(diff) - k])
+    design = np.column_stack(cols)
+    coef, *_ = np.linalg.lstsq(design, y, rcond=None)
+    resid = y - design @ coef
+    k_params = design.shape[1]
+    dof = t_eff - k_params
+    rss = float(resid @ resid)
+    sigma2 = rss / dof
+    try:
+        xtx_inv = np.linalg.inv(design.T @ design)
+    except np.linalg.LinAlgError:
+        return None
+    gamma = float(coef[1])
+    se = float(sqrt(max(sigma2 * xtx_inv[1, 1], 0.0)))
+    if se < 1e-14:
+        return None
+    bic = t_eff * log(max(rss / t_eff, 1e-30)) + k_params * log(t_eff)
+    return {
+        "lags": lags,
+        "gamma": gamma,
+        "se": se,
+        "adf_stat": gamma / se,
+        "bic": bic,
+        "t_eff": t_eff,
+    }
+
+
+def cointegration_analysis(dataset, symbol_a, symbol_b, max_lags=None):
+    """Engle-Granger two-step cointegration test with BIC-selected ADF lags & uncertainty."""
     if symbol_a == symbol_b:
         raise ValueError("Cointegration requires two different symbols")
     prices = daily_prices(aligned_prices(dataset, [symbol_a, symbol_b])).dropna()
@@ -457,25 +504,44 @@ def cointegration_analysis(dataset, symbol_a, symbol_b):
     if spread_std < 1e-10:
         raise ValueError("Spread has no variance (series are exactly proportional)")
 
-    # ADF without lagged differences: d(e_t) = c + gamma * e_{t-1} + u_t
-    diff, lagged = np.diff(spread), spread[:-1]
-    adf_design = np.c_[np.ones(len(lagged)), lagged]
-    coef, *_ = np.linalg.lstsq(adf_design, diff, rcond=None)
-    resid = diff - adf_design @ coef
-    dof = len(diff) - 2
-    sigma2 = float(resid @ resid) / dof
-    covariance = sigma2 * np.linalg.inv(adf_design.T @ adf_design)
-    gamma = float(coef[1])
-    se = float(sqrt(covariance[1, 1]))
-    if se < 1e-14:
+    # OLS standard error on hedge ratio (note: non-stationary levels make OLS SE optimistic).
+    ols_sigma2 = float(spread @ spread) / max(len(lb) - 2, 1)
+    ols_cov = ols_sigma2 * np.linalg.inv(design.T @ design)
+    beta_se = float(sqrt(max(ols_cov[1, 1], 0.0)))
+    beta_ci = [float(beta - 1.96 * beta_se), float(beta + 1.96 * beta_se)]
+
+    # True Augmented Dickey-Fuller with BIC lag selection (p = 0..max_lags).
+    cap = (
+        int(max_lags)
+        if max_lags is not None
+        else min(6, max(0, int(len(prices) ** (1.0 / 3.0))))
+    )
+    if cap < 0:
+        raise ValueError("max_lags must be non-negative")
+    candidates = [
+        fit for lag in range(cap + 1) if (fit := _adf_regression(spread, lag)) is not None
+    ]
+    if not candidates:
         raise ValueError("Spread is degenerate; the ADF statistic is undefined")
-    adf_stat = gamma / se
+    best = min(candidates, key=lambda item: item["bic"])
+    gamma = best["gamma"]
+    se = best["se"]
+    adf_stat = best["adf_stat"]
+    adf_lags = best["lags"]
+    critical = _mackinnon_eg_critical(best["t_eff"])
+
     half_life = float(-log(2) / log(1 + gamma)) if -1 < gamma < 0 else None
+    g_lo, g_hi = gamma - 1.96 * se, gamma + 1.96 * se
+    half_life_ci = (
+        [float(-log(2) / log(1 + g_lo)), float(-log(2) / log(1 + g_hi))]
+        if (-1 < g_lo < 0 and -1 < g_hi < 0)
+        else None
+    )
     level = next(
-        (name for name, value in ENGLE_GRANGER_CRITICAL.items() if adf_stat < value),
+        (name for name, value in critical.items() if adf_stat < value),
         None,
     )
-    cointegrated = adf_stat < ENGLE_GRANGER_CRITICAL["5%"]
+    cointegrated = adf_stat < critical["5%"]
     zscore = float((spread[-1] - spread.mean()) / spread_std)
     hurst = _hurst(spread)
 
@@ -483,15 +549,15 @@ def cointegration_analysis(dataset, symbol_a, symbol_b):
     takeaways = []
     if cointegrated:
         takeaways.append(
-            f"The Engle-Granger statistic {adf_stat:.2f} is below the 5% critical value "
-            f"{ENGLE_GRANGER_CRITICAL['5%']:.2f}: the spread of {pair} looks stationary, "
-            "so the pair shows statistical mean reversion in this sample."
+            f"The Engle-Granger ADF({adf_lags}) statistic {adf_stat:.2f} is below the "
+            f"finite-sample 5% critical value {critical['5%']:.2f}: the spread of {pair} "
+            "looks stationary, so the pair shows statistical mean reversion in this sample."
         )
     else:
         takeaways.append(
-            f"The Engle-Granger statistic {adf_stat:.2f} does not reach the 5% critical value "
-            f"{ENGLE_GRANGER_CRITICAL['5%']:.2f}: no statistically reliable mean reversion in the "
-            f"{pair} spread; apparent relationships may be spurious."
+            f"The Engle-Granger ADF({adf_lags}) statistic {adf_stat:.2f} does not reach the "
+            f"finite-sample 5% critical value {critical['5%']:.2f}: no statistically reliable "
+            f"mean reversion in the {pair} spread; apparent relationships may be spurious."
         )
     if half_life is None:
         takeaways.append(
@@ -530,8 +596,8 @@ def cointegration_analysis(dataset, symbol_a, symbol_b):
             "Hurst estimates are noisy on short samples."
         )
     takeaways.append(
-        f"Hedge ratio {beta:.2f} (R² {r_squared:.2f}) is estimated in-sample on {len(prices)} "
-        "observations and can drift; cointegration found in the past can break."
+        f"Hedge ratio {beta:.2f} (±{1.96 * beta_se:.2f}, R² {r_squared:.2f}) is estimated "
+        f"in-sample on {len(prices)} observations and can drift; cointegration found in the past can break."
     )
 
     return _clean(
@@ -540,21 +606,26 @@ def cointegration_analysis(dataset, symbol_a, symbol_b):
             "symbol_b": symbol_b,
             "observations": len(prices),
             "hedge_ratio": float(beta),
+            "hedge_ratio_se": beta_se,
+            "hedge_ratio_ci_95": beta_ci,
             "intercept": float(intercept),
             "r_squared": r_squared,
             "adf_statistic": adf_stat,
+            "adf_lags_used": adf_lags,
             "mean_reversion_coefficient": gamma,
-            "critical_values": dict(ENGLE_GRANGER_CRITICAL),
+            "mean_reversion_se": se,
+            "critical_values": critical,
             "significance_level": level,
             "cointegrated_5pct": bool(cointegrated),
             "half_life_days": half_life,
+            "half_life_ci_95": half_life_ci,
             "current_zscore": zscore,
             "spread_std": spread_std,
             "hurst_exponent": hurst,
             "definitions": {
                 "hedge_ratio": "OLS slope of log price A on log price B",
-                "adf_statistic": "t-statistic of gamma in d(e_t) = c + gamma * e_(t-1) + u_t on the spread residuals (no lagged differences)",
-                "critical_values": "MacKinnon asymptotic Engle-Granger values for two variables with a constant; the statistic must be below them to reject no cointegration",
+                "adf_statistic": "t-statistic of gamma in BIC-selected ADF(p) regression on spread residuals",
+                "critical_values": "MacKinnon (2010) finite-sample Engle-Granger values for two variables with a constant",
                 "half_life_days": "-ln(2) / ln(1 + gamma) when -1 < gamma < 0, otherwise null",
                 "current_zscore": "Latest spread residual minus its mean, divided by its standard deviation",
                 "hurst_exponent": "Slope of log standard deviation of lagged spread differences against log lag, clamped to [0, 1]; noisy on short samples",
