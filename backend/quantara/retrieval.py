@@ -78,7 +78,9 @@ class Retrieval:
         temporary.replace(directory / "metadata.json")
         return {k: v for k, v in metadata.items() if k != "chunks"}
 
-    def search(self, owner, documents, query, limit=4):
+    def search(self, owner, documents, query, limit=4, min_score=0.25):
+        """Top chunks for a query. With embeddings, chunks scoring below `min_score` (cosine
+        similarity of normalized vectors) are dropped, so an unrelated question gets nothing."""
         parts = chunks(documents)
         if not parts:
             return {"mode": "empty", "sources": []}
@@ -119,7 +121,7 @@ class Retrieval:
                 "sources": [
                     parts[i] | {"score": float(score)}
                     for i, score in zip(indices[0], distances[0])
-                    if i >= 0
+                    if i >= 0 and score >= min_score
                 ],
             }
         return self.lexical(parts, query, limit)

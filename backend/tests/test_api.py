@@ -318,6 +318,8 @@ def test_agent_resolves_short_citations_to_owned_results(client, monkeypatch):
             return {
                 "role": "assistant",
                 "tool_calls": [
+                    # Documents are fetched on demand, so the model must search before citing them.
+                    {"function": {"name": "search_documents", "arguments": {"query": "risk limits"}}},
                     {
                         "function": {
                             "name": "analyze_risk",
@@ -326,7 +328,7 @@ def test_agent_resolves_short_citations_to_owned_results(client, monkeypatch):
                                 "weights": {"AAPL": 1},
                             },
                         }
-                    }
+                    },
                 ],
             }
         calculated = json.loads(messages[-1]["content"])
@@ -346,7 +348,9 @@ def test_agent_resolves_short_citations_to_owned_results(client, monkeypatch):
     )
     assert result["mode"] == "explanation"
     assert "[doc:" + doc["id"] + ":p4]" in result["content"]
-    assert "[report:" + result["tools"][0]["report_id"] + "]" in result["content"]
+    report_id = next(t["report_id"] for t in result["tools"] if "report_id" in t)
+    assert [t["name"] for t in result["tools"]] == ["search_documents", "analyze_risk"]
+    assert "[report:" + report_id + "]" in result["content"]
     assert "report:R1" not in result["content"] and "doc:D1" not in result["content"]
 
 

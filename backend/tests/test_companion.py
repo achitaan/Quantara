@@ -164,7 +164,6 @@ def test_source_linked_recall_after_restart_and_single_review_repair(
     )
     assert [s["role"] for s in result["steps"]] == [
         "Lead",
-        "Researcher",
         "Analyst",
         "Reviewer",
         "Lead",

@@ -6,7 +6,7 @@ from uuid import uuid4
 from fastapi import Depends, Query
 from pydantic import ConfigDict, Field
 
-from . import routine_settings, routines, timeline
+from . import mcp_client, routine_settings, routines, timeline
 from .db import now
 from .routine_settings import CompanionSettings, CompanionSettingsUpdate
 from .schemas import Chat, JobView, Schema, Symbol
@@ -114,6 +114,61 @@ class Inbox(Schema):
 class Seen(Schema):
     # Entry ids are 64-bit integers in the database; anything larger cannot exist.
     entry_id: int = Field(ge=1, le=2**63 - 1)
+
+
+class McpTool(Schema):
+    name: str
+    description: str
+
+
+class McpServerView(Schema):
+    """A connected-server entry. The auth token is write-only: only `has_auth` says it is set."""
+
+    id: str
+    name: str
+    url: str
+    enabled: bool
+    has_auth: bool
+    status: Literal["untested", "connected", "error"]
+    tools: list[McpTool]
+    last_checked_at: str | None = None
+    last_error: str | None = None
+
+
+class McpServerCreate(Schema):
+    name: str = Field(min_length=1, max_length=80)
+    url: str = Field(min_length=1, max_length=2000)
+    enabled: bool = True
+    auth_token: str | None = Field(default=None, max_length=4000)
+
+
+class McpServerUpdate(Schema):
+    """Omitted fields keep their value. `auth_token` omitted keeps the token; "" clears it."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    url: str | None = Field(default=None, min_length=1, max_length=2000)
+    enabled: bool | None = None
+    auth_token: str | None = Field(default=None, max_length=4000)
+
+
+MAX_MCP_SERVERS = 10
+
+
+def mcp_view(record):
+    return {
+        "id": record["id"],
+        "name": record["name"],
+        "url": record["url"],
+        "enabled": record.get("enabled", True),
+        "has_auth": bool(record.get("auth_token")),
+        "status": record.get("status", "untested"),
+        "tools": [
+            {"name": t["name"], "description": t.get("description", "")}
+            for t in record.get("tools", [])
+        ],
+        "last_checked_at": record.get("last_checked_at"),
+        "last_error": record.get("last_error"),
+    }
 
 
 def install(app, store, jobs, owner):
@@ -259,6 +314,70 @@ def install(app, store, jobs, owner):
     @app.post("/api/v1/companion/inbox/seen", response_model=Inbox)
     def inbox_seen(body: Seen, user=Depends(owner)):
         return routines.mark_seen(store, user, body.entry_id)
+
+    @app.get("/api/v1/companion/mcp", response_model=list[McpServerView])
+    def mcp_servers(user=Depends(owner)):
+        return [mcp_view(r) for r in store.list("mcp_server", user)]
+
+    @app.post("/api/v1/companion/mcp", response_model=McpServerView)
+    def add_mcp_server(body: McpServerCreate, user=Depends(owner)):
+        if len(store.list("mcp_server", user)) >= MAX_MCP_SERVERS:
+            raise ValueError(f"Connect at most {MAX_MCP_SERVERS} MCP servers")
+        record = {
+            "name": body.name.strip(),
+            "url": mcp_client.validate_url(body.url),
+            "enabled": body.enabled,
+            "auth_token": body.auth_token or None,
+            "status": "untested",
+            "tools": [],
+            "last_checked_at": None,
+            "last_error": None,
+        }
+        if not record["name"]:
+            raise ValueError("Enter a name for the MCP server")
+        return mcp_view(store.create("mcp_server", user, record))
+
+    @app.put("/api/v1/companion/mcp/{identifier}", response_model=McpServerView)
+    def update_mcp_server(identifier: str, body: McpServerUpdate, user=Depends(owner)):
+        changes = body.model_dump(exclude_unset=True)
+        with store.edit("mcp_server", identifier, user) as value:
+            if changes.get("name") is not None:
+                value["name"] = changes["name"].strip()
+                if not value["name"]:
+                    raise ValueError("Enter a name for the MCP server")
+            if changes.get("url") is not None:
+                url = mcp_client.validate_url(changes["url"])
+                if url != value["url"]:  # A new address needs a new test.
+                    value.update(url=url, status="untested", tools=[], last_checked_at=None, last_error=None)
+            if changes.get("enabled") is not None:
+                value["enabled"] = changes["enabled"]
+            if "auth_token" in changes and changes["auth_token"] is not None:
+                value["auth_token"] = changes["auth_token"] or None
+            saved = dict(value, id=identifier)
+        return mcp_view(saved)
+
+    @app.delete("/api/v1/companion/mcp/{identifier}")
+    def delete_mcp_server(identifier: str, user=Depends(owner)):
+        store.delete("mcp_server", identifier, user)
+        return {"removed": True}
+
+    @app.post("/api/v1/companion/mcp/{identifier}/test", response_model=McpServerView)
+    def test_mcp_server(identifier: str, user=Depends(owner)):
+        record = store.get("mcp_server", identifier, user)
+        try:
+            tools, error = mcp_client.discover(record["url"], record.get("auth_token")), None
+        except mcp_client.McpError as exc:
+            tools, error = [], str(exc)[:300]
+        # A URL stored before validation tightened is refused here, not fetched (ValueError -> 422).
+        with store.edit("mcp_server", identifier, user) as value:
+            value.update(
+                status="error" if error else "connected",
+                tools=tools,
+                last_checked_at=now(),
+                last_error=error,
+            )
+            saved = dict(value, id=identifier)
+        return mcp_view(saved)
 
     @app.get("/api/v1/companion/evidence/{kind}/{identifier}")
     def evidence(

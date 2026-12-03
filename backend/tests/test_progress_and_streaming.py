@@ -27,7 +27,13 @@ class Progress:
 
 
 def mocked_stream(monkeypatch, chunks, requests):
+    """`chunks` is one reply, or a list of replies (lists of chunks) served one request at a time."""
+    replies = list(chunks) if chunks and isinstance(chunks[0], list) else None
+
     class Response:
+        def __init__(self, lines):
+            self.lines = lines
+
         def __enter__(self):
             return self
 
@@ -38,14 +44,16 @@ def mocked_stream(monkeypatch, chunks, requests):
             pass
 
         def iter_lines(self):
-            for chunk in chunks:
+            for chunk in self.lines:
                 yield json.dumps(chunk)
 
     def stream(method, url, **kwargs):
         assert method == "POST" and url == "http://127.0.0.1:11434/api/chat"
         assert kwargs["trust_env"] is False
         requests.append(kwargs["json"])
-        return Response()
+        if replies is not None:
+            return Response(replies.pop(0))
+        return Response(chunks)
 
     monkeypatch.setattr(httpx, "stream", stream)
 
@@ -76,9 +84,13 @@ def test_streamed_document_citation_is_resolved_and_unknown_citation_removed(tmp
     instance = agent(tmp_path)
     doc = instance.store.create("document", "team", {"name": "Rent note", "text": "Monthly rent is CAD 100.", "page": 4})
     requests, progress = [], Progress()
-    mocked_stream(monkeypatch, [{"message": {"content": "Rent is CAD 100 [doc:D1:p4]. [doc:invented:p8]"}, "done": True}], requests)
+    search = {"message": {"tool_calls": [{"function": {"name": "search_documents", "arguments": {"query": "monthly rent"}}}]}, "done": True}
+    answer = {"message": {"content": "Rent is CAD 100 [doc:D1:p4]. [doc:invented:p8]"}, "done": True}
+    mocked_stream(monkeypatch, [[search], [answer]], requests)
     result = instance.chat("team", Chat(message="According to the document, what is monthly rent?"), progress)
-    assert not requests[0]["tools"]
+    assert "search_documents" in [t["function"]["name"] for t in requests[0]["tools"]]
+    assert "Monthly rent is CAD 100" not in json.dumps(requests[0]["messages"][0])  # Nothing was pre-fetched.
+    assert "Monthly rent is CAD 100" in requests[1]["messages"][-1]["content"]  # The tool result carries it.
     assert result["retrieval_mode"] == "lexical"
     assert "[doc:" + doc["id"] + ":p4]" in result["content"]
     assert "[doc:invented:p8]" not in result["content"]

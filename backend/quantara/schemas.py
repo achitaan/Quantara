@@ -340,6 +340,11 @@ class InspectRecord(Schema):
     query: str = Field(default="", max_length=160)
 
 
+class SearchDocuments(Schema):
+    query: str = Field(min_length=1, max_length=400)
+    limit: int = Field(default=4, ge=1, le=8)
+
+
 class Chat(Schema):
     message: str = Field(min_length=1, max_length=32000)
     turn_id: str | None = Field(default=None, min_length=8, max_length=80, pattern=r"^[A-Za-z0-9_-]+$")

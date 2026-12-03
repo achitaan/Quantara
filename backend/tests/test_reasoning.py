@@ -343,12 +343,15 @@ def test_specialists_never_think_and_hosted_requests_never_carry_think(tmp_path,
     instance = agent(tmp_path, store)
     fake = Ollama(
         monkeypatch,
-        [[think("Plan the answer."), say("Rent is CAD 100 [doc:D1:p4].", **DONE)]],
+        [
+            [think("Plan the answer."), {"message": {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "search_documents", "arguments": {"query": "rent"}}}]}, "done": True, **DONE}],
+            [say("Rent is CAD 100 [doc:D1:p4].", **DONE)],
+        ],
         [reply("rent note"), reply('{"approved": true, "issue": ""}')],
     )
     result = instance.chat(OWNER, ask("Explain the rent document"), Progress())
     assert result["warning"] is None and result["reasoning"] == "Plan the answer."
-    assert [r["think"] for r in fake.requests] == [False, True, False]
+    assert [r["think"] for r in fake.requests] == [False, True, True, False]
     assert [r["messages"][0]["content"][:22] for r in fake.requests][0] == "You are Quantara's evi"
 
     monkeypatch.setenv("HOSTED_LLM_URL", "https://example.invalid/v1")
