@@ -146,9 +146,10 @@ Status at the time of writing:
   - `3e08056`: the frontend redesign. It adds the sidebar, the Today briefing and feed, the Tools surface, the marmot pose driven by agent state, the reasoning trail, proactive settings with routines and Run now, inbox-driven unread counts, and the white light theme.
   - `fdbfaea`: the model's own reasoning. With `LLM_THINK`, a per-account `show_reasoning` and a `LLM_THINK_TOKENS` budget (default 400) that never eats into the answer's tokens, it is published live as `details.reasoning` and saved as `meta.reasoning`. Specialists do not think, and the measurements are in `docs/VISUALIZATION_AND_ASSISTANT.md`.
   - `f601dbe`: the proxy passes the real `Host` as `x-quantara-client-host`, and auto sign-in refuses non-loopback hosts in both the proxy and the API. `npm start` binds to 127.0.0.1.
+  - `751752b`: proactive routine review fixes (optional `starting_balance` for cash-flow shortfalls, holdings valued at latest completed dataset close with date, Run now marking conditions reported without changing scheduled gating, catch-up routine counts, timezone-change delivery, generic-exception backoff, `weekdays_only` delivery day, closing-brief timing, concurrent settings lock, expired/auto session cleanup, `Seen.entry_id` bound, native default origins dropping port 3000, and overlapping-ticks test).
 - **In progress, not yet merged:**
   - The soft, minimal restyle after cue.im and manus.im (no divider lines, rounded soft surfaces, little text), a texting-style thread, an interactive marmot, and a text cleanup.
-  - Fixes from the routines review: an opening balance for cash flow, holdings valued at dated closes, Run now gating, time-zone changes, backoff, closing-brief timing, and session cleanup.
+  - Small Settings follow-up once the UI pass lands: make cash-flow `starting_balance` optional (`null` when blank) in `companion-settings.tsx` and `routines.spec.ts`.
 - **Testing note:** on the owner's machine pytest's default temporary and cache folders can be access-denied, which shows up as dozens of setup errors. Run `pytest -p no:cacheprovider --basetemp <a writable folder>` instead.
 
 Update this section as that work lands.
