@@ -1,21 +1,31 @@
 from datetime import datetime, timedelta, timezone
 
-from . import analytics, forecast, market, news, rl, simulation, tax
-from .llm import LocalAgent, compact_result, model_preview
+from . import analytics, data_sources, forecast, market, news, quant_stats, rl, simulation, tax
+from .llm import TOOL_TO_OPERATION, LocalAgent, compact_result, model_preview
 from .jobs import current_job, resource_id
 from .retrieval import Retrieval
 from .serialization import clean
 from .db import now
 from .schemas import (
+    ArxivPapersRequest,
     Backtest,
     Cashflow,
     Chat,
+    CointegrationRequest,
+    CovarianceRequest,
     Dataset,
+    DistributionRequest,
+    FredSeriesRequest,
+    FundamentalsRequest,
+    HrpRequest,
     MarketFetch,
+    MonteCarloRequest,
     NewsImpact,
     NewsImport,
     Optimize,
+    RegimeRequest,
     RiskRequest,
+    SecFilingsRequest,
     Strategy,
     TaxRequest,
     TrainRequest,
@@ -24,6 +34,12 @@ from .schemas import (
 
 def payload(record):
     return {k: v for k, v in record.items() if k != "id"}
+
+
+# Statistical operations over a saved dataset are saved as reports, so every figure stays inspectable.
+QUANT_OPERATIONS = ("covariance", "distribution", "cointegration", "regime", "monte_carlo", "hrp")
+# Public-data connectors: results carry `sources` (title, url, snippet, provider) for citation.
+SOURCE_OPERATIONS = ("sec_filings", "fred_series", "arxiv_papers", "fundamentals")
 
 
 class Services:
@@ -49,6 +65,34 @@ class Services:
         if record["symbols"] != strategy.symbols:
             raise ValueError("Strategy symbols differ from the trained policy")
         return rl.trained_policy(record, self.settings.runtime)
+
+    def quant(self, operation, arguments, owner):
+        """A statistical study of a saved dataset, stamped with the data it read."""
+        schema = {
+            "covariance": CovarianceRequest,
+            "distribution": DistributionRequest,
+            "cointegration": CointegrationRequest,
+            "regime": RegimeRequest,
+            "monte_carlo": MonteCarloRequest,
+            "hrp": HrpRequest,
+        }[operation]
+        req = schema.model_validate(arguments)
+        dataset = self.dataset(req.dataset_id, owner)
+        if operation == "covariance":
+            result = quant_stats.covariance_analysis(dataset, req.symbols, req.shrinkage)
+        elif operation == "distribution":
+            result = quant_stats.distribution_stats(dataset, req.symbols, req.weights, req.rf)
+        elif operation == "cointegration":
+            result = quant_stats.cointegration_analysis(dataset, req.symbol_a, req.symbol_b)
+        elif operation == "regime":
+            result = quant_stats.regime_analysis(dataset, req.symbols, req.weights, req.window)
+        elif operation == "monte_carlo":
+            result = quant_stats.monte_carlo_analysis(
+                dataset, req.weights, req.horizon_days, req.paths, req.seed
+            )
+        else:
+            result = quant_stats.hrp_allocation(dataset, req.symbols)
+        return {**result, "dataset_id": req.dataset_id, "dataset_version": market.version(dataset)}
 
     def tool(self, name, request, owner):
         if name == "inspect_saved_record":
@@ -79,12 +123,13 @@ class Services:
             "backtest_strategy": "backtest",
             "forecast_cashflow": "cashflow",
             "research_tax": "tax",
+            **TOOL_TO_OPERATION,
         }
         return self.run(operations[name], request.model_dump(mode="json"), owner)
 
     def execute(self, operation, arguments, owner, progress=lambda *_: None):
         """Identical persisted, JSON-safe results for local jobs and Celery."""
-        is_report = operation in ("risk", "optimize", "cashflow", "tax", "news_impact")
+        is_report = operation in ("risk", "optimize", "cashflow", "tax", "news_impact", *QUANT_OPERATIONS)
         identifier = resource_id("report", {"operation": operation, **arguments})
         if is_report and identifier:
             try:
@@ -185,6 +230,20 @@ class Services:
                 {"name": strategy.name, "config": arguments, **result},
                 ident,
             )
+        if operation in QUANT_OPERATIONS:
+            return self.quant(operation, arguments, owner)
+        if operation == "sec_filings":
+            req = SecFilingsRequest.model_validate(arguments)
+            return data_sources.sec_filings(req.symbol, req.forms, req.limit)
+        if operation == "fred_series":
+            req = FredSeriesRequest.model_validate(arguments)
+            return data_sources.fred_series(req.series_id, req.observations)
+        if operation == "arxiv_papers":
+            req = ArxivPapersRequest.model_validate(arguments)
+            return data_sources.arxiv_papers(req.query, req.category, req.limit)
+        if operation == "fundamentals":
+            req = FundamentalsRequest.model_validate(arguments)
+            return data_sources.yahoo_fundamentals(req.symbol)
         if operation == "paper_step":
             identifier = arguments["paper_id"]
             # Serialize the complete account update. Cursor, fills and cash commit together.
@@ -308,6 +367,7 @@ class Services:
                 self.dataset(req.dataset_id, owner),
                 self.settings.runtime,
                 progress,
+                rl.resolve_device(self.settings.rl_device),
             )
             return self.store.create("model", owner, result, ident)
         if operation == "reindex":

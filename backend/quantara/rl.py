@@ -19,6 +19,27 @@ from .simulation import (
 )
 
 OBSERVATION_VERSION = 2
+DEVICES = ("auto", "cpu", "cuda")
+
+
+def resolve_device(preference="auto", cuda_available=None):
+    """The torch device for training: ``RL_DEVICE`` as ``cpu`` or ``cuda``.
+
+    ``auto`` picks CUDA only when PyTorch can see one. An explicit ``cuda`` without a CUDA
+    device is an error rather than a silent CPU run, so a recorded device is always the real one.
+    """
+    choice = str(preference or "auto").strip().lower()
+    if choice not in DEVICES:
+        raise ValueError("RL_DEVICE must be auto, cpu or cuda")
+    if choice == "cpu":
+        return "cpu"
+    if cuda_available is None:
+        import torch
+
+        cuda_available = bool(torch.cuda.is_available())
+    if choice == "cuda" and not cuda_available:
+        raise ValueError("RL_DEVICE is cuda but PyTorch cannot see a CUDA device")
+    return "cuda" if cuda_available else "cpu"
 
 
 def observation(history, state, symbols):
@@ -130,7 +151,7 @@ def trained_policy(record, runtime):
 
 
 @serialized_training
-def train(request, dataset, runtime, progress=lambda *_: None):
+def train(request, dataset, runtime, progress=lambda *_: None, device="cpu"):
     progress(0.02, "Preparing the training environment")
     from stable_baselines3 import DDPG, PPO
     from stable_baselines3.common.callbacks import BaseCallback
@@ -211,7 +232,7 @@ def train(request, dataset, runtime, progress=lambda *_: None):
         else {"n_steps": 128, "batch_size": 32}
     )
     model = algorithm(
-        "MlpPolicy", env, seed=request.seed, verbose=0, device="cpu", **kwargs
+        "MlpPolicy", env, seed=request.seed, verbose=0, device=device, **kwargs
     )
     model.learn(total_timesteps=request.timesteps, callback=Progress())
     if not model._n_updates:
@@ -248,6 +269,7 @@ def train(request, dataset, runtime, progress=lambda *_: None):
         "validation_end": str(sessions[test_cut - 1]),
         "test_start": str(sessions[test_cut]),
         "observation_version": OBSERVATION_VERSION,
+        "device": device,
         "engine_version": ENGINE_VERSION,
         "runtime_versions": {
             name: package_version(name)

@@ -48,6 +48,32 @@ TOOL_PROMPTS = {
     "hrp_opportunity": "hrp",
     "fat_tails": "distribution",
 }
+# Short pill labels for the quantitative tools, keyed by the ids used in ``action.tool``.
+TOOL_LABELS = {
+    "covariance": "Check correlations",
+    "distribution": "Check tail risk",
+    "cointegration": "Test a pair",
+    "regime": "Check volatility regime",
+    "monte_carlo": "Simulate outcomes",
+    "hrp": "Compare HRP weights",
+}
+
+
+def suggested_actions(ideas, limit=3):
+    """Up to ``limit`` ``{label, tool, prompt}`` chips from ideas, one per tool, strongest first."""
+    chips, used = [], set()
+    for idea in ideas or []:
+        action = idea.get("action") or {}
+        tool = action.get("tool")
+        if not tool or tool in used or not action.get("prompt"):
+            continue
+        used.add(tool)
+        chips.append(
+            {"label": TOOL_LABELS.get(tool, tool), "tool": tool, "prompt": action["prompt"]}
+        )
+        if len(chips) >= limit:
+            break
+    return chips
 
 
 def _norm(symbol):

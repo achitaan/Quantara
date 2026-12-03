@@ -34,6 +34,7 @@ ROUTINE_IDS = (
     "cash_flow",
     "weekly_review",
     "follow_up",
+    "research_ideas",
 )
 # Each named level is a set of enabled routines. Price watches have their own switches.
 PRESETS = {
@@ -44,6 +45,7 @@ PRESETS = {
         "morning_brief",
         "closing_brief",
         "weekly_review",
+        "research_ideas",
     },
     "engaged": set(ROUTINE_IDS),
 }
@@ -126,6 +128,11 @@ class FollowUp(Schema):
     after_days: int = Field(default=2, ge=1, le=30)
 
 
+class ResearchIdeas(Schema):
+    enabled: bool = True
+    time: HHMM = "12:30"
+
+
 class RoutineSettings(Schema):
     morning_brief: MorningBrief = Field(default_factory=MorningBrief)
     closing_brief: ClosingBrief = Field(default_factory=ClosingBrief)
@@ -133,6 +140,7 @@ class RoutineSettings(Schema):
     cash_flow: CashFlow = Field(default_factory=CashFlow)
     weekly_review: WeeklyReview = Field(default_factory=WeeklyReview)
     follow_up: FollowUp = Field(default_factory=FollowUp)
+    research_ideas: ResearchIdeas = Field(default_factory=ResearchIdeas)
 
 
 def derive_level(routines):
@@ -223,6 +231,7 @@ _ROUTINE_UPDATES = {
     "cash_flow": partial(CashFlow, "CashFlowUpdate"),
     "weekly_review": partial(WeeklyReview, "WeeklyReviewUpdate"),
     "follow_up": partial(FollowUp, "FollowUpUpdate"),
+    "research_ideas": partial(ResearchIdeas, "ResearchIdeasUpdate"),
 }
 
 
@@ -275,11 +284,22 @@ def settings_key(owner):
 
 
 def read(saved):
-    """Settings from a saved payload; defaults when it cannot be read."""
+    """Settings from a saved payload; defaults when it cannot be read.
+
+    A payload saved before a routine existed has no entry for it. That routine takes its
+    default, except that an account on a named level keeps meaning exactly that level."""
     try:
-        return CompanionSettings.model_validate(
-            {k: v for k, v in saved.items() if k != "id"}
-        )
+        value = {k: v for k, v in saved.items() if k != "id"}
+        routines = value.get("routines")
+        if isinstance(routines, dict) and "research_ideas" not in routines:
+            level = value.get("proactivity")
+            if level in PRESETS:
+                routines = {
+                    **routines,
+                    "research_ideas": {"enabled": "research_ideas" in PRESETS[level]},
+                }
+                value = {**value, "routines": routines}
+        return CompanionSettings.model_validate(value)
     except ValueError:
         log.warning("Saved companion settings are invalid; using defaults")
         return CompanionSettings()

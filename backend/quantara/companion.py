@@ -1,12 +1,13 @@
 """The single-chat workspace HTTP contract."""
 
+from datetime import datetime, timezone
 from typing import Literal
 from uuid import uuid4
 
 from fastapi import Depends, Query
 from pydantic import ConfigDict, Field
 
-from . import mcp_client, routine_settings, routines, timeline
+from . import mcp_client, monitors, proposals, routine_settings, routines, screener, timeline
 from .db import now
 from .routine_settings import CompanionSettings, CompanionSettingsUpdate
 from .schemas import Chat, JobView, Schema, Symbol
@@ -66,6 +67,7 @@ RoutineId = Literal[
     "cash_flow",
     "weekly_review",
     "follow_up",
+    "research_ideas",
 ]
 RunStatus = Literal["posted", "nothing_to_report", "could_not_run"]
 
@@ -149,6 +151,113 @@ class McpServerUpdate(Schema):
     url: str | None = Field(default=None, min_length=1, max_length=2000)
     enabled: bool | None = None
     auth_token: str | None = Field(default=None, max_length=4000)
+
+
+class IdeaAction(Schema):
+    tool: str = Field(description="Quantitative tool id: covariance, distribution, cointegration, regime, monte_carlo or hrp.")
+    prompt: str
+
+
+class ResearchIdea(Schema):
+    id: str
+    kind: Literal["diversifier", "cointegrated_pair", "regime_alert", "hrp_opportunity", "fat_tails"]
+    title: str
+    summary: str
+    metric_label: str
+    symbols: list[str]
+    dataset_id: str | None = None
+    score: float
+    action: IdeaAction
+
+
+class ResearchIdeas(Schema):
+    """Statistical observations screened from recorded data; research, never investment advice."""
+
+    ideas: list[ResearchIdea]
+    uses_fixture: bool
+    screened_datasets: int
+    disclaimer: str
+
+
+ProposalAction = Literal["create_watch", "fetch_market", "run_backtest", "create_paper_account"]
+ProposalStatus = Literal["pending", "approved", "dismissed"]
+
+
+class ProposalCreate(Schema):
+    action_type: ProposalAction
+    title: str = Field(min_length=1, max_length=120)
+    summary: str = Field(min_length=1, max_length=600)
+    arguments: dict = Field(description="Arguments of the action: a watch, a market fetch, a backtest or a paper account.")
+    source_entry_id: int | str | None = None
+
+
+class ProposalView(Schema):
+    model_config = ConfigDict(extra="ignore")
+    id: str
+    action_type: ProposalAction
+    title: str
+    summary: str
+    arguments: dict
+    source_entry_id: str | None = None
+    status: ProposalStatus
+    created_at: str
+    resolved_at: str | None = None
+    job_id: str | None = Field(default=None, description="Job started by an approved fetch or backtest.")
+    result_id: str | None = Field(default=None, description="Record created by an approved watch or paper account.")
+    result_summary: str | None = None
+    error: str | None = Field(default=None, description="Why the last approval failed; the proposal stays pending.")
+
+
+MonitorKind = Literal["correlation_threshold", "volatility_regime", "cointegration_zscore"]
+
+
+class MonitorCreate(Schema):
+    name: str = Field(min_length=1, max_length=80)
+    kind: MonitorKind
+    dataset_id: str
+    threshold: float | None = Field(
+        default=None,
+        allow_inf_nan=False,
+        description="Correlation in (0, 1]; volatility percentile in (0, 100]; |z-score| above 0. Defaults: 75 and 2.",
+    )
+    symbols: list[Symbol] | None = Field(default=None, max_length=30)
+    enabled: bool = True
+
+
+class MonitorUpdate(Schema):
+    """Omitted fields keep their value. The kind cannot change."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    dataset_id: str | None = None
+    threshold: float | None = Field(default=None, allow_inf_nan=False)
+    symbols: list[Symbol] | None = Field(default=None, max_length=30)
+    enabled: bool | None = None
+
+
+class MonitorView(Schema):
+    model_config = ConfigDict(extra="ignore")
+    id: str
+    name: str
+    kind: MonitorKind
+    dataset_id: str
+    threshold: float
+    symbols: list[str] | None = None
+    enabled: bool
+    status: Literal["Watching", "Triggered", "Paused", "Unavailable"]
+    last_checked_at: str | None = None
+    last_triggered_at: str | None = None
+    last_period: str | None = None
+    last_value: float | None = None
+    last_error: str | None = None
+    created_at: str
+
+
+class MonitorCheck(Schema):
+    monitor: MonitorView
+    entry: Message | None = Field(
+        default=None,
+        description="The alert this check posted; null when the condition does not hold or it already alerted today.",
+    )
 
 
 MAX_MCP_SERVERS = 10
@@ -314,6 +423,76 @@ def install(app, store, jobs, owner):
     @app.post("/api/v1/companion/inbox/seen", response_model=Inbox)
     def inbox_seen(body: Seen, user=Depends(owner)):
         return routines.mark_seen(store, user, body.entry_id)
+
+    @app.get("/api/v1/companion/ideas", response_model=ResearchIdeas)
+    def research_ideas(user=Depends(owner)):
+        datasets, held, watch = routines.ideas_inputs(store, user)
+        return screener.screen_research_ideas(datasets, held, watch)
+
+    @app.get("/api/v1/companion/proposals", response_model=list[ProposalView])
+    def proposal_list(status: ProposalStatus | None = None, user=Depends(owner)):
+        return proposals.list_proposals(store, user, status)
+
+    @app.post("/api/v1/companion/proposals", response_model=ProposalView)
+    def proposal_create(body: ProposalCreate, user=Depends(owner)):
+        return proposals.create_proposal(
+            store,
+            user,
+            body.action_type,
+            body.title,
+            body.summary,
+            body.arguments,
+            body.source_entry_id,
+        )
+
+    @app.post("/api/v1/companion/proposals/{identifier}/approve", response_model=ProposalView)
+    def proposal_approve(identifier: str, user=Depends(owner)):
+        return proposals.approve_proposal(store, jobs, user, identifier)
+
+    @app.post("/api/v1/companion/proposals/{identifier}/dismiss", response_model=ProposalView)
+    def proposal_dismiss(identifier: str, user=Depends(owner)):
+        return proposals.dismiss_proposal(store, user, identifier)
+
+    @app.get("/api/v1/companion/monitors", response_model=list[MonitorView])
+    def monitor_list(user=Depends(owner)):
+        return monitors.list_monitors(store, user)
+
+    @app.post("/api/v1/companion/monitors", response_model=MonitorView)
+    def monitor_create(body: MonitorCreate, user=Depends(owner)):
+        return monitors.create_monitor(
+            store,
+            user,
+            body.name,
+            body.kind,
+            body.dataset_id,
+            body.threshold,
+            body.symbols,
+            body.enabled,
+        )
+
+    @app.put("/api/v1/companion/monitors/{identifier}", response_model=MonitorView)
+    def monitor_update(identifier: str, body: MonitorUpdate, user=Depends(owner)):
+        updates = body.model_dump(exclude_unset=True)
+        # An explicit null for a required setting means "leave it", except symbols, where it means "all".
+        updates = {k: v for k, v in updates.items() if v is not None or k == "symbols"}
+        return monitors.update_monitor(store, user, identifier, updates)
+
+    @app.delete("/api/v1/companion/monitors/{identifier}")
+    def monitor_delete(identifier: str, user=Depends(owner)):
+        monitors.delete_monitor(store, user, identifier)
+        return {"removed": True}
+
+    @app.post("/api/v1/companion/monitors/{identifier}/check", response_model=MonitorCheck)
+    def monitor_check(identifier: str, user=Depends(owner)):
+        monitor = store.get("monitor", identifier, user)
+        at = datetime.now(timezone.utc)
+        try:
+            entry = monitors.evaluate_monitor(store, user, monitor, at)
+        except ValueError as exc:
+            with store.edit("monitor", identifier, user) as saved:
+                saved.update(status="Unavailable", last_checked_at=at.isoformat(), last_error=str(exc)[:300])
+            raise
+        return {"monitor": store.get("monitor", identifier, user), "entry": entry}
 
     @app.get("/api/v1/companion/mcp", response_model=list[McpServerView])
     def mcp_servers(user=Depends(owner)):

@@ -334,6 +334,70 @@ class TrainRequest(Schema):
         return self
 
 
+Symbols = Annotated[list[Symbol], Field(min_length=1, max_length=30)]
+PortfolioWeights = Annotated[dict[Symbol, Nonnegative], Field(min_length=1, max_length=30)]
+
+
+class CovarianceRequest(Schema):
+    dataset_id: str
+    symbols: Symbols | None = None
+    shrinkage: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False)
+
+
+class DistributionRequest(Schema):
+    dataset_id: str
+    symbols: Symbols | None = None
+    weights: PortfolioWeights | None = None
+    rf: Number = 0.02
+
+
+class CointegrationRequest(Schema):
+    dataset_id: str
+    symbol_a: Symbol
+    symbol_b: Symbol
+
+
+class RegimeRequest(Schema):
+    dataset_id: str
+    symbols: Symbols | None = None
+    weights: PortfolioWeights | None = None
+    window: int = Field(default=20, ge=2, le=250)
+
+
+class MonteCarloRequest(Schema):
+    dataset_id: str
+    weights: PortfolioWeights | None = None
+    horizon_days: int = Field(default=60, ge=1, le=1260)
+    paths: int = Field(default=1000, ge=100, le=20000)
+    seed: int = Field(default=42, ge=0)
+
+
+class HrpRequest(Schema):
+    dataset_id: str
+    symbols: Symbols | None = None
+
+
+class SecFilingsRequest(Schema):
+    symbol: str = Field(min_length=1, max_length=15)
+    forms: list[str] | None = Field(default=None, max_length=10)
+    limit: int = Field(default=8, ge=1, le=20)
+
+
+class FredSeriesRequest(Schema):
+    series_id: str = Field(min_length=1, max_length=32)
+    observations: int = Field(default=12, ge=1, le=120)
+
+
+class ArxivPapersRequest(Schema):
+    query: str = Field(min_length=1, max_length=200)
+    category: str = Field(default="q-fin", min_length=1, max_length=32)
+    limit: int = Field(default=5, ge=1, le=10)
+
+
+class FundamentalsRequest(Schema):
+    symbol: str = Field(min_length=1, max_length=15)
+
+
 class InspectRecord(Schema):
     kind: Literal["portfolio", "dataset", "strategy", "backtest", "report", "paper", "model", "news", "document"]
     identifier: str | None = Field(default=None, max_length=80)
@@ -354,6 +418,7 @@ class Chat(Schema):
     use_rag: bool = True
     show_thinking: bool = False
     show_reflection: bool = False
+    deep_research: bool = False
 
 
 class DocumentInput(Schema):
@@ -421,6 +486,19 @@ class MarketInfo(Schema):
     end: str
     bars_count: int
     version: str
+
+
+class BuiltInSource(Schema):
+    id: str
+    name: str
+    description: str
+    endpoint: str
+    requires_key: bool = False
+
+
+class SourcePresets(Schema):
+    fred: dict[str, str]
+    built_in: list[BuiltInSource]
 
 
 class SavedResult(Schema):

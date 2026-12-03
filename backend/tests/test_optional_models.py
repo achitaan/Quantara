@@ -39,6 +39,7 @@ def test_gym_shared_accounting_and_both_rl_algorithms(tmp_path):
             "momentum",
         }
         assert result["train_end"] < result["test_start"]
+        assert result["device"] == "cpu"
 
 
 def test_forecast_models():

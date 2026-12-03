@@ -5,8 +5,8 @@ import logging
 import os
 from threading import Event, Thread
 
-from . import market, news, routines, timeline
-from .schemas import MarketFetch
+from . import market, monitors, news, quant_stats, routines, timeline
+from .schemas import DatasetView, MarketFetch
 from .db import Record
 
 log = logging.getLogger(__name__)
@@ -37,6 +37,51 @@ def sources_for(symbol, opening, end):
     except Exception:
         log.exception("Market watch news unavailable")
         return [], "News feed unavailable for this observation."
+
+
+def regime_snapshot(store, owner, symbol, window=20):
+    """Where `symbol`'s volatility sits in its own recorded history, or None.
+
+    Read from the owner's recorded datasets (real data and daily bars preferred, then the
+    longest history), using the same `quant_stats.regime_analysis` as the regime tool. Any
+    shortage of data simply means no note: an alert never fails because of it."""
+    try:
+        best, best_key = None, None
+        for row in store.list("dataset", owner):
+            count = sum(1 for b in row["bars"] if b["symbol"] == symbol)
+            if count <= window + 5:
+                continue
+            key = (not row.get("fixture"), row.get("interval") == "1d", count)
+            if best_key is None or key > best_key:
+                best, best_key = row, key
+        if best is None:
+            return None
+        result = quant_stats.regime_analysis(DatasetView.model_validate(best), [symbol], window=window)
+        through = max(b["timestamp"] for b in best["bars"] if b["symbol"] == symbol)[:10]
+        return {
+            "symbol": symbol,
+            "dataset_id": best["id"],
+            "dataset_name": best.get("name"),
+            "fixture": bool(best.get("fixture")),
+            "window": result["window"],
+            "regime": result["regime"],
+            "vol_percentile": result["vol_percentile"],
+            "current_vol": result["current_vol"],
+            "full_sample_vol": result["full_sample_vol"],
+            "data_through": through,
+        }
+    except Exception:
+        log.debug("No regime snapshot for %s", symbol, exc_info=True)
+        return None
+
+
+def regime_sentence(snap):
+    return (
+        f"Context: {snap['symbol']}'s {snap['window']}-day annualized volatility is "
+        f"{snap['current_vol'] * 100:.1f}% in your recorded {'synthetic fixture ' if snap['fixture'] else ''}data "
+        f"(through {snap['data_through']}), at the {snap['vol_percentile']:.0f}th percentile of its own history "
+        f"({snap['regime']} regime)."
+    )
 
 
 def evaluate(store, owner, watch, day, opening, closing, end):
@@ -79,6 +124,15 @@ def evaluate(store, owner, watch, day, opening, closing, end):
         raise ValueError("Price feed is stale or missing a completed bar")
     session_key = day.date().isoformat()
     news_items, news_note = sources_for(symbol, opening, end)
+    # Read outside the edit below (it holds the store lock): only when this pass could alert.
+    snapshot = None
+    moves = [(b.close / base - 1) * 100 for b in current]
+    could_alert = any(
+        m >= watch["percent"] if watch["direction"] == "above" else m <= -watch["percent"]
+        for m in moves
+    )
+    if could_alert and not (watch.get("crossed") and watch.get("session") == session_key):
+        snapshot = regime_snapshot(store, owner, symbol)
     with store.edit("watch", watch["id"], owner, with_session=True) as (saved, session):
         if not saved["enabled"] or saved["revision"] != watch["revision"]:
             return
@@ -112,6 +166,8 @@ def evaluate(store, owner, watch, day, opening, closing, end):
                     body += " " + news_note
                 elif not evidence:
                     body += " No matching headlines were available by that observation."
+                if snapshot:
+                    body += " " + regime_sentence(snapshot)
                 key = timeline.stable_key(watch["id"], saved["revision"], stamp)
                 # Only bars and headlines available at this crossing can enter its study.
                 sample = [b for b in bars if opening <= b.timestamp <= bar.timestamp]
@@ -131,6 +187,9 @@ def evaluate(store, owner, watch, day, opening, closing, end):
                     "news": evidence[-5:],
                     "news_coverage": news_note or "Connected",
                 }
+                if snapshot:
+                    study["regime"] = snapshot
+                    study["regime_note"] = regime_sentence(snapshot)
                 timeline.insert_once(
                     session,
                     Record,
@@ -158,6 +217,7 @@ def evaluate(store, owner, watch, day, opening, closing, end):
                         "previous_close": base,
                         "close": bar.close,
                         "news": evidence[-5:],
+                        **({"regime": snapshot} if snapshot else {}),
                     },
                     stamp,
                 )
@@ -313,7 +373,7 @@ def watch_user(store, owner, at):
 
 
 def tick(store, at=None):
-    """One scheduler pass: price watches first, then the companion's routines.
+    """One scheduler pass: price watches first, then statistical monitors, then the companion's routines.
 
     An account or routine that fails is logged and skipped so the others still run.
     """
@@ -324,6 +384,10 @@ def tick(store, at=None):
             watch_user(store, owner, at)
         except Exception:
             log.exception("Market watch pass failed for one account")
+    try:
+        monitors.tick(store, at)
+    except Exception:
+        log.exception("Statistical monitor pass failed")
     routines.tick(store, at)
 
 

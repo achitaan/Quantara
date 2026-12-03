@@ -212,6 +212,128 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/companion/ideas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Research Ideas */
+        get: operations["research_ideas_api_v1_companion_ideas_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/companion/proposals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Proposal List */
+        get: operations["proposal_list_api_v1_companion_proposals_get"];
+        put?: never;
+        /** Proposal Create */
+        post: operations["proposal_create_api_v1_companion_proposals_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/companion/proposals/{identifier}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Proposal Approve */
+        post: operations["proposal_approve_api_v1_companion_proposals__identifier__approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/companion/proposals/{identifier}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Proposal Dismiss */
+        post: operations["proposal_dismiss_api_v1_companion_proposals__identifier__dismiss_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/companion/monitors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Monitor List */
+        get: operations["monitor_list_api_v1_companion_monitors_get"];
+        put?: never;
+        /** Monitor Create */
+        post: operations["monitor_create_api_v1_companion_monitors_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/companion/monitors/{identifier}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Monitor Update */
+        put: operations["monitor_update_api_v1_companion_monitors__identifier__put"];
+        post?: never;
+        /** Monitor Delete */
+        delete: operations["monitor_delete_api_v1_companion_monitors__identifier__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/companion/monitors/{identifier}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Monitor Check */
+        post: operations["monitor_check_api_v1_companion_monitors__identifier__check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/companion/mcp": {
         parameters: {
             query?: never;
@@ -704,6 +826,193 @@ export interface paths {
         put?: never;
         /** Endpoint */
         post: operations["endpoint_api_v1_conversations_chat_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/quant/covariance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Endpoint */
+        post: operations["endpoint_api_v1_quant_covariance_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/quant/distribution": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Endpoint */
+        post: operations["endpoint_api_v1_quant_distribution_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/quant/cointegration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Endpoint */
+        post: operations["endpoint_api_v1_quant_cointegration_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/quant/regime": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Endpoint */
+        post: operations["endpoint_api_v1_quant_regime_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/quant/monte-carlo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Endpoint */
+        post: operations["endpoint_api_v1_quant_monte_carlo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/quant/hrp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Endpoint */
+        post: operations["endpoint_api_v1_quant_hrp_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sources/sec": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Endpoint */
+        post: operations["endpoint_api_v1_sources_sec_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sources/fred": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Endpoint */
+        post: operations["endpoint_api_v1_sources_fred_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sources/arxiv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Endpoint */
+        post: operations["endpoint_api_v1_sources_arxiv_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sources/fundamentals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Endpoint */
+        post: operations["endpoint_api_v1_sources_fundamentals_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sources/presets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Source Presets */
+        get: operations["source_presets_api_v1_sources_presets_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1244,6 +1553,21 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** ArxivPapersRequest */
+        ArxivPapersRequest: {
+            /** Query */
+            query: string;
+            /**
+             * Category
+             * @default q-fin
+             */
+            category: string;
+            /**
+             * Limit
+             * @default 5
+             */
+            limit: number;
+        };
         /** Backtest */
         Backtest: {
             /** Dataset Id */
@@ -1370,6 +1694,22 @@ export interface components {
             /** File */
             file: string;
         };
+        /** BuiltInSource */
+        BuiltInSource: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /** Endpoint */
+            endpoint: string;
+            /**
+             * Requires Key
+             * @default false
+             */
+            requires_key: boolean;
+        };
         /** CashFlow */
         CashFlow: {
             /**
@@ -1476,6 +1816,11 @@ export interface components {
              * @default false
              */
             show_reflection: boolean;
+            /**
+             * Deep Research
+             * @default false
+             */
+            deep_research: boolean;
         };
         /** ClosingBrief */
         ClosingBrief: {
@@ -1489,6 +1834,15 @@ export interface components {
         ClosingBriefUpdate: {
             /** Enabled */
             enabled?: boolean;
+        };
+        /** CointegrationRequest */
+        CointegrationRequest: {
+            /** Dataset Id */
+            dataset_id: string;
+            /** Symbol A */
+            symbol_a: string;
+            /** Symbol B */
+            symbol_b: string;
         };
         /**
          * CompanionSettings
@@ -1582,6 +1936,15 @@ export interface components {
             /** Amount */
             amount: number;
         };
+        /** CovarianceRequest */
+        CovarianceRequest: {
+            /** Dataset Id */
+            dataset_id: string;
+            /** Symbols */
+            symbols?: string[] | null;
+            /** Shrinkage */
+            shrinkage?: number | null;
+        };
         /** Dataset */
         Dataset: {
             /** Name */
@@ -1632,6 +1995,22 @@ export interface components {
             /** Id */
             id: string;
         };
+        /** DistributionRequest */
+        DistributionRequest: {
+            /** Dataset Id */
+            dataset_id: string;
+            /** Symbols */
+            symbols?: string[] | null;
+            /** Weights */
+            weights?: {
+                [key: string]: number;
+            } | null;
+            /**
+             * Rf
+             * @default 0.02
+             */
+            rf: number;
+        };
         /** DocumentInput */
         DocumentInput: {
             /** Name */
@@ -1664,6 +2043,21 @@ export interface components {
             /** After Days */
             after_days?: number;
         };
+        /** FredSeriesRequest */
+        FredSeriesRequest: {
+            /** Series Id */
+            series_id: string;
+            /**
+             * Observations
+             * @default 12
+             */
+            observations: number;
+        };
+        /** FundamentalsRequest */
+        FundamentalsRequest: {
+            /** Symbol */
+            symbol: string;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -1675,6 +2069,23 @@ export interface components {
             entries: components["schemas"]["Message"][];
             /** Before */
             before: number | null;
+        };
+        /** HrpRequest */
+        HrpRequest: {
+            /** Dataset Id */
+            dataset_id: string;
+            /** Symbols */
+            symbols?: string[] | null;
+        };
+        /** IdeaAction */
+        IdeaAction: {
+            /**
+             * Tool
+             * @description Quantitative tool id: covariance, distribution, cointegration, regime, monte_carlo or hrp.
+             */
+            tool: string;
+            /** Prompt */
+            prompt: string;
         };
         /**
          * Inbox
@@ -1864,6 +2275,113 @@ export interface components {
             meta: {
                 [key: string]: unknown;
             };
+        };
+        /** MonitorCheck */
+        MonitorCheck: {
+            monitor: components["schemas"]["MonitorView"];
+            /** @description The alert this check posted; null when the condition does not hold or it already alerted today. */
+            entry?: components["schemas"]["Message"] | null;
+        };
+        /** MonitorCreate */
+        MonitorCreate: {
+            /** Name */
+            name: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "correlation_threshold" | "volatility_regime" | "cointegration_zscore";
+            /** Dataset Id */
+            dataset_id: string;
+            /**
+             * Threshold
+             * @description Correlation in (0, 1]; volatility percentile in (0, 100]; |z-score| above 0. Defaults: 75 and 2.
+             */
+            threshold?: number | null;
+            /** Symbols */
+            symbols?: string[] | null;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+        };
+        /**
+         * MonitorUpdate
+         * @description Omitted fields keep their value. The kind cannot change.
+         */
+        MonitorUpdate: {
+            /** Name */
+            name?: string | null;
+            /** Dataset Id */
+            dataset_id?: string | null;
+            /** Threshold */
+            threshold?: number | null;
+            /** Symbols */
+            symbols?: string[] | null;
+            /** Enabled */
+            enabled?: boolean | null;
+        };
+        /** MonitorView */
+        MonitorView: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "correlation_threshold" | "volatility_regime" | "cointegration_zscore";
+            /** Dataset Id */
+            dataset_id: string;
+            /** Threshold */
+            threshold: number;
+            /** Symbols */
+            symbols?: string[] | null;
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "Watching" | "Triggered" | "Paused" | "Unavailable";
+            /** Last Checked At */
+            last_checked_at?: string | null;
+            /** Last Triggered At */
+            last_triggered_at?: string | null;
+            /** Last Period */
+            last_period?: string | null;
+            /** Last Value */
+            last_value?: number | null;
+            /** Last Error */
+            last_error?: string | null;
+            /** Created At */
+            created_at: string;
+        };
+        /** MonteCarloRequest */
+        MonteCarloRequest: {
+            /** Dataset Id */
+            dataset_id: string;
+            /** Weights */
+            weights?: {
+                [key: string]: number;
+            } | null;
+            /**
+             * Horizon Days
+             * @default 60
+             */
+            horizon_days: number;
+            /**
+             * Paths
+             * @default 1000
+             */
+            paths: number;
+            /**
+             * Seed
+             * @default 42
+             */
+            seed: number;
         };
         /** MorningBrief */
         MorningBrief: {
@@ -2104,6 +2622,73 @@ export interface components {
             /** Value */
             value: string;
         };
+        /** ProposalCreate */
+        ProposalCreate: {
+            /**
+             * Action Type
+             * @enum {string}
+             */
+            action_type: "create_watch" | "fetch_market" | "run_backtest" | "create_paper_account";
+            /** Title */
+            title: string;
+            /** Summary */
+            summary: string;
+            /**
+             * Arguments
+             * @description Arguments of the action: a watch, a market fetch, a backtest or a paper account.
+             */
+            arguments: {
+                [key: string]: unknown;
+            };
+            /** Source Entry Id */
+            source_entry_id?: number | string | null;
+        };
+        /** ProposalView */
+        ProposalView: {
+            /** Id */
+            id: string;
+            /**
+             * Action Type
+             * @enum {string}
+             */
+            action_type: "create_watch" | "fetch_market" | "run_backtest" | "create_paper_account";
+            /** Title */
+            title: string;
+            /** Summary */
+            summary: string;
+            /** Arguments */
+            arguments: {
+                [key: string]: unknown;
+            };
+            /** Source Entry Id */
+            source_entry_id?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "approved" | "dismissed";
+            /** Created At */
+            created_at: string;
+            /** Resolved At */
+            resolved_at?: string | null;
+            /**
+             * Job Id
+             * @description Job started by an approved fetch or backtest.
+             */
+            job_id?: string | null;
+            /**
+             * Result Id
+             * @description Record created by an approved watch or paper account.
+             */
+            result_id?: string | null;
+            /** Result Summary */
+            result_summary?: string | null;
+            /**
+             * Error
+             * @description Why the last approval failed; the proposal stays pending.
+             */
+            error?: string | null;
+        };
         /** QuietHours */
         QuietHours: {
             /**
@@ -2130,6 +2715,52 @@ export interface components {
             start?: string;
             /** End */
             end?: string;
+        };
+        /** RegimeRequest */
+        RegimeRequest: {
+            /** Dataset Id */
+            dataset_id: string;
+            /** Symbols */
+            symbols?: string[] | null;
+            /** Weights */
+            weights?: {
+                [key: string]: number;
+            } | null;
+            /**
+             * Window
+             * @default 20
+             */
+            window: number;
+        };
+        /** ResearchIdea */
+        ResearchIdea: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "diversifier" | "cointegrated_pair" | "regime_alert" | "hrp_opportunity" | "fat_tails";
+            /** Title */
+            title: string;
+            /** Summary */
+            summary: string;
+            /** Metric Label */
+            metric_label: string;
+            /** Symbols */
+            symbols: string[];
+            /** Dataset Id */
+            dataset_id?: string | null;
+            /** Score */
+            score: number;
+            action: components["schemas"]["IdeaAction"];
+        };
+        /** ResearchIdeasUpdate */
+        ResearchIdeasUpdate: {
+            /** Enabled */
+            enabled?: boolean;
+            /** Time */
+            time?: string;
         };
         /** RiskRequest */
         RiskRequest: {
@@ -2160,7 +2791,7 @@ export interface components {
              * Id
              * @enum {string}
              */
-            id: "morning_brief" | "closing_brief" | "portfolio_check" | "cash_flow" | "weekly_review" | "follow_up";
+            id: "morning_brief" | "closing_brief" | "portfolio_check" | "cash_flow" | "weekly_review" | "follow_up" | "research_ideas";
             /** Title */
             title: string;
             /** Description */
@@ -2198,7 +2829,7 @@ export interface components {
              * Routine
              * @enum {string}
              */
-            routine: "morning_brief" | "closing_brief" | "portfolio_check" | "cash_flow" | "weekly_review" | "follow_up";
+            routine: "morning_brief" | "closing_brief" | "portfolio_check" | "cash_flow" | "weekly_review" | "follow_up" | "research_ideas";
             /**
              * Status
              * @enum {string}
@@ -2217,6 +2848,7 @@ export interface components {
             cash_flow?: components["schemas"]["CashFlow"];
             weekly_review?: components["schemas"]["WeeklyReview"];
             follow_up?: components["schemas"]["FollowUp"];
+            research_ideas?: components["schemas"]["quantara__routine_settings__ResearchIdeas"];
         };
         /** RoutineSettingsUpdate */
         RoutineSettingsUpdate: {
@@ -2226,6 +2858,7 @@ export interface components {
             cash_flow?: components["schemas"]["CashFlowUpdate"];
             weekly_review?: components["schemas"]["WeeklyReviewUpdate"];
             follow_up?: components["schemas"]["FollowUpUpdate"];
+            research_ideas?: components["schemas"]["ResearchIdeasUpdate"];
         };
         /** SavedPreference */
         SavedPreference: {
@@ -2260,6 +2893,18 @@ export interface components {
             /** Observed At */
             observed_at?: string | null;
         };
+        /** SecFilingsRequest */
+        SecFilingsRequest: {
+            /** Symbol */
+            symbol: string;
+            /** Forms */
+            forms?: string[] | null;
+            /**
+             * Limit
+             * @default 8
+             */
+            limit: number;
+        };
         /** Seen */
         Seen: {
             /** Entry Id */
@@ -2287,6 +2932,15 @@ export interface components {
              * @enum {string}
              */
             theme: "light" | "dark";
+        };
+        /** SourcePresets */
+        SourcePresets: {
+            /** Fred */
+            fred: {
+                [key: string]: string;
+            };
+            /** Built In */
+            built_in: components["schemas"]["BuiltInSource"][];
         };
         /** Strategy */
         Strategy: {
@@ -2571,6 +3225,11 @@ export interface components {
              * @default false
              */
             show_reflection: boolean;
+            /**
+             * Deep Research
+             * @default false
+             */
+            deep_research: boolean;
         };
         /** ValidationError */
         ValidationError: {
@@ -2633,6 +3292,33 @@ export interface components {
             weekday?: "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday";
             /** Time */
             time?: string;
+        };
+        /**
+         * ResearchIdeas
+         * @description Statistical observations screened from recorded data; research, never investment advice.
+         */
+        quantara__companion__ResearchIdeas: {
+            /** Ideas */
+            ideas: components["schemas"]["ResearchIdea"][];
+            /** Uses Fixture */
+            uses_fixture: boolean;
+            /** Screened Datasets */
+            screened_datasets: number;
+            /** Disclaimer */
+            disclaimer: string;
+        };
+        /** ResearchIdeas */
+        quantara__routine_settings__ResearchIdeas: {
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Time
+             * @default 12:30
+             */
+            time: string;
         };
     };
     responses: never;
@@ -3012,7 +3698,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                routine_id: "morning_brief" | "closing_brief" | "portfolio_check" | "cash_flow" | "weekly_review" | "follow_up";
+                routine_id: "morning_brief" | "closing_brief" | "portfolio_check" | "cash_flow" | "weekly_review" | "follow_up" | "research_ideas";
             };
             cookie?: never;
         };
@@ -3078,6 +3764,302 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Inbox"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    research_ideas_api_v1_companion_ideas_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["quantara__companion__ResearchIdeas"];
+                };
+            };
+        };
+    };
+    proposal_list_api_v1_companion_proposals_get: {
+        parameters: {
+            query?: {
+                status?: ("pending" | "approved" | "dismissed") | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalView"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    proposal_create_api_v1_companion_proposals_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProposalCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    proposal_approve_api_v1_companion_proposals__identifier__approve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                identifier: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    proposal_dismiss_api_v1_companion_proposals__identifier__dismiss_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                identifier: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    monitor_list_api_v1_companion_monitors_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MonitorView"][];
+                };
+            };
+        };
+    };
+    monitor_create_api_v1_companion_monitors_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MonitorCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MonitorView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    monitor_update_api_v1_companion_monitors__identifier__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                identifier: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MonitorUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MonitorView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    monitor_delete_api_v1_companion_monitors__identifier__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                identifier: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    monitor_check_api_v1_companion_monitors__identifier__check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                identifier: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MonitorCheck"];
                 };
             };
             /** @description Validation Error */
@@ -4093,6 +5075,356 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    endpoint_api_v1_quant_covariance_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CovarianceRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    endpoint_api_v1_quant_distribution_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DistributionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    endpoint_api_v1_quant_cointegration_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CointegrationRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    endpoint_api_v1_quant_regime_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegimeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    endpoint_api_v1_quant_monte_carlo_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MonteCarloRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    endpoint_api_v1_quant_hrp_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HrpRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    endpoint_api_v1_sources_sec_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecFilingsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    endpoint_api_v1_sources_fred_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FredSeriesRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    endpoint_api_v1_sources_arxiv_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArxivPapersRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    endpoint_api_v1_sources_fundamentals_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FundamentalsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    source_presets_api_v1_sources_presets_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourcePresets"];
                 };
             };
         };

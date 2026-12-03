@@ -467,7 +467,8 @@
                 "portfolio_check",
                 "cash_flow",
                 "weekly_review",
-                "follow_up"
+                "follow_up",
+                "research_ideas"
               ],
               "type": "string",
               "title": "Routine Id"
@@ -537,6 +538,374 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Inbox"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/companion/ideas": {
+      "get": {
+        "summary": "Research Ideas",
+        "operationId": "research_ideas_api_v1_companion_ideas_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/quantara__companion__ResearchIdeas"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/companion/proposals": {
+      "get": {
+        "summary": "Proposal List",
+        "operationId": "proposal_list_api_v1_companion_proposals_get",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "pending",
+                    "approved",
+                    "dismissed"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProposalView"
+                  },
+                  "title": "Response Proposal List Api V1 Companion Proposals Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Proposal Create",
+        "operationId": "proposal_create_api_v1_companion_proposals_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProposalCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/companion/proposals/{identifier}/approve": {
+      "post": {
+        "summary": "Proposal Approve",
+        "operationId": "proposal_approve_api_v1_companion_proposals__identifier__approve_post",
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Identifier"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/companion/proposals/{identifier}/dismiss": {
+      "post": {
+        "summary": "Proposal Dismiss",
+        "operationId": "proposal_dismiss_api_v1_companion_proposals__identifier__dismiss_post",
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Identifier"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/companion/monitors": {
+      "get": {
+        "summary": "Monitor List",
+        "operationId": "monitor_list_api_v1_companion_monitors_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MonitorView"
+                  },
+                  "type": "array",
+                  "title": "Response Monitor List Api V1 Companion Monitors Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Monitor Create",
+        "operationId": "monitor_create_api_v1_companion_monitors_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MonitorCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MonitorView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/companion/monitors/{identifier}": {
+      "put": {
+        "summary": "Monitor Update",
+        "operationId": "monitor_update_api_v1_companion_monitors__identifier__put",
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Identifier"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MonitorUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MonitorView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Monitor Delete",
+        "operationId": "monitor_delete_api_v1_companion_monitors__identifier__delete",
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Identifier"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/companion/monitors/{identifier}/check": {
+      "post": {
+        "summary": "Monitor Check",
+        "operationId": "monitor_check_api_v1_companion_monitors__identifier__check_post",
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Identifier"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MonitorCheck"
                 }
               }
             }
@@ -1719,6 +2088,404 @@
         }
       }
     },
+    "/api/v1/quant/covariance": {
+      "post": {
+        "summary": "Endpoint",
+        "operationId": "endpoint_api_v1_quant_covariance_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CovarianceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/quant/distribution": {
+      "post": {
+        "summary": "Endpoint",
+        "operationId": "endpoint_api_v1_quant_distribution_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DistributionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/quant/cointegration": {
+      "post": {
+        "summary": "Endpoint",
+        "operationId": "endpoint_api_v1_quant_cointegration_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CointegrationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/quant/regime": {
+      "post": {
+        "summary": "Endpoint",
+        "operationId": "endpoint_api_v1_quant_regime_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegimeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/quant/monte-carlo": {
+      "post": {
+        "summary": "Endpoint",
+        "operationId": "endpoint_api_v1_quant_monte_carlo_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MonteCarloRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/quant/hrp": {
+      "post": {
+        "summary": "Endpoint",
+        "operationId": "endpoint_api_v1_quant_hrp_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HrpRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sources/sec": {
+      "post": {
+        "summary": "Endpoint",
+        "operationId": "endpoint_api_v1_sources_sec_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecFilingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sources/fred": {
+      "post": {
+        "summary": "Endpoint",
+        "operationId": "endpoint_api_v1_sources_fred_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FredSeriesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sources/arxiv": {
+      "post": {
+        "summary": "Endpoint",
+        "operationId": "endpoint_api_v1_sources_arxiv_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArxivPapersRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sources/fundamentals": {
+      "post": {
+        "summary": "Endpoint",
+        "operationId": "endpoint_api_v1_sources_fundamentals_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FundamentalsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sources/presets": {
+      "get": {
+        "summary": "Source Presets",
+        "operationId": "source_presets_api_v1_sources_presets_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourcePresets"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/backtests/{identifier}": {
       "get": {
         "summary": "Backtest Get",
@@ -2746,6 +3513,36 @@
   },
   "components": {
     "schemas": {
+      "ArxivPapersRequest": {
+        "properties": {
+          "query": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Query"
+          },
+          "category": {
+            "type": "string",
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Category",
+            "default": "q-fin"
+          },
+          "limit": {
+            "type": "integer",
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "default": 5
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "query"
+        ],
+        "title": "ArxivPapersRequest"
+      },
       "Backtest": {
         "properties": {
           "dataset_id": {
@@ -3019,6 +3816,40 @@
         ],
         "title": "Body_transaction_csv_api_v1_portfolios__identifier__csv_post"
       },
+      "BuiltInSource": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "endpoint": {
+            "type": "string",
+            "title": "Endpoint"
+          },
+          "requires_key": {
+            "type": "boolean",
+            "title": "Requires Key",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "description",
+          "endpoint"
+        ],
+        "title": "BuiltInSource"
+      },
       "CashFlow": {
         "properties": {
           "enabled": {
@@ -3247,6 +4078,11 @@
             "type": "boolean",
             "title": "Show Reflection",
             "default": false
+          },
+          "deep_research": {
+            "type": "boolean",
+            "title": "Deep Research",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -3278,6 +4114,32 @@
         "additionalProperties": false,
         "type": "object",
         "title": "ClosingBriefUpdate"
+      },
+      "CointegrationRequest": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id"
+          },
+          "symbol_a": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9.\\-]{0,14}$",
+            "title": "Symbol A"
+          },
+          "symbol_b": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9.\\-]{0,14}$",
+            "title": "Symbol B"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "dataset_id",
+          "symbol_a",
+          "symbol_b"
+        ],
+        "title": "CointegrationRequest"
       },
       "CompanionSettings": {
         "properties": {
@@ -3413,6 +4275,50 @@
         ],
         "title": "CorporateAction"
       },
+      "CovarianceRequest": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id"
+          },
+          "symbols": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Z][A-Z0-9.\\-]{0,14}$"
+                },
+                "type": "array",
+                "maxItems": 30,
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbols"
+          },
+          "shrinkage": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shrinkage"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "dataset_id"
+        ],
+        "title": "CovarianceRequest"
+      },
       "Dataset": {
         "properties": {
           "name": {
@@ -3542,6 +4448,61 @@
         ],
         "title": "DatasetView"
       },
+      "DistributionRequest": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id"
+          },
+          "symbols": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Z][A-Z0-9.\\-]{0,14}$"
+                },
+                "type": "array",
+                "maxItems": 30,
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbols"
+          },
+          "weights": {
+            "anyOf": [
+              {
+                "patternProperties": {
+                  "^[A-Z][A-Z0-9.\\-]{0,14}$": {
+                    "type": "number",
+                    "minimum": 0.0
+                  }
+                },
+                "type": "object",
+                "maxProperties": 30,
+                "minProperties": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weights"
+          },
+          "rf": {
+            "type": "number",
+            "title": "Rf",
+            "default": 0.02
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "dataset_id"
+        ],
+        "title": "DistributionRequest"
+      },
       "DocumentInput": {
         "properties": {
           "name": {
@@ -3607,6 +4568,45 @@
         "type": "object",
         "title": "FollowUpUpdate"
       },
+      "FredSeriesRequest": {
+        "properties": {
+          "series_id": {
+            "type": "string",
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Series Id"
+          },
+          "observations": {
+            "type": "integer",
+            "maximum": 120.0,
+            "minimum": 1.0,
+            "title": "Observations",
+            "default": 12
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "series_id"
+        ],
+        "title": "FredSeriesRequest"
+      },
+      "FundamentalsRequest": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "maxLength": 15,
+            "minLength": 1,
+            "title": "Symbol"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "symbol"
+        ],
+        "title": "FundamentalsRequest"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -3648,6 +4648,57 @@
           "before"
         ],
         "title": "History"
+      },
+      "HrpRequest": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id"
+          },
+          "symbols": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Z][A-Z0-9.\\-]{0,14}$"
+                },
+                "type": "array",
+                "maxItems": 30,
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbols"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "dataset_id"
+        ],
+        "title": "HrpRequest"
+      },
+      "IdeaAction": {
+        "properties": {
+          "tool": {
+            "type": "string",
+            "title": "Tool",
+            "description": "Quantitative tool id: covariance, distribution, cointegration, regime, monte_carlo or hrp."
+          },
+          "prompt": {
+            "type": "string",
+            "title": "Prompt"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "tool",
+          "prompt"
+        ],
+        "title": "IdeaAction"
       },
       "Inbox": {
         "properties": {
@@ -4156,6 +5207,345 @@
         ],
         "title": "Message"
       },
+      "MonitorCheck": {
+        "properties": {
+          "monitor": {
+            "$ref": "#/components/schemas/MonitorView"
+          },
+          "entry": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Message"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The alert this check posted; null when the condition does not hold or it already alerted today."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "monitor"
+        ],
+        "title": "MonitorCheck"
+      },
+      "MonitorCreate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "correlation_threshold",
+              "volatility_regime",
+              "cointegration_zscore"
+            ],
+            "title": "Kind"
+          },
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id"
+          },
+          "threshold": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Threshold",
+            "description": "Correlation in (0, 1]; volatility percentile in (0, 100]; |z-score| above 0. Defaults: 75 and 2."
+          },
+          "symbols": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Z][A-Z0-9.\\-]{0,14}$"
+                },
+                "type": "array",
+                "maxItems": 30
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbols"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "kind",
+          "dataset_id"
+        ],
+        "title": "MonitorCreate"
+      },
+      "MonitorUpdate": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "dataset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
+          },
+          "threshold": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Threshold"
+          },
+          "symbols": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Z][A-Z0-9.\\-]{0,14}$"
+                },
+                "type": "array",
+                "maxItems": 30
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbols"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "MonitorUpdate",
+        "description": "Omitted fields keep their value. The kind cannot change."
+      },
+      "MonitorView": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "correlation_threshold",
+              "volatility_regime",
+              "cointegration_zscore"
+            ],
+            "title": "Kind"
+          },
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id"
+          },
+          "threshold": {
+            "type": "number",
+            "title": "Threshold"
+          },
+          "symbols": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbols"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "Watching",
+              "Triggered",
+              "Paused",
+              "Unavailable"
+            ],
+            "title": "Status"
+          },
+          "last_checked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Checked At"
+          },
+          "last_triggered_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Triggered At"
+          },
+          "last_period": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Period"
+          },
+          "last_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Value"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "dataset_id",
+          "threshold",
+          "enabled",
+          "status",
+          "created_at"
+        ],
+        "title": "MonitorView"
+      },
+      "MonteCarloRequest": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id"
+          },
+          "weights": {
+            "anyOf": [
+              {
+                "patternProperties": {
+                  "^[A-Z][A-Z0-9.\\-]{0,14}$": {
+                    "type": "number",
+                    "minimum": 0.0
+                  }
+                },
+                "type": "object",
+                "maxProperties": 30,
+                "minProperties": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weights"
+          },
+          "horizon_days": {
+            "type": "integer",
+            "maximum": 1260.0,
+            "minimum": 1.0,
+            "title": "Horizon Days",
+            "default": 60
+          },
+          "paths": {
+            "type": "integer",
+            "maximum": 20000.0,
+            "minimum": 100.0,
+            "title": "Paths",
+            "default": 1000
+          },
+          "seed": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Seed",
+            "default": 42
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "dataset_id"
+        ],
+        "title": "MonteCarloRequest"
+      },
       "MorningBrief": {
         "properties": {
           "enabled": {
@@ -4644,6 +6034,185 @@
         ],
         "title": "Preference"
       },
+      "ProposalCreate": {
+        "properties": {
+          "action_type": {
+            "type": "string",
+            "enum": [
+              "create_watch",
+              "fetch_market",
+              "run_backtest",
+              "create_paper_account"
+            ],
+            "title": "Action Type"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 600,
+            "minLength": 1,
+            "title": "Summary"
+          },
+          "arguments": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Arguments",
+            "description": "Arguments of the action: a watch, a market fetch, a backtest or a paper account."
+          },
+          "source_entry_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Entry Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action_type",
+          "title",
+          "summary",
+          "arguments"
+        ],
+        "title": "ProposalCreate"
+      },
+      "ProposalView": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "action_type": {
+            "type": "string",
+            "enum": [
+              "create_watch",
+              "fetch_market",
+              "run_backtest",
+              "create_paper_account"
+            ],
+            "title": "Action Type"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "arguments": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Arguments"
+          },
+          "source_entry_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Entry Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "approved",
+              "dismissed"
+            ],
+            "title": "Status"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id",
+            "description": "Job started by an approved fetch or backtest."
+          },
+          "result_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Id",
+            "description": "Record created by an approved watch or paper account."
+          },
+          "result_summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Summary"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error",
+            "description": "Why the last approval failed; the proposal stays pending."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "action_type",
+          "title",
+          "summary",
+          "arguments",
+          "status",
+          "created_at"
+        ],
+        "title": "ProposalView"
+      },
       "QuietHours": {
         "properties": {
           "enabled": {
@@ -4688,6 +6257,148 @@
         "additionalProperties": false,
         "type": "object",
         "title": "QuietHoursUpdate"
+      },
+      "RegimeRequest": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id"
+          },
+          "symbols": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Z][A-Z0-9.\\-]{0,14}$"
+                },
+                "type": "array",
+                "maxItems": 30,
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbols"
+          },
+          "weights": {
+            "anyOf": [
+              {
+                "patternProperties": {
+                  "^[A-Z][A-Z0-9.\\-]{0,14}$": {
+                    "type": "number",
+                    "minimum": 0.0
+                  }
+                },
+                "type": "object",
+                "maxProperties": 30,
+                "minProperties": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weights"
+          },
+          "window": {
+            "type": "integer",
+            "maximum": 250.0,
+            "minimum": 2.0,
+            "title": "Window",
+            "default": 20
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "dataset_id"
+        ],
+        "title": "RegimeRequest"
+      },
+      "ResearchIdea": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "diversifier",
+              "cointegrated_pair",
+              "regime_alert",
+              "hrp_opportunity",
+              "fat_tails"
+            ],
+            "title": "Kind"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "metric_label": {
+            "type": "string",
+            "title": "Metric Label"
+          },
+          "symbols": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Symbols"
+          },
+          "dataset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
+          },
+          "score": {
+            "type": "number",
+            "title": "Score"
+          },
+          "action": {
+            "$ref": "#/components/schemas/IdeaAction"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "title",
+          "summary",
+          "metric_label",
+          "symbols",
+          "score",
+          "action"
+        ],
+        "title": "ResearchIdea"
+      },
+      "ResearchIdeasUpdate": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "time": {
+            "type": "string",
+            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+            "title": "Time"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ResearchIdeasUpdate"
       },
       "RiskRequest": {
         "properties": {
@@ -4746,7 +6457,8 @@
               "portfolio_check",
               "cash_flow",
               "weekly_review",
-              "follow_up"
+              "follow_up",
+              "research_ideas"
             ],
             "title": "Id"
           },
@@ -4861,7 +6573,8 @@
               "portfolio_check",
               "cash_flow",
               "weekly_review",
-              "follow_up"
+              "follow_up",
+              "research_ideas"
             ],
             "title": "Routine"
           },
@@ -4918,6 +6631,9 @@
           },
           "follow_up": {
             "$ref": "#/components/schemas/FollowUp"
+          },
+          "research_ideas": {
+            "$ref": "#/components/schemas/quantara__routine_settings__ResearchIdeas"
           }
         },
         "additionalProperties": false,
@@ -4943,6 +6659,9 @@
           },
           "follow_up": {
             "$ref": "#/components/schemas/FollowUpUpdate"
+          },
+          "research_ideas": {
+            "$ref": "#/components/schemas/ResearchIdeasUpdate"
           }
         },
         "additionalProperties": false,
@@ -5033,6 +6752,44 @@
         ],
         "title": "SavedWatch"
       },
+      "SecFilingsRequest": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "maxLength": 15,
+            "minLength": 1,
+            "title": "Symbol"
+          },
+          "forms": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 10
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forms"
+          },
+          "limit": {
+            "type": "integer",
+            "maximum": 20.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "default": 8
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "symbol"
+        ],
+        "title": "SecFilingsRequest"
+      },
       "Seen": {
         "properties": {
           "entry_id": {
@@ -5107,6 +6864,31 @@
         "additionalProperties": false,
         "type": "object",
         "title": "SettingsInput"
+      },
+      "SourcePresets": {
+        "properties": {
+          "fred": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Fred"
+          },
+          "built_in": {
+            "items": {
+              "$ref": "#/components/schemas/BuiltInSource"
+            },
+            "type": "array",
+            "title": "Built In"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "fred",
+          "built_in"
+        ],
+        "title": "SourcePresets"
       },
       "Strategy": {
         "properties": {
@@ -5680,6 +7462,11 @@
             "type": "boolean",
             "title": "Show Reflection",
             "default": false
+          },
+          "deep_research": {
+            "type": "boolean",
+            "title": "Deep Research",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -5826,6 +7613,57 @@
         "additionalProperties": false,
         "type": "object",
         "title": "WeeklyReviewUpdate"
+      },
+      "quantara__companion__ResearchIdeas": {
+        "properties": {
+          "ideas": {
+            "items": {
+              "$ref": "#/components/schemas/ResearchIdea"
+            },
+            "type": "array",
+            "title": "Ideas"
+          },
+          "uses_fixture": {
+            "type": "boolean",
+            "title": "Uses Fixture"
+          },
+          "screened_datasets": {
+            "type": "integer",
+            "title": "Screened Datasets"
+          },
+          "disclaimer": {
+            "type": "string",
+            "title": "Disclaimer"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "ideas",
+          "uses_fixture",
+          "screened_datasets",
+          "disclaimer"
+        ],
+        "title": "ResearchIdeas",
+        "description": "Statistical observations screened from recorded data; research, never investment advice."
+      },
+      "quantara__routine_settings__ResearchIdeas": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": true
+          },
+          "time": {
+            "type": "string",
+            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+            "title": "Time",
+            "default": "12:30"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ResearchIdeas"
       }
     }
   }

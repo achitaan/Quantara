@@ -27,21 +27,29 @@ import httpx
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from . import accounting, market, simulation, companion
+from . import accounting, companion, data_sources, market, simulation
 from .config import Settings
 from .db import Store, now
 from .jobs import Jobs
 from .schemas import (
+    ArxivPapersRequest,
     Backtest,
     Cashflow,
     Chat,
+    CointegrationRequest,
+    CovarianceRequest,
     Dataset,
     DatasetView,
+    DistributionRequest,
     DocumentInput,
+    FredSeriesRequest,
+    FundamentalsRequest,
+    HrpRequest,
     JobView,
     Login,
     MarketFetch,
     MarketInfo,
+    MonteCarloRequest,
     NewsFetch,
     NewsImpact,
     NewsImport,
@@ -51,8 +59,11 @@ from .schemas import (
     PaperStep,
     Portfolio,
     PortfolioView,
+    RegimeRequest,
     RiskRequest,
+    SecFilingsRequest,
     SettingsInput,
+    SourcePresets,
     Strategy,
     StrategyView,
     TaxRequest,
@@ -65,6 +76,33 @@ from .service import Services, payload
 from .serialization import clean
 
 SIGNED_OUT = "signed-out"
+# Public sources that need no account or key; each is a job-backed endpoint under /api/v1/sources.
+BUILT_IN_SOURCES = [
+    {
+        "id": "sec",
+        "name": "SEC EDGAR filings",
+        "description": "Recent 10-K, 10-Q and 8-K filings for a US ticker, with links to the documents.",
+        "endpoint": "/api/v1/sources/sec",
+    },
+    {
+        "id": "fred",
+        "name": "FRED economic series",
+        "description": "Latest observations of a Federal Reserve Economic Data series, such as Treasury yields or CPI.",
+        "endpoint": "/api/v1/sources/fred",
+    },
+    {
+        "id": "arxiv",
+        "name": "arXiv quantitative finance",
+        "description": "Recent research papers from arXiv (q-fin by default) matching a query.",
+        "endpoint": "/api/v1/sources/arxiv",
+    },
+    {
+        "id": "fundamentals",
+        "name": "Yahoo Finance fundamentals",
+        "description": "Valuation and profitability ratios for a ticker from Yahoo Finance.",
+        "endpoint": "/api/v1/sources/fundamentals",
+    },
+]
 
 def create_app(settings=None, store=None):
     settings = settings or Settings()
@@ -407,8 +445,22 @@ def create_app(settings=None, store=None):
         ("signals/fetch", "news_fetch", NewsFetch),
         ("models/train", "train", TrainRequest),
         ("conversations/chat", "chat", Chat),
+        ("quant/covariance", "covariance", CovarianceRequest),
+        ("quant/distribution", "distribution", DistributionRequest),
+        ("quant/cointegration", "cointegration", CointegrationRequest),
+        ("quant/regime", "regime", RegimeRequest),
+        ("quant/monte-carlo", "monte_carlo", MonteCarloRequest),
+        ("quant/hrp", "hrp", HrpRequest),
+        ("sources/sec", "sec_filings", SecFilingsRequest),
+        ("sources/fred", "fred_series", FredSeriesRequest),
+        ("sources/arxiv", "arxiv_papers", ArxivPapersRequest),
+        ("sources/fundamentals", "fundamentals", FundamentalsRequest),
     ]:
         job_route(path, op, schema)
+
+    @app.get("/api/v1/sources/presets", response_model=SourcePresets)
+    def source_presets(user=Depends(owner)):
+        return {"fred": data_sources.FRED_PRESETS, "built_in": BUILT_IN_SOURCES}
 
     @app.get("/api/v1/backtests")
     def backtests(user=Depends(owner)):

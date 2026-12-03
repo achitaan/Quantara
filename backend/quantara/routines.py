@@ -16,9 +16,9 @@ from typing import Callable
 
 from sqlalchemy import func, or_, select
 
-from . import accounting, market, routine_settings as cfg, timeline
+from . import accounting, market, routine_settings as cfg, screener, timeline
 from .db import Record
-from .schemas import CashTransaction, Portfolio
+from .schemas import CashTransaction, DatasetView, Portfolio
 from .timeline import Entry, stable_key
 
 log = logging.getLogger(__name__)
@@ -39,6 +39,16 @@ JOB_LABELS = {
     "market": ("market data fetch", "market data fetches"),
     "reindex": ("document reindex", "document reindexes"),
     "paper_step": ("paper-account step", "paper-account steps"),
+    "covariance": ("covariance analysis", "covariance analyses"),
+    "distribution": ("return-distribution analysis", "return-distribution analyses"),
+    "cointegration": ("cointegration test", "cointegration tests"),
+    "regime": ("volatility-regime analysis", "volatility-regime analyses"),
+    "monte_carlo": ("Monte Carlo simulation", "Monte Carlo simulations"),
+    "hrp": ("hierarchical risk parity run", "hierarchical risk parity runs"),
+    "sec_filings": ("SEC filings lookup", "SEC filings lookups"),
+    "fred_series": ("FRED series lookup", "FRED series lookups"),
+    "arxiv_papers": ("arXiv search", "arXiv searches"),
+    "fundamentals": ("fundamentals lookup", "fundamentals lookups"),
 }
 NOT_RESEARCH = ("chat", "paper_poll", "paper_step")
 
@@ -1248,6 +1258,72 @@ def follow_up(ctx):
     )
 
 
+# --- research ideas ------------------------------------------------------------
+
+
+def ideas_inputs(store, owner):
+    """The recorded datasets, held symbols and watched symbols the research-ideas screener reads."""
+    datasets = []
+    for row in store.list("dataset", owner):
+        try:
+            datasets.append(DatasetView.model_validate(row))
+        except ValueError:
+            log.warning("Market dataset %s could not be read for research ideas", row.get("id"))
+    held = []
+    record = selected_portfolio(store, owner)
+    if record:
+        try:
+            held = list(accounting.ledger(Portfolio.model_validate(payload_of(record)))["holdings"])
+        except ValueError:
+            pass  # An inconsistent ledger simply contributes no holdings.
+    watch = {w["symbol"] for w in store.list("watch", owner) if w.get("symbol")}
+    try:
+        watch.update(store.get("settings", "settings:" + owner, owner).get("watchlist", []))
+    except KeyError:
+        pass
+    return datasets, held, sorted(watch)
+
+
+def research_ideas(ctx):
+    store, owner, at = ctx.store, ctx.owner, ctx.at
+    datasets, held, watch = ideas_inputs(store, owner)
+    if not datasets:
+        return Outcome(None, "No market data is recorded yet, so there is nothing to screen.")
+    found = screener.screen_research_ideas(datasets, held, watch)
+    shown = {
+        k: v
+        for k, v in ctx.state.get("shown", {}).items()
+        if (n := parse(v)) and at - n < RENUDGE_AFTER
+    }
+    ideas = [i for i in found["ideas"] if ctx.manual or i["id"] not in shown][: ctx.cap]
+    if not ideas:
+        return Outcome(None, "No new research ideas: the screen found nothing notable that was not already shared.")
+    result = {**found, "ideas": ideas}
+    day = ctx.period or ctx.local.date().isoformat()
+    names = ", ".join(sorted({d.name for d in datasets if d.id in {i["dataset_id"] for i in ideas}}))
+    as_of = max(d.bars[-1].timestamp for d in datasets).isoformat()
+    meta = ctx.meta(
+        [
+            {
+                "name": "Recorded market data" + (f": {names}" if names else ""),
+                "as_of": as_of,
+                "detail": "Statistical screen of recorded bars: correlations, cointegration, volatility regime, HRP and return tails.",
+            }
+        ],
+        period=day,
+        ideas=ideas,
+        suggested_actions=screener.suggested_actions(ideas),
+        uses_fixture=found["uses_fixture"],
+    )
+    state = {"shown": {**shown, **{i["id"]: at.isoformat() for i in ideas}}}
+    content = screener.format_ideas_brief(result, ctx.settings.tone)
+    return Outcome(
+        Draft("routine:research_ideas:" + day, "brief", content, meta),
+        "Posted research ideas.",
+        state,
+    )
+
+
 # --- registry and scheduling -----------------------------------------------------
 
 
@@ -1342,6 +1418,15 @@ ROUTINES = {
                 + suffix(s)
             ),
             interval=timedelta(hours=1),
+        ),
+        Routine(
+            "research_ideas",
+            "Research ideas",
+            "A few statistical observations worth studying, such as a low-correlation candidate, a stretched pair, a volatility regime change or fat tails, screened from your recorded market data.",
+            "scheduled",
+            research_ideas,
+            lambda s: f"Market days at {s.routines.research_ideas.time}",
+            window=timedelta(hours=6),
         ),
     ]
 }
@@ -1482,6 +1567,12 @@ def candidate(routine, settings, day):
             return None
         return day.isoformat(), cfg.at_local(
             day, cfg.clock(settings.routines.morning_brief.time), tz
+        )
+    if routine.id == "research_ideas":
+        if local_session(day, tz) is None:
+            return None
+        return day.isoformat(), cfg.at_local(
+            day, cfg.clock(settings.routines.research_ideas.time), tz
         )
     review = settings.routines.weekly_review
     if cfg.WEEKDAYS[day.weekday()] != review.weekday:

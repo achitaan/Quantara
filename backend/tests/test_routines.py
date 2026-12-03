@@ -135,6 +135,7 @@ def test_presets_apply_and_individual_toggles_turn_the_level_to_custom(ws):
         routines={
             "closing_brief": {"enabled": True},
             "weekly_review": {"enabled": True},
+            "research_ideas": {"enabled": True},
         },
     )
     assert back["proactivity"] == "balanced"

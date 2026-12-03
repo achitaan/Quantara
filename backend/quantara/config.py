@@ -26,6 +26,10 @@ class Settings:
     # Thinking budget in tokens, on top of LLM_MAX_TOKENS (which stays the answer's own budget).
     # Ollama has no native thinking budget for this model, so Quantara enforces it while streaming.
     llm_think_tokens: int = int(os.getenv("LLM_THINK_TOKENS", "400"))
+    # Deep research mode: a larger thinking budget (tokens) for questions that ask for a thorough study.
+    llm_deep_think_tokens: int = int(os.getenv("LLM_DEEP_THINK_TOKENS", "1200"))
+    # Device for reinforcement-learning training: "auto" (CUDA when PyTorch sees one), "cpu" or "cuda".
+    rl_device: str = os.getenv("RL_DEVICE", "auto")
     ollama_url: str = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434")
     embedding_model: str = os.getenv(
         "EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2"
