@@ -18,8 +18,7 @@ function ReasoningPart({ text, live }: { text: string; live?: boolean }) {
     <section className="trail-part trail-reasoning">
       <h3>Model reasoning{live ? " so far" : ""}</h3>
       <p className="trail-note">
-        Written by the model while it worked. It is not a recorded fact and is
-        not checked against your records.
+        The model’s own notes, not checked against your records.
       </p>
       <div
         className="reasoning-text"
@@ -99,7 +98,6 @@ export function FinishedTrail({
                 </li>
               ))}
             </ol>
-            <p className="trail-note">Recorded by the app as the work ran.</p>
           </section>
         )}
         {trail.tools.length > 0 && (
@@ -183,9 +181,9 @@ export function FinishedTrail({
 }
 
 /**
- * The reply in progress: its recorded steps as they happen, with the marmot
- * busy beside them. The model's reasoning text appears only if the job
- * carries it.
+ * The reply in progress, as the marmot "typing": three quiet dots in its
+ * bubble. The steps it has recorded so far open from the line beneath, with
+ * the model's reasoning text only if the job carries it. Stop stays in reach.
  */
 export function LiveReply({
   job,
@@ -198,54 +196,80 @@ export function LiveReply({
   const last = trail.steps.length - 1;
   const showCurrent =
     trail.current && trail.steps.at(-1)?.activity !== trail.current;
+  const count = trail.steps.length + (showCurrent ? 1 : 0);
   return (
-    <section
-      className="field-message streaming-reply live-reply"
+    <li
+      className="msg marmot streaming-reply"
+      data-side="marmot"
       aria-label="Reply in progress"
     >
-      <header className="live-head">
-        <MarmotAvatar size="md" working />
-        <div>
-          <p className="card-kind">Working on your question</p>
-          <p className="live-now" role="status">
-            {trail.current}
-          </p>
+      <div className="msg-avatar">
+        <MarmotAvatar size="sm" working />
+      </div>
+      <div className="msg-col">
+        <div className="bubble typing">
+          <span className="typing-dots" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+          </span>
+          <span className="sr-only">Quantara is writing a reply.</span>
         </div>
-        <button type="button" onClick={() => onStop(job.id)}>
-          Stop
-        </button>
-      </header>
-      <progress max="1" value={job.progress} aria-label="Reply progress" />
-      <ol className="trail-steps live" aria-label="Steps so far">
-        {trail.steps.map((s, i) => (
-          <li
-            key={i}
-            data-state={i === last && !showCurrent ? "active" : "done"}
+        <div className="live-row">
+          <details className="trail live-trail">
+            <summary>
+              <span role="status">{trail.current}</span>
+              {count > 0 && (
+                <small>{count === 1 ? "1 step" : count + " steps"}</small>
+              )}
+            </summary>
+            <div className="trail-body">
+              <progress
+                max="1"
+                value={job.progress}
+                aria-label="Reply progress"
+              />
+              <ol className="trail-steps live" aria-label="Steps so far">
+                {trail.steps.map((s, i) => (
+                  <li
+                    key={i}
+                    data-state={i === last && !showCurrent ? "active" : "done"}
+                  >
+                    <span className="trail-role">{s.role}</span>
+                    <span>{s.activity}</span>
+                  </li>
+                ))}
+                {showCurrent && (
+                  <li data-state="active">
+                    <span className="trail-role">Now</span>
+                    <span>{trail.current}</span>
+                  </li>
+                )}
+              </ol>
+              {trail.retrieval && (
+                <p className="trail-note">Retrieval: {trail.retrieval}</p>
+              )}
+              {job.message && job.message !== trail.current && (
+                <p className="trail-note">{job.message}</p>
+              )}
+              {trail.reasoning && <ReasoningPart text={trail.reasoning} live />}
+              {trail.draft && (
+                <section className="trail-part">
+                  <h3>Reply preview · checking sources</h3>
+                  <ReactMarkdown skipHtml>{trail.draft}</ReactMarkdown>
+                </section>
+              )}
+            </div>
+          </details>
+          <button
+            type="button"
+            className="stop-chip"
+            onClick={() => onStop(job.id)}
           >
-            <span className="trail-role">{s.role}</span>
-            <span>{s.activity}</span>
-          </li>
-        ))}
-        {showCurrent && (
-          <li data-state="active">
-            <span className="trail-role">Now</span>
-            <span>{trail.current}</span>
-          </li>
-        )}
-      </ol>
-      {trail.retrieval && (
-        <p className="trail-note">Retrieval: {trail.retrieval}</p>
-      )}
-      {job.message && job.message !== trail.current && (
-        <p className="trail-note">{job.message}</p>
-      )}
-      {trail.reasoning && <ReasoningPart text={trail.reasoning} live />}
-      {trail.draft && (
-        <section className="trail-part">
-          <h3>Reply preview · checking sources</h3>
-          <ReactMarkdown skipHtml>{trail.draft}</ReactMarkdown>
-        </section>
-      )}
-    </section>
+            Stop
+          </button>
+        </div>
+      </div>
+    </li>
   );
 }

@@ -91,6 +91,9 @@ test("assistant shows a streamed preview and then cited document evidence", asyn
     .getByPlaceholder("Ask Quantara…")
     .fill("According to the document, what is the reserve target?");
   await page.getByRole("button", { name: /Send/ }).click();
+  // The steps and the unchecked preview open from under the typing dots.
+  await expect(page.locator(".streaming-reply .typing-dots")).toBeVisible();
+  await page.locator(".streaming-reply details.trail > summary").click();
   await expect(page.locator(".streaming-reply")).toContainText(
     "Reply preview · checking sources",
   );
@@ -98,7 +101,7 @@ test("assistant shows a streamed preview and then cited document evidence", asyn
     "The document says",
   );
   finished = true;
-  const reply = page.locator(".message.assistant:not(.streaming-reply)");
+  const reply = page.locator("li.msg[data-role='assistant']");
   await expect(reply).toHaveCount(1);
   await expect(reply).toContainText("CAD 100");
   await expect(page.locator(".streaming-reply")).toHaveCount(0);

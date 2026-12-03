@@ -9,7 +9,7 @@ export function TaxTools() {
     <>
       {section === "tax" && (
         <>
-          <Panel subtitle="CAD pooled adjusted cost base across supplied taxable accounts.">
+          <Panel>
             <form
               className="form-grid"
               onSubmit={form((d) =>
@@ -58,9 +58,7 @@ export function TaxTools() {
               </button>
             </form>
             <p className="muted">
-              USD trades require their transaction-date CAD exchange rate.
-              Registered accounts inform replacement checks. Unfinished 30-day
-              windows and missing records stay provisional.
+              Provisional until records and 30-day windows are complete.
             </p>
           </Panel>
           <details className="tool-advanced">

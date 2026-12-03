@@ -37,7 +37,7 @@ export function PortfolioTools() {
       )}
       {section === "portfolio-create" && (
         <>
-          <Panel subtitle="Start with a cash deposit, then import your transactions.">
+          <Panel>
             <form
               onSubmit={form((d) =>
                 api("portfolios", {
@@ -169,7 +169,7 @@ export function PortfolioTools() {
               </div>
             </div>
           )}
-          <Panel subtitle="Equal-weight risk research and allocation proposals from selected market history.">
+          <Panel>
             <form
               className="form-grid"
               onSubmit={form((d) =>

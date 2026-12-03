@@ -7,7 +7,7 @@ import { useSurfaceFocus } from "./use-surface-focus";
 import { useWorkspace } from "./workspace-provider";
 
 /**
- * Settings are a list of ruled sections. A new group of settings is one more
+ * Settings are a list of soft cards. A new group of settings is one more
  * `<section>` here, or its own surface in `lib/surfaces.ts`. The marmot's
  * proactive behaviour (how often, routines, quiet hours) is in
  * `companion-settings.tsx`.
@@ -28,14 +28,9 @@ export function SettingsSurface() {
   return (
     <div className="settings-surface">
       <header className="surface-head">
-        <p className="eyebrow">SETTINGS</p>
         <h1 ref={title} tabIndex={-1}>
-          How I work with you.
+          Settings
         </h1>
-        <p className="today-lead">
-          How often I reach out, my routines, watches, memory, appearance and
-          your account.
-        </p>
       </header>
 
       <ProactiveSettings />
@@ -43,10 +38,6 @@ export function SettingsSurface() {
       <section className="settings-block" aria-labelledby="settings-watches">
         <div className="settings-label">
           <h2 id="settings-watches">Market watches</h2>
-          <p>
-            Price moves I watch for. Alerts and the closing brief arrive on
-            Today.
-          </p>
         </div>
         <div className="settings-body">
           <FieldTools mode="Market watches" />
@@ -56,7 +47,6 @@ export function SettingsSurface() {
       <section className="settings-block" aria-labelledby="settings-memory">
         <div className="settings-label">
           <h2 id="settings-memory">Memory</h2>
-          <p>Preferences I keep and use in future research.</p>
         </div>
         <div className="settings-body">
           <FieldTools mode="Memory" />
@@ -66,7 +56,6 @@ export function SettingsSurface() {
       <section className="settings-block" aria-labelledby="settings-appearance">
         <div className="settings-label">
           <h2 id="settings-appearance">Appearance</h2>
-          <p>Saved to your account and to this device.</p>
         </div>
         <div className="settings-body">
           <fieldset className="segmented" disabled={savingTheme || busy}>
@@ -92,7 +81,6 @@ export function SettingsSurface() {
       <section className="settings-block" aria-labelledby="settings-account">
         <div className="settings-label">
           <h2 id="settings-account">Account</h2>
-          <p>Research account · Virtual orders only</p>
         </div>
         <div className="settings-body">
           <div className="account-line">
@@ -105,14 +93,14 @@ export function SettingsSurface() {
               disabled={busy}
               onClick={() => void refreshWorkspace()}
             >
-              Reload workspace data
+              Reload data
             </button>
             <button
               type="button"
               disabled={busy}
               onClick={() => void signOut()}
             >
-              Sign out of this device
+              Sign out
             </button>
           </div>
         </div>
@@ -121,7 +109,6 @@ export function SettingsSurface() {
       <section className="settings-block" aria-labelledby="settings-model">
         <div className="settings-label">
           <h2 id="settings-model">Local model</h2>
-          <p>Explains recorded results. The numbers come from Python.</p>
         </div>
         <div className="settings-body">
           <div className="model-line">
@@ -129,9 +116,7 @@ export function SettingsSurface() {
             <p>
               <strong>{online ? "Ready" : "Offline"}</strong>
               <small>
-                {online
-                  ? text(health.model)
-                  : "Calculations and recorded research still work."}
+                {online ? text(health.model) : "Calculations still work."}
               </small>
             </p>
           </div>

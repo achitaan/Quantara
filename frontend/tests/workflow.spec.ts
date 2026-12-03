@@ -121,15 +121,15 @@ test("import, analyze, simulate, paper trade, forecast, research and explain", a
     timeout: 30000,
   });
   await goTo(page, "Today");
-  const replies = page.locator(".message.assistant:not(.streaming-reply)");
+  const replies = page.locator("li.msg[data-role='assistant']");
   const priorReplyCount = await replies.count();
   await page
     .getByLabel("Message Quantara")
     .fill("Explain the recorded simulation and its limitations.");
   await page.getByRole("button", { name: "Send message" }).click();
   await expect(replies).toHaveCount(priorReplyCount + 1, { timeout: 30000 });
-  // The activity feed lists the newest entry first.
-  await expect(replies.first()).toContainText("calculations run independently");
+  // The thread lists the newest message last.
+  await expect(replies.last()).toContainText("calculations run independently");
   expect(errors).toEqual([]);
 });
 
@@ -195,9 +195,7 @@ test("mobile navigation and safe text rendering", async ({ page }) => {
   expect(bar!.y + bar!.height).toBeGreaterThan(844 - 4);
   expect(bar!.y).toBeGreaterThan(844 / 2);
   await goTo(page, "Tools");
-  await expect(
-    page.getByRole("heading", { name: "Everything I can do for you." }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Tools" })).toBeVisible();
   await expect(nav.getByRole("link", { name: "Tools" })).toHaveAttribute(
     "aria-current",
     "page",

@@ -89,9 +89,6 @@ test.describe("reasoning trail: finished entries", () => {
       /Researcher\s*Searched the documents for drawdown/,
       /Reviewer\s*Checked 2 claims against the evidence/,
     ]);
-    await expect(
-      trail.getByText("Recorded by the app as the work ran."),
-    ).toBeVisible();
     const tool = trail.locator(".trail-list li");
     await expect(tool).toContainText("Run backtest summary");
     await expect(tool).toContainText("strategy balanced · window test");
@@ -152,7 +149,7 @@ test.describe("reasoning trail: finished entries", () => {
     // The label says whose words these are, and the recorded steps are
     // not passed off as thoughts.
     await expect(
-      withReasoning.getByText("Written by the model while it worked.", {
+      withReasoning.getByText("not checked against your records", {
         exact: false,
       }),
     ).toBeVisible();
@@ -187,7 +184,9 @@ test.describe("reasoning trail: finished entries", () => {
     await expect(reply.locator("#source-2-0")).toHaveJSProperty("open", true);
   });
 
-  test("a research result explains how it was produced", async ({ page }) => {
+  test("a research result is an attachment that shows how it was produced", async ({
+    page,
+  }) => {
     await mockTimeline(page, [
       entry(
         1,
@@ -220,22 +219,19 @@ test.describe("reasoning trail: finished entries", () => {
       }),
     );
     await openWorkspace(page);
+    // The result is a shared attachment under the marmot's message: what ran,
+    // and the recorded result that opens in place with the inputs it used.
     const card = page.locator("#entry-1");
-    const trail = card.locator("details.trail");
-    await expect(trail.locator("> summary")).toContainText(
-      "How this was produced",
-    );
-    await expect(trail.locator("> summary")).toContainText("recorded result");
-    await trail.locator("> summary").click();
-    await expect(trail.locator("h3")).toHaveText(["Recorded run"]);
-    await trail.getByText("Inspect recorded result").click();
-    const inputs = trail.locator(".evidence-inputs");
+    await expect(card.locator(".bubble-kind")).toHaveText("Research result");
+    const attachment = card.locator(".attach.result");
+    await expect(attachment.locator(".attach-title")).toHaveText("Backtest");
+    await attachment.getByText("Inspect recorded result").click();
+    const inputs = attachment.locator(".evidence-inputs");
     await expect(inputs).toContainText("Initial capital");
     await expect(inputs).toContainText("100000");
     await expect(inputs).toContainText("Benchmark");
     await expect(inputs).not.toContainText("nested");
   });
-
   test("an entry with nothing recorded has no trail to open", async ({
     page,
   }) => {
@@ -282,13 +278,25 @@ test.describe("reasoning trail: a reply in progress", () => {
     await openWorkspace(page);
     const live = page.locator(".streaming-reply");
     await expect(live).toBeVisible();
-    // It sits directly under the question it answers.
-    await expect(
-      page
-        .locator(".exchange")
-        .filter({ has: page.locator("#entry-1") })
-        .locator(".streaming-reply"),
-    ).toBeVisible();
+    // The marmot is "typing": three dots in its bubble, after your question.
+    await expect(live.locator(".bubble.typing .typing-dots i")).toHaveCount(3);
+    await expect(live.locator(".msg-avatar")).toBeVisible();
+    expect(
+      await page.evaluate(() => {
+        const q = document.getElementById("entry-1")!;
+        const r = document.querySelector(".streaming-reply")!;
+        return Boolean(
+          q.compareDocumentPosition(r) & Node.DOCUMENT_POSITION_FOLLOWING,
+        );
+      }),
+    ).toBe(true);
+    // The live steps are one touch away, from the line beneath the dots.
+    const summary = live.locator("details.trail > summary");
+    await expect(summary).toContainText("Writing the reply");
+    // Two recorded steps and the one in progress.
+    await expect(summary).toContainText("3 steps");
+    await expect(live.locator("progress")).toBeHidden();
+    await summary.click();
     const steps = live
       .getByRole("list", { name: "Steps so far" })
       .getByRole("listitem");
@@ -309,7 +317,7 @@ test.describe("reasoning trail: a reply in progress", () => {
     await expect(
       live.getByRole("heading", { name: /Model reasoning/ }),
     ).toHaveCount(0);
-    // The marmot is at work, and says so.
+    // The marmot is at work, and says so in words as well.
     await expect(page.locator(".mascot-card")).toHaveAttribute(
       "data-reason",
       "research",
@@ -333,6 +341,7 @@ test.describe("reasoning trail: a reply in progress", () => {
     await mockRunningJob(page, job);
     await openWorkspace(page);
     const live = page.locator(".streaming-reply");
+    await live.locator("details.trail > summary").click();
     await expect(
       live.getByRole("heading", { name: "Model reasoning so far" }),
     ).toBeVisible();
@@ -369,7 +378,8 @@ test.describe("reasoning trail: a reply in progress", () => {
       r.fulfill({ json: { ...failed, status: "running", error: null } }),
     );
     await openWorkspace(page);
-    const notice = page.locator(".exchange .notice");
+    // It sits right under the message that was not answered.
+    const notice = page.locator("#entry-1 .msg-status");
     await expect(notice).toContainText("The local model is not running.");
     await notice.getByRole("button", { name: "Retry" }).click();
     await retried;
@@ -402,8 +412,8 @@ test.describe("safe rendering", () => {
     ]);
     await openWorkspace(page);
     const reply = page.locator("#entry-2");
-    await expect(reply.locator(".card-body")).toContainText("Safe bold");
-    await expect(reply.locator(".card-body strong")).toHaveText("bold");
+    await expect(reply.locator(".bubble-body")).toContainText("Safe bold");
+    await expect(reply.locator(".bubble-body strong")).toHaveText("bold");
     await reply.locator("details.trail > summary").click();
     await expect(reply.locator(".reasoning-text")).toContainText("<img src=x");
     await expect(reply.locator(".reasoning-text")).toContainText(
@@ -414,7 +424,7 @@ test.describe("safe rendering", () => {
     );
     await expect(
       reply.locator(
-        ".card-body img, .card-body script, .reasoning-text img, .trail-steps img, .trail-steps b",
+        ".bubble-body img, .bubble-body script, .reasoning-text img, .trail-steps img, .trail-steps b",
       ),
     ).toHaveCount(0);
     await expect(page.locator("a[href^='javascript:' i]")).toHaveCount(0);
@@ -498,13 +508,33 @@ test.describe("phone layout", () => {
       expect(Math.min(send.width, send.height)).toBeGreaterThanOrEqual(44);
       await expect(page.getByLabel("Message Quantara")).toBeInViewport();
     }
-    // The marmot beside the Today heading never covers it.
+    // The thread reads like a messaging app: yours on the right, the marmot's
+    // on the left beside its avatar, nothing wider than the screen.
     await goTo(page, "Today");
-    const stage = (await page.locator(".today-stage").boundingBox())!;
-    for (const selector of [".today-hero h1", ".today-lead"]) {
-      const text = (await page.locator(selector).boundingBox())!;
-      expect(text.x + text.width, selector).toBeLessThanOrEqual(stage.x + 1);
-    }
+    const thread = (await page.locator(".thread-scroll").boundingBox())!;
+    const mine = (await page
+      .locator(".msg.you .bubble")
+      .first()
+      .boundingBox())!;
+    const theirs = (await page
+      .locator(".msg.marmot .bubble")
+      .first()
+      .boundingBox())!;
+    const avatar = (await page
+      .locator(".msg.marmot .marmot-avatar")
+      .first()
+      .boundingBox())!;
+    expect(mine.x + mine.width, "yours sit at the right edge").toBeGreaterThan(
+      390 - 24,
+    );
+    expect(mine.x).toBeGreaterThan(theirs.x);
+    expect(
+      theirs.x,
+      "the marmot's start beside the avatar",
+    ).toBeGreaterThanOrEqual(avatar.x + avatar.width);
+    expect(avatar.x).toBeLessThan(24);
+    for (const b of [mine, theirs])
+      expect(b.width).toBeLessThanOrEqual(thread.width * 0.9);
     // Its status words are still there in the top bar.
     await expect(page.locator(".mascot-status")).toBeVisible();
     // The account menu opens fully on screen.
@@ -583,25 +613,22 @@ for (const theme of ["light", "dark"] as const) {
         return getComputedStyle(document.body).backgroundColor;
       };
       const selectors: Record<string, string> = {
-        "hero heading": ".today-hero h1",
-        "hero lead": ".today-lead",
+        greeting: ".hello h1",
+        "greeting line": ".hello-lead",
         "nav link": ".rail-nav a:not([aria-current])",
         "current nav link": ".rail-nav a[aria-current='page']",
         "marmot status": ".mascot-status",
-        "briefing heading": ".briefing h2",
-        "quiet note": ".quiet-note",
-        suggestion: ".suggestion-list strong",
-        "suggestion reason": ".suggestion-list small",
-        "card label": ".card-kind",
-        "card text": ".card-body",
-        "card time": ".card-head time",
+        "their text": ".msg.marmot .bubble-body",
+        "their caption": ".msg.marmot .bubble-kind",
+        "your text": ".msg.you .bubble-body",
+        "your bubble": ".msg.you .bubble",
+        "day and time": ".stamp",
+        "new marker": ".new-marker span",
         "trail summary": ".trail > summary small",
-        "stale watch": ".status-list li[data-stale] small",
-        "arrival kind": ".arrival-list .kind",
+        chip: ".chip",
         "model status": ".rail-foot .model-status small",
         "account name": ".account-name strong",
-        "ask text": ".ask-form textarea",
-        "ask button": ".ask-controls > button",
+        "composer text": ".composer textarea",
         badge: ".nav-badge",
       };
       return Object.entries(selectors).flatMap(([name, selector]) => {
@@ -610,7 +637,7 @@ for (const theme of ["light", "dark"] as const) {
         return [{ name, fg: getComputedStyle(el).color, bg: background(el) }];
       });
     });
-    expect(pairs.length).toBeGreaterThan(15);
+    expect(pairs.length).toBeGreaterThan(14);
     for (const p of pairs)
       expect(
         contrast(p.fg, p.bg),
@@ -630,7 +657,8 @@ test("the light theme is white with the pale tint kept for panels", async ({
       .first()
       .evaluate((el) => getComputedStyle(el).backgroundColor);
   expect(await colour(".app")).toBe("rgb(255, 255, 255)");
-  expect(await colour(".today-hero")).not.toBe("rgb(255, 255, 255)");
+  // Soft grey fills, not white, give panels and chips their shape.
+  expect(await colour(".msg.marmot .bubble")).not.toBe("rgb(255, 255, 255)");
   expect(await colour(".rail-nav")).not.toBe("rgb(255, 255, 255)");
 });
 

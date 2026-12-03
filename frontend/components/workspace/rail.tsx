@@ -4,6 +4,7 @@ import { Marmot } from "@/components/marmot";
 import { addressFor, surfaces, type Surface } from "@/lib/surfaces";
 import { text } from "@/lib/format";
 import { ThemeSwitch } from "./shared";
+import { MarmotMenu } from "./mascot-menu";
 import { useMascot } from "./mascot-context";
 import { useWorkspace } from "./workspace-provider";
 
@@ -37,21 +38,48 @@ const icons: Record<Surface, ReactNode> = {
   ),
 };
 
-/** The marmot and, in words, what it is doing. */
+/**
+ * The marmot and, in words, what it is doing. The figure is a button: touching
+ * it makes it react and opens a menu of what it can do right now, on any
+ * screen. The status words beside it stay the source of truth for screen
+ * readers, so the figure itself is decoration inside the button.
+ */
 function MascotCard() {
-  const { pose, status, reason } = useMascot();
+  const mascot = useMascot();
+  const { pose, status, reason, gaze, menu } = mascot;
+  const button = useRef<HTMLButtonElement>(null);
+  const open = menu.open && menu.anchor === "rail";
   return (
-    <div className="mascot-card" data-reason={reason}>
-      <div className="mascot-stage" aria-hidden="true">
-        <Marmot pose={pose} size="nav" />
-      </div>
+    <div
+      className="mascot-card"
+      data-reason={reason}
+      data-reactions={mascot.touches}
+      data-gaze={gaze}
+    >
+      <button
+        ref={button}
+        type="button"
+        className="mascot-stage"
+        aria-label="Quantara’s marmot. Open what I can do."
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? "marmot-menu-rail" : undefined}
+        onClick={() => mascot.toggleMenu("rail")}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowDown" && !open) {
+            event.preventDefault();
+            mascot.toggleMenu("rail");
+          }
+        }}
+      >
+        <Marmot pose={pose} size="nav" gaze={gaze} decorative />
+      </button>
       <div className="mascot-words">
-        <p className="eyebrow">QUANTARA</p>
         <p
           className="mascot-status"
           role="status"
           aria-live={
-            ["research", "presenting", "alert"].includes(reason)
+            ["research", "presenting", "alert", "acknowledged"].includes(reason)
               ? "polite"
               : "off"
           }
@@ -59,10 +87,12 @@ function MascotCard() {
           {status}
         </p>
       </div>
+      {open && (
+        <MarmotMenu anchor="rail" id="marmot-menu-rail" trigger={button} />
+      )}
     </div>
   );
 }
-
 function Account({ user }: { user: string }) {
   const {
     preferences,
@@ -106,7 +136,6 @@ function Account({ user }: { user: string }) {
       </summary>
       <div className="rail-account-panel">
         <strong>{user}</strong>
-        <small>Research account · Virtual orders only</small>
         <ThemeSwitch
           theme={preferences.theme}
           onChange={() => void toggleTheme()}
@@ -125,12 +154,8 @@ function Account({ user }: { user: string }) {
         <div className="model-status in-menu">
           <i className={ready ? "online" : ""} />
           <div>
-            <strong>Local intelligence</strong>
-            <small>
-              {ready
-                ? text(health.model)
-                : "Model offline · calculations ready"}
-            </small>
+            <strong>Local model</strong>
+            <small>{ready ? text(health.model) : "Offline"}</small>
           </div>
         </div>
       </div>
@@ -222,12 +247,8 @@ export function Rail({ user }: { user: string }) {
         <div className="model-status">
           <i className={ready ? "online" : ""} />
           <div>
-            <strong>Local intelligence</strong>
-            <small>
-              {ready
-                ? text(health.model)
-                : "Model offline · calculations ready"}
-            </small>
+            <strong>Local model</strong>
+            <small>{ready ? text(health.model) : "Offline"}</small>
           </div>
         </div>
         <Account user={user} />

@@ -109,11 +109,12 @@ test("Current uses the active portfolio currency and fractional holdings", async
   await expect(hero.getByRole("heading", { level: 1 })).toHaveText(
     "Core portfolio",
   );
+  // The soft look carries no texture behind the heading.
   expect(
     await hero.evaluate(
       (el) => getComputedStyle(el, "::before").backgroundImage,
     ),
-  ).toContain("/current-fabric.png");
+  ).toBe("none");
   // One navigation landmark with four entries replaces the two rows of tabs.
   const nav = page.getByRole("navigation", { name: "Workspace", exact: true });
   await expect(nav.getByRole("link")).toHaveCount(4);
@@ -163,7 +164,9 @@ test("Current uses the active portfolio currency and fractional holdings", async
   await expect(hero).toBeVisible();
   await expect(draft).toHaveValue("Compare my holdings.");
   await goTo(page, "Today");
-  await expect(page.getByRole("region", { name: "Briefing" })).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Conversation" }),
+  ).toBeVisible();
   await goTo(page, "Portfolio");
   await expect(hero).toBeVisible();
   await expect(draft).toHaveValue("Compare my holdings.");
@@ -310,7 +313,7 @@ test("successful sign out returns to login without refreshing protected data", a
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
   await expect(page.getByLabel("Password", { exact: true })).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "Make room for better questions." }),
+    page.getByRole("heading", { name: "Welcome back." }),
   ).toBeVisible();
   await expect(page.locator(".login-art")).toBeVisible();
   await expect(page.locator("main").getByRole("alert")).toHaveCount(0);

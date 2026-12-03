@@ -65,12 +65,7 @@ export function SeriesChart({
     observer.observe(plot);
     return () => observer.disconnect();
   }, [hasPoints]);
-  if (!all.length)
-    return (
-      <p className="empty">
-        No recorded data is available for {title.toLowerCase()}.
-      </p>
-    );
+  if (!all.length) return <p className="empty">Nothing to chart yet.</p>;
   const minX = all.reduce((a, p) => Math.min(a, xValue(p.x)), Infinity),
     maxX = all.reduce((a, p) => Math.max(a, xValue(p.x)), -Infinity);
   const minY = all.reduce((a, p) => Math.min(a, p.y), Infinity),

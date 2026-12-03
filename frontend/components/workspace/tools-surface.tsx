@@ -1,6 +1,5 @@
 "use client";
 import { useMemo, useState } from "react";
-import { MarmotPortrait } from "@/components/marmot-avatar";
 import { addressFor } from "@/lib/surfaces";
 import { suggestedTools, tools, type ToolId } from "@/lib/research-tools";
 import { useSurfaceFocus } from "./use-surface-focus";
@@ -85,14 +84,9 @@ export function ToolsSurface() {
     <div className="tools-surface">
       <section className="tools-hero" aria-labelledby="tools-title">
         <div className="tools-hero-copy">
-          <p className="eyebrow">TOOLS</p>
           <h1 id="tools-title" ref={title} tabIndex={-1}>
-            Everything I can do for you.
+            Tools
           </h1>
-          <p className="today-lead">
-            {tools.length} tools in {groups.length} groups. Open one here, or
-            press <kbd>/</kbd> in the ask bar from anywhere.
-          </p>
           <label className="tools-search">
             <span className="sr-only">Search the tools list</span>
             <svg
@@ -119,7 +113,6 @@ export function ToolsSurface() {
             />
           </label>
         </div>
-        <MarmotPortrait className="tools-portrait" />
       </section>
 
       <div className="tools-body">

@@ -27,15 +27,9 @@ export function CurrentHero({
   return (
     <section className="current-hero" aria-labelledby="current-title">
       <div className="current-hero-copy">
-        <p className="eyebrow">PORTFOLIO</p>
         <h1 id="current-title" ref={titleRef} tabIndex={-1}>
           {portfolio?.name || "Your portfolio"}
         </h1>
-        <p className="current-intro">
-          A more considered approach
-          <br />
-          to what’s next.
-        </p>
         {portfolios.length > 1 && (
           <label className="current-portfolio-selector">
             <span>Active portfolio</span>
@@ -51,40 +45,15 @@ export function CurrentHero({
             </select>
           </label>
         )}
-        <div className="current-cash" aria-live="polite" aria-atomic="true">
-          <p>
-            Recorded cash{" "}
-            <span
-              className="cash-info"
-              title="Cash recorded in the transaction ledger. Excludes holdings value."
-              aria-hidden="true"
-            >
-              i
-            </span>
-          </p>
-          <strong>
-            {cash}
-            {portfolio && <span> {portfolio.currency}</span>}
-          </strong>
-          <small>
-            {portfolio
-              ? "Excludes holdings value"
-              : "Create a portfolio to start your ledger"}
-          </small>
-        </div>
-      </div>
-      <div className="current-manifesto" aria-hidden="true">
-        <p>
-          DISCIPLINE
-          <br />
-          CLARITY
-          <br />A BRIGHTER TOMORROW
-        </p>
-        <span>—</span>
-        <blockquote>
-          Same currents.
-          <br />A calmer you.
-        </blockquote>
+        {portfolio && (
+          <div className="current-cash" aria-live="polite" aria-atomic="true">
+            <p>Recorded cash</p>
+            <strong>
+              {cash} <span>{portfolio.currency}</span>
+            </strong>
+            <small>Excludes holdings value</small>
+          </div>
+        )}
       </div>
     </section>
   );
@@ -148,7 +117,6 @@ export function RecordedHoldings({ portfolio }: { portfolio: Portfolio }) {
                 </span>
               </button>
             </th>
-            <th scope="col">Record</th>
           </tr>
         </thead>
         <tbody>
@@ -158,10 +126,7 @@ export function RecordedHoldings({ portfolio }: { portfolio: Portfolio }) {
                 <span className="current-asset-mark" aria-hidden="true">
                   {symbol.slice(0, 2)}
                 </span>
-                <span>
-                  {symbol}
-                  <small>Recorded holding</small>
-                </span>
+                <span>{symbol}</span>
               </th>
               <td>
                 {new Intl.NumberFormat("en-CA", {
@@ -169,7 +134,6 @@ export function RecordedHoldings({ portfolio }: { portfolio: Portfolio }) {
                   minimumFractionDigits: 2,
                 }).format(quantity)}
               </td>
-              <td>Transaction ledger</td>
             </tr>
           ))}
         </tbody>

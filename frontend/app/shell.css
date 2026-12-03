@@ -1,7 +1,7 @@
-/* Shell: the left rail, the phone bars, the ask bar and the arrival notice. */
+/* Shell: the sidebar, the phone bars, the message box and the arrival notice. */
 :root {
   --gutter: clamp(20px, 3.35vw, 56px);
-  --rail: 288px;
+  --rail: 264px;
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 
@@ -16,13 +16,14 @@
 .rail-nav,
 .rail-foot {
   grid-column: 1;
-  background: var(--tint);
-  border-right: 1px solid var(--line);
+  background: var(--rail-bg);
   min-width: 0;
 }
 .rail-head {
   grid-row: 1;
-  padding: 26px 20px 18px;
+  position: relative;
+  padding: 26px 20px 12px;
+  z-index: 5;
 }
 .rail-nav {
   grid-row: 2;
@@ -31,10 +32,9 @@
 }
 .rail-foot {
   grid-row: 3;
-  padding: 14px 14px 16px;
-  border-top: 1px solid var(--line);
+  padding: 10px 12px 14px;
   display: grid;
-  gap: 12px;
+  gap: 8px;
 }
 .app-column {
   grid-column: 2;
@@ -55,38 +55,39 @@
   outline: none;
 }
 
-/* Brand and the marmot's status card. */
+/* Brand and the marmot. */
 .brand-mark {
   display: inline-block;
   color: var(--text);
-  font-size: 28px;
-  font-weight: 650;
-  letter-spacing: -0.06em;
+  font-family: var(--serif);
+  font-size: 26px;
   line-height: 1;
-  padding: 4px 0;
+  padding: 4px 4px 4px 8px;
 }
 .brand-mark:hover {
   text-decoration: none;
 }
 .mascot-card {
-  margin-top: 18px;
+  position: relative;
+  margin-top: 14px;
   display: grid;
-  grid-template-columns: 84px minmax(0, 1fr);
-  gap: 12px;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 10px;
   align-items: center;
-  padding: 10px 12px 10px 8px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 4px;
+  padding: 0 4px;
 }
 .mascot-stage {
-  width: 84px;
-  height: 84px;
+  width: 64px;
+  height: 64px;
+  padding: 0;
   border-radius: 50%;
   background: var(--selected);
   overflow: hidden;
   position: relative;
   transition: box-shadow 0.3s var(--ease);
+}
+.mascot-stage:hover {
+  background: var(--selected);
 }
 .mascot-stage .marmot-view.nav {
   width: 100%;
@@ -94,24 +95,23 @@
 }
 .mascot-card[data-reason="alert"] .mascot-stage,
 .mascot-card[data-reason="presenting"] .mascot-stage {
-  box-shadow: 0 0 0 2px var(--coral);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--coral) 55%, transparent);
 }
 .mascot-card[data-reason="research"] .mascot-stage {
-  box-shadow: 0 0 0 2px var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent);
 }
-.mascot-words .eyebrow {
-  margin: 0 0 4px;
-  font-size: 10px;
-  letter-spacing: 0.22em;
+.mascot-card .marmot-pop {
+  top: calc(100% + 10px);
+  left: 0;
 }
 .mascot-status {
-  font-size: 14px;
+  font-size: 13.5px;
   line-height: 1.35;
-  color: var(--text);
+  color: var(--muted);
   overflow-wrap: anywhere;
 }
 
-/* Navigation. */
+/* Navigation: a soft pill marks where you are. */
 .rail-nav ul {
   list-style: none;
   margin: 0;
@@ -124,13 +124,12 @@
   display: flex;
   align-items: center;
   gap: 14px;
-  min-height: 48px;
-  padding: 0 12px;
-  border-radius: 4px;
+  min-height: 46px;
+  padding: 0 16px;
+  border-radius: var(--r-pill);
   color: var(--muted);
-  font-size: 16px;
+  font-size: 15.5px;
   font-weight: 450;
-  letter-spacing: -0.01em;
 }
 .rail-nav a:hover {
   color: var(--text);
@@ -138,22 +137,14 @@
   text-decoration: none;
 }
 .rail-nav svg {
-  width: 21px;
-  height: 21px;
+  width: 20px;
+  height: 20px;
   flex: none;
 }
 .rail-nav a[aria-current="page"] {
   color: var(--text);
-  font-weight: 650;
-}
-.rail-nav a[aria-current="page"] svg {
-  color: var(--accent);
-}
-.rail-nav a[aria-current="page"] .nav-label {
-  text-decoration: underline;
-  text-decoration-color: var(--coral);
-  text-decoration-thickness: 2px;
-  text-underline-offset: 9px;
+  font-weight: 600;
+  background: var(--selected);
 }
 .nav-badge {
   margin-left: auto;
@@ -165,7 +156,7 @@
   border-radius: 11px;
   background: var(--badge-bg);
   color: var(--badge-text);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   line-height: 1;
 }
@@ -178,17 +169,18 @@
 }
 
 /* Account and model status. */
-.rail-foot .model-status {
+.model-status {
   background: transparent;
-  border: 0;
-  padding: 0 4px;
+}
+.rail-foot .model-status {
+  padding: 0 8px;
 }
 .rail-foot .model-status strong {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
 }
 .rail-foot .model-status small {
-  font-size: 12px;
+  font-size: 13px;
 }
 .model-status i {
   width: 8px;
@@ -212,7 +204,7 @@
   gap: 12px;
   min-height: 52px;
   padding: 4px 8px;
-  border-radius: 4px;
+  border-radius: var(--r-pill);
   cursor: pointer;
   list-style: none;
 }
@@ -223,8 +215,8 @@
   background: color-mix(in srgb, var(--selected) 60%, transparent);
 }
 .rail-account .avatar {
-  width: 40px;
-  height: 40px;
+  width: 38px;
+  height: 38px;
   background: var(--selected);
   color: var(--text);
   font-size: 13px;
@@ -243,7 +235,7 @@
   white-space: nowrap;
 }
 .account-name small {
-  font-size: 12px;
+  font-size: 13px;
 }
 .rail-account .chevron {
   margin-left: auto;
@@ -255,11 +247,10 @@
   left: 0;
   right: 0;
   bottom: calc(100% + 8px);
-  padding: 18px;
+  padding: 16px;
   background: var(--menu);
-  border: 1px solid var(--control-line);
-  border-radius: 4px;
-  box-shadow: 0 16px 40px -16px #07343d44;
+  border-radius: var(--r-card);
+  box-shadow: var(--shadow-float);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -272,20 +263,26 @@
   justify-content: flex-start;
 }
 .rail-account-panel small {
-  font-size: 12px;
+  font-size: 13px;
 }
 
-/* The ask bar. */
+/* The message box: soft and round, pinned to the bottom of the screen. */
 .ask-bar {
   flex: none;
   position: relative;
-  padding: 12px var(--gutter) max(14px, env(safe-area-inset-bottom));
+  padding: 6px var(--gutter) max(16px, env(safe-area-inset-bottom));
   background: var(--bg);
-  border-top: 1px solid var(--line);
+}
+.ask-bar.home {
+  padding: 0;
+  background: transparent;
 }
 .ask-inner {
   position: relative;
-  width: min(100%, 880px);
+  width: min(100%, 780px);
+  margin: 0 auto;
+  display: grid;
+  gap: 10px;
 }
 .ask-bar .action-picker {
   left: 0;
@@ -293,23 +290,32 @@
   bottom: calc(100% + 6px);
 }
 .ask-bar .error {
-  margin: 0 0 10px;
+  margin: 0;
 }
-.ask-form {
+.ask-bar.dock .chips {
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+.ask-bar.dock .chips::-webkit-scrollbar {
+  display: none;
+}
+.composer {
   background: var(--control);
-  border: 1px solid var(--control-line);
-  border-radius: 4px;
-  padding: 10px 12px 9px;
-  box-shadow: 0 14px 34px -24px #07343d66;
-  transition: border-color 0.15s;
+  border-radius: 26px;
+  box-shadow: var(--shadow-float);
+  padding: 14px 12px 10px 20px;
+  text-align: left;
+  transition: box-shadow 0.15s;
 }
-.ask-form:focus-within {
-  border-color: var(--accent);
+.composer:focus-within {
   box-shadow:
-    0 0 0 1px var(--accent),
-    0 14px 34px -24px #07343d66;
+    var(--shadow-float),
+    0 0 0 2px color-mix(in srgb, var(--accent) 50%, transparent);
 }
-.ask-form textarea {
+.composer textarea {
   display: block;
   width: 100%;
   resize: none;
@@ -317,68 +323,61 @@
   color: var(--text);
   border: 0;
   outline: 0;
-  padding: 4px 6px;
+  padding: 2px 0;
   font: inherit;
   font-size: 17px;
   line-height: 1.5;
-  min-height: 34px;
-  max-height: 6em;
+  min-height: 30px;
+  max-height: 8em;
   field-sizing: content;
 }
-.ask-form textarea::placeholder {
+.composer textarea::placeholder {
   color: var(--muted);
 }
-.ask-controls {
+.composer-row {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin-top: 4px;
+  gap: 4px;
+  margin-top: 6px;
 }
-.ask-controls > button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-width: 44px;
-  min-height: 44px;
-  padding: 6px 14px;
+.round {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 50%;
   background: transparent;
-  border: 1px solid var(--line);
-  border-radius: 4px;
+  color: var(--muted);
+}
+.round:hover {
+  background: var(--tint);
   color: var(--text);
-  font-size: 15px;
 }
-.ask-controls > button:hover {
-  background: var(--control-hover);
-}
-.ask-controls b {
-  font-size: 18px;
-  line-height: 1;
-  font-weight: 500;
-}
-.ask-controls svg {
-  width: 19px;
-  height: 19px;
+.round svg {
+  width: 21px;
+  height: 21px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.ask-controls .attach-btn {
-  border-color: transparent;
-}
-.ask-controls .send-btn {
+.round.send-btn {
+  width: 44px;
+  height: 44px;
   margin-left: auto;
   background: var(--primary-bg);
   color: var(--primary-text);
-  border-color: transparent;
 }
-.ask-controls .send-btn:hover:not(:disabled) {
+.round.send-btn:hover:not(:disabled) {
   background: var(--primary-hover);
+  color: var(--primary-text);
 }
-.ask-controls .send-btn:disabled {
-  opacity: 0.35;
+.round.send-btn:disabled {
+  background: var(--tint);
+  color: var(--muted);
+  opacity: 1;
 }
 
 /* Something new arrived while you were elsewhere. */
@@ -392,16 +391,14 @@
   position: absolute;
   right: var(--gutter);
   bottom: 8px;
-  max-width: min(460px, calc(100% - 2 * var(--gutter)));
+  max-width: min(440px, calc(100% - 2 * var(--gutter)));
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 8px 10px 12px;
-  background: var(--panel);
-  border: 1px solid var(--control-line);
-  border-left: 3px solid var(--coral);
-  border-radius: 4px;
-  box-shadow: 0 18px 40px -18px #07343d66;
+  padding: 10px 8px 10px 14px;
+  background: var(--menu);
+  border-radius: var(--r-card);
+  box-shadow: var(--shadow-float);
 }
 .arrival-notice p {
   min-width: 0;
@@ -409,9 +406,8 @@
   gap: 1px;
 }
 .arrival-notice strong {
-  font-size: 11px;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  font-size: 13px;
+  font-weight: 600;
   color: var(--accent);
 }
 .arrival-notice span {
@@ -422,11 +418,10 @@
 }
 .arrival-notice > button {
   min-height: 40px;
-  padding: 4px 12px;
+  padding: 4px 14px;
   flex: none;
 }
 .arrival-notice .notice-dismiss {
-  border: 0;
   background: transparent;
   color: var(--muted);
   font-size: 20px;
@@ -464,11 +459,6 @@
   transform: scale(1.75);
   transform-origin: 50% 6%;
 }
-.marmot-portrait {
-  display: block;
-  width: min(100%, 220px);
-  height: auto;
-}
 @media (prefers-reduced-motion: no-preference) {
   .marmot-avatar.is-working img {
     animation: avatar-bob 2.4s ease-in-out infinite;
@@ -489,7 +479,7 @@
   }
 }
 
-/* Phone: a slim top bar, then content, the ask bar and tabs underneath. */
+/* Phone: a slim top bar, the conversation, the message box and tabs underneath. */
 @media (max-width: 760px) {
   .app {
     grid-template-columns: minmax(0, 1fr) auto;
@@ -501,7 +491,6 @@
   }
   .rail-head,
   .rail-foot {
-    border: 0;
     background: var(--bg);
     padding: 8px 0 6px;
   }
@@ -514,48 +503,45 @@
     min-width: 0;
   }
   .brand-mark {
-    font-size: 23px;
+    font-size: 22px;
     flex: none;
+    padding: 0;
   }
   .rail-foot {
     grid-area: foot;
     padding-right: 10px;
-    border: 0;
   }
   .app-column {
     grid-area: column;
   }
   .rail-nav {
     grid-area: nav;
-    padding: 0 6px env(safe-area-inset-bottom);
-    background: var(--bg);
-    border-right: 0;
-    border-top: 1px solid var(--line);
+    padding: 4px 8px calc(4px + env(safe-area-inset-bottom));
     overflow: visible;
   }
   .rail-nav ul {
     grid-auto-flow: column;
     grid-auto-columns: minmax(0, 1fr);
-    gap: 0;
+    gap: 4px;
   }
   .rail-nav a {
     flex-direction: column;
     justify-content: center;
     gap: 3px;
-    min-height: 58px;
+    min-height: 56px;
     padding: 6px 4px;
-    font-size: 12px;
-    border-radius: 0;
+    font-size: 13px;
+    border-radius: 20px;
   }
   .rail-nav a:hover {
     background: transparent;
   }
+  .rail-nav a[aria-current="page"]:hover {
+    background: var(--selected);
+  }
   .rail-nav svg {
     width: 22px;
     height: 22px;
-  }
-  .rail-nav a[aria-current="page"] .nav-label {
-    text-underline-offset: 6px;
   }
   .nav-badge {
     position: absolute;
@@ -565,7 +551,7 @@
     min-width: 18px;
     height: 18px;
     padding: 0 5px;
-    font-size: 11px;
+    font-size: 13px;
   }
   .nav-badge.pulse {
     min-width: 9px;
@@ -574,10 +560,10 @@
     padding: 0;
   }
   .mascot-card {
+    /* The menu opens against the top bar, so it can use the screen width. */
+    position: static;
     margin: 0;
     padding: 0;
-    border: 0;
-    background: transparent;
     grid-template-columns: 44px minmax(0, 1fr);
     gap: 10px;
     min-width: 0;
@@ -586,16 +572,17 @@
     width: 44px;
     height: 44px;
   }
-  .mascot-words .eyebrow {
-    display: none;
-  }
   .mascot-status {
-    font-size: 12.5px;
+    font-size: 13px;
     line-height: 1.3;
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
+  }
+  .mascot-card .marmot-pop {
+    top: calc(100% - 2px);
+    left: 12px;
   }
   .rail-foot .model-status {
     display: none;
@@ -619,50 +606,55 @@
     width: min(290px, calc(100vw - 24px));
   }
   .ask-bar {
-    padding-top: 8px;
-    padding-bottom: 8px;
+    padding: 4px 12px max(10px, env(safe-area-inset-bottom));
   }
-  .ask-form {
-    padding: 8px 8px 6px;
+  .ask-inner {
+    gap: 8px;
   }
-  .ask-form textarea {
+  .composer {
+    padding: 10px 8px 6px 16px;
+    border-radius: 24px;
+  }
+  .composer textarea {
     font-size: 16px;
   }
-  .ask-controls {
-    gap: 4px;
-  }
-  .ask-controls > button {
-    padding: 4px 10px;
-    font-size: 14px;
+  .round {
+    width: 44px;
+    height: 44px;
   }
   .arrival-notice {
     left: 12px;
     right: 12px;
     max-width: none;
   }
+  .ask-bar .field-scope label:not(:has(input[type="checkbox"])) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+  }
+  .ask-bar .field-scope select {
+    max-width: 100%;
+  }
 }
 @media (max-height: 520px) and (max-width: 900px) {
-  /* Landscape phones: give the content the height. */
+  /* Landscape phones: give the conversation the height. */
   .mascot-status {
     -webkit-line-clamp: 1;
   }
-  .ask-controls {
+  .composer-row {
     margin-top: 0;
-  }
-  .ask-controls > button {
-    min-height: 38px;
   }
 }
 @media (max-width: 1100px) and (min-width: 761px) {
   :root {
-    --rail: 232px;
+    --rail: 224px;
   }
   .mascot-card {
-    grid-template-columns: 64px minmax(0, 1fr);
+    grid-template-columns: 52px minmax(0, 1fr);
   }
   .mascot-stage {
-    width: 64px;
-    height: 64px;
+    width: 52px;
+    height: 52px;
   }
   .mascot-status {
     font-size: 13px;
@@ -683,17 +675,5 @@
   overflow-wrap: anywhere;
 }
 .global-error .marmot-avatar {
-  background: color-mix(in srgb, var(--error-line) 45%, var(--panel));
-}
-
-@media (max-width: 760px) {
-  /* The research-context popover stacks its labels so the selects fit. */
-  .ask-bar .field-scope label:not(:has(input[type="checkbox"])) {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 4px;
-  }
-  .ask-bar .field-scope select {
-    max-width: 100%;
-  }
+  background: color-mix(in srgb, var(--error-text) 18%, var(--panel));
 }

@@ -53,6 +53,7 @@ export function useAgentState({
     [sending, setSending] = useState(false),
     [error, setError] = useState("");
   const [arrivedAt, setArrivedAt] = useState<number | null>(null),
+    [sentAt, setSentAt] = useState<number | null>(null),
     [notice, setNotice] = useState<Arrival | null>(null);
   const [watches, setWatches] = useState<BriefWatch[] | null>(null);
   // Counts messages sent, so Today can bring the reply being worked on into view.
@@ -130,6 +131,7 @@ export function useAgentState({
     setLoaded(false);
     setNotice(null);
     setArrivedAt(null);
+    setSentAt(null);
     setWatches(null);
     firstLoad.current = true;
     newest.current = 0;
@@ -199,6 +201,7 @@ export function useAgentState({
       }
       sendKey.current = { text: "", id: "" };
       onSent();
+      setSentAt(Date.now());
       setPendingReveal(true);
       await refresh();
       return true;
@@ -255,6 +258,7 @@ export function useAgentState({
     error,
     setError,
     arrivedAt,
+    sentAt,
     notice,
     pendingReveal,
     clearReveal,

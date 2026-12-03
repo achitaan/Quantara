@@ -11,6 +11,7 @@ import { SettingsSurface } from "./settings-surface";
 import { Today } from "./today";
 import { ToolsSurface } from "./tools-surface";
 import { ToolView } from "./tool-view";
+import { useHomeScreen } from "./use-briefing";
 import { useWorkspace } from "./workspace-provider";
 
 /** One component per surface in `lib/surfaces.ts`. */
@@ -28,6 +29,7 @@ function ToolsHome() {
 
 export function Shell({ user }: { user: string }) {
   const { surface, error, setError } = useWorkspace();
+  const home = useHomeScreen();
   return (
     <MascotProvider>
       <div className={"app surface-" + surface}>
@@ -56,7 +58,7 @@ export function Shell({ user }: { user: string }) {
             {views[surface]()}
           </main>
           <ArrivalNotice />
-          <AskBar />
+          {!home && <AskBar />}
         </div>
       </div>
     </MascotProvider>

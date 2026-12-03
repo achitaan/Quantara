@@ -52,15 +52,11 @@ test.describe("sidebar and addresses", () => {
 
     await link("Tools").click();
     await expect(page).toHaveURL(/#tools$/);
-    await expect(
-      page.getByRole("heading", { name: "Everything I can do for you." }),
-    ).toBeFocused();
+    await expect(page.getByRole("heading", { name: "Tools" })).toBeFocused();
 
     await link("Settings").click();
     await expect(page).toHaveURL(/#settings$/);
-    await expect(
-      page.getByRole("heading", { name: "How I work with you." }),
-    ).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
 
     // The back button walks back through every screen.
     await page.goBack();
@@ -86,13 +82,15 @@ test.describe("sidebar and addresses", () => {
     ).toHaveAttribute("aria-current", "page");
     // A link from another page only changes the hash; the app follows it.
     await page.evaluate(() => (window.location.hash = "#settings"));
-    await expect(
-      page.getByRole("heading", { name: "How I work with you." }),
-    ).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
     await page.evaluate(() => (window.location.hash = "#nowhere"));
-    await expect(page.getByRole("region", { name: "Briefing" })).toBeVisible();
+    await expect(
+      page.getByRole("region", { name: "Conversation" }),
+    ).toBeVisible();
     await page.reload();
-    await expect(page.getByRole("region", { name: "Briefing" })).toBeVisible();
+    await expect(
+      page.getByRole("region", { name: "Conversation" }),
+    ).toBeVisible();
   });
 
   test("keyboard users can skip the navigation and reach every entry", async ({
@@ -119,7 +117,14 @@ test.describe("sidebar and addresses", () => {
   });
 });
 
-test.describe("Today briefing", () => {
+const chips = (page: import("@playwright/test").Page) =>
+  page.getByRole("list", { name: "Suggestions" });
+const openMarmotMenu = async (page: import("@playwright/test").Page) => {
+  await page.getByRole("button", { name: /Quantara.s marmot/ }).click();
+  return page.getByRole("menu", { name: "What I can do" });
+};
+
+test.describe("Today greeting and what arrived", () => {
   test("says plainly that nothing is new when nothing is", async ({ page }) => {
     await mockTimeline(page, settledTimeline());
     await mockWatches(page, []);
@@ -127,10 +132,7 @@ test.describe("Today briefing", () => {
     await expect(
       page.getByRole("heading", { level: 1, name: "All quiet." }),
     ).toBeVisible();
-    await expect(
-      page.getByText("Nothing new since you were last here."),
-    ).toBeVisible();
-    await expect(page.locator(".arrival-list")).toHaveCount(0);
+    await expect(page.locator(".new-marker")).toHaveCount(0);
     await expect(
       navigation(page).getByRole("link", { name: "Today", exact: true }),
     ).toBeVisible();
@@ -138,13 +140,13 @@ test.describe("Today briefing", () => {
       "data-reason",
       "alert",
     );
-    // The earlier exchange is still in the activity feed.
+    // The earlier exchange is still in the thread.
     await expect(page.locator("#entry-2")).toContainText(
       "Your recorded cash is 100.",
     );
   });
 
-  test("lists what arrived, counts it, and remembers it was seen", async ({
+  test("marks what arrived in the thread, counts it, and remembers it was seen", async ({
     page,
   }) => {
     const timeline = await mockTimeline(page, [
@@ -165,7 +167,7 @@ test.describe("Today briefing", () => {
         "b4",
         20,
       ),
-      // Finished research is in the feed, not an unprompted arrival.
+      // Finished research is in the thread, not an unprompted arrival.
       entry(
         5,
         "action",
@@ -188,17 +190,25 @@ test.describe("Today briefing", () => {
     await expect(
       page.getByRole("heading", {
         level: 1,
-        name: "3 updates since you were last here.",
+        name: "3 new updates.",
       }),
     ).toBeVisible();
-    await expect(page.getByText("1 price alert, 2 briefs")).toBeVisible();
-    const arrivals = page.locator(".arrival-list button");
-    await expect(arrivals).toHaveCount(3);
-    await expect(arrivals.nth(0)).toContainText("Morning brief");
-    await expect(arrivals.nth(1)).toContainText("Closing brief");
-    await expect(arrivals.nth(2)).toContainText("Price alert");
-    await expect(arrivals.nth(2)).toContainText(
-      "AMD fell 3.4% from the previous close.",
+    // One quiet marker sits before the first message that came in.
+    const marker = page.locator(".new-marker");
+    await expect(marker).toHaveCount(1);
+    await expect(marker).toHaveText("3 new");
+    await expect(
+      page.locator(".new-marker + #entry-3, .new-marker + .msg"),
+    ).toHaveCount(1);
+    // Each arrival is the marmot's own message, captioned by its kind.
+    await expect(page.locator("#entry-3 .bubble-kind")).toHaveText(
+      "Price alert",
+    );
+    await expect(page.locator("#entry-4 .bubble-kind")).toHaveText(
+      "Closing brief",
+    );
+    await expect(page.locator("#entry-6 .bubble-kind")).toHaveText(
+      "Morning brief",
     );
     // New activity is shown in words, in the sidebar badge and by the marmot.
     await expect(
@@ -208,22 +218,16 @@ test.describe("Today briefing", () => {
       "data-reason",
       "alert",
     );
-    await expect(page.locator(".mascot-status")).toHaveText(
-      "3 new updates for you",
-    );
-    // Each arrival jumps to its card.
-    await arrivals.nth(2).click();
-    await expect(page.locator("#entry-3")).toBeFocused();
-    await expect(page.locator("#entry-3")).toContainText("Price alert");
+    await expect(page.locator(".mascot-status")).toHaveText("New on Today");
     // After Today has been on screen for a few seconds the updates count as
-    // seen, but the list stays for the rest of the visit.
+    // seen, but the marker stays for the rest of the visit.
     await expect
       .poll(() => timeline.seenCalls, { timeout: 12000 })
       .toEqual([6]);
     await expect(
       navigation(page).getByRole("link", { name: "Today", exact: true }),
     ).toBeVisible();
-    await expect(arrivals).toHaveCount(3);
+    await expect(marker).toHaveCount(1);
     await page.reload();
     await expect(
       page.getByRole("heading", { level: 1, name: "All quiet." }),
@@ -251,25 +255,32 @@ test.describe("Today briefing", () => {
     await expect(
       page.getByRole("heading", {
         level: 1,
-        name: "1 update since you were last here.",
+        name: "1 new update.",
       }),
     ).toBeVisible();
-    await expect(page.locator(".arrival-list button")).toHaveCount(1);
+    await expect(page.locator(".new-marker")).toHaveText("1 new");
     // The recap counted as seen: the marker moves through what it covered.
     await expect.poll(() => timeline.seenCalls[0]).toBe(2);
   });
 
-  test("a first visit reads as a welcome, not a report", async ({ page }) => {
+  test("a first visit reads as a welcome, with the message box under the greeting", async ({
+    page,
+  }) => {
     await mockTimeline(page, []);
     await mockWatches(page, []);
     await openWorkspace(page);
     await expect(
       page.getByRole("heading", { level: 1, name: "What are we researching?" }),
     ).toBeVisible();
-    await expect(
-      page.getByText("Alerts, briefs and finished research will arrive here."),
-    ).toBeVisible();
-    await expect(page.getByText("Nothing here yet.")).toBeVisible();
+    // Nothing has been said yet, so the box sits in the middle with the chips
+    // beneath it, and there is only one message box on the screen.
+    await expect(page.locator(".ask-bar.home")).toHaveCount(1);
+    await expect(page.locator(".ask-bar.dock")).toHaveCount(0);
+    await expect(page.getByLabel("Message Quantara")).toHaveCount(1);
+    const box = (await page.locator(".composer").boundingBox())!;
+    const strip = (await chips(page).boundingBox())!;
+    expect(strip.y).toBeGreaterThan(box.y + box.height);
+    await expect(page.locator("ol.thread > li")).toHaveCount(0);
   });
 });
 
@@ -282,7 +293,7 @@ test.describe("suggestions", () => {
     await page.route("**/api/market", (r) => r.fulfill({ json: [] }));
     await mockWatches(page, []);
     await openWorkspace(page);
-    const list = page.locator(".suggestion-list");
+    const list = chips(page);
     await expect(list.getByRole("button")).toHaveCount(3);
     await expect(list.getByRole("button").nth(0)).toContainText(
       "Create your first portfolio",
@@ -293,6 +304,11 @@ test.describe("suggestions", () => {
     await expect(list.getByRole("button").nth(2)).toContainText(
       "Set a market watch",
     );
+    // The reason is kept for a tooltip, not printed as more words.
+    await expect(list.getByRole("button").nth(1)).toHaveAttribute(
+      "title",
+      /simulations/,
+    );
     await list.getByRole("button", { name: /Add market history/ }).click();
     await expect(page).toHaveURL(/#tools\/market-fetch$/);
     await expect(
@@ -301,7 +317,9 @@ test.describe("suggestions", () => {
     // Closing returns to where the tool was opened from.
     await page.getByRole("button", { name: "Close tool" }).click();
     await expect(page).toHaveURL(/#today$/);
-    await expect(page.getByRole("region", { name: "Briefing" })).toBeVisible();
+    await expect(
+      page.getByRole("region", { name: "Conversation" }),
+    ).toBeVisible();
   });
 
   test("a set-up account is not nagged", async ({ page }) => {
@@ -339,10 +357,15 @@ test.describe("suggestions", () => {
     );
     await openWorkspace(page);
     await expect(
-      page.getByText("Nothing needs doing. Ask me anything, or open a tool."),
+      page.getByRole("heading", { level: 1, name: "All quiet." }),
     ).toBeVisible();
-    await expect(page.locator(".suggestion-list")).toHaveCount(0);
-    await expect(page.getByText("AMD", { exact: false }).first()).toBeVisible();
+    await expect(chips(page)).toHaveCount(0);
+    // What it is watching is one touch away, as the marmot's own message.
+    const menu = await openMarmotMenu(page);
+    await menu.getByRole("menuitem", { name: /What are you watching/ }).click();
+    const note = page.locator("#watch-note");
+    await expect(note).toContainText("AMD");
+    await expect(note).toContainText("below 3%");
   });
 
   test("a stale price feed is flagged in words and can be checked in one tap", async ({
@@ -360,12 +383,12 @@ test.describe("suggestions", () => {
       },
     ]);
     await openWorkspace(page);
-    const watching = page
-      .locator(".status-list li")
-      .filter({ hasText: "NVDA" });
-    await expect(watching).toContainText("Price feed stale or unavailable");
-    await page
-      .locator(".suggestion-list")
+    const menu = await openMarmotMenu(page);
+    await menu.getByRole("menuitem", { name: /What are you watching/ }).click();
+    await expect(page.locator("#watch-note")).toContainText(
+      "Price feed stale or unavailable",
+    );
+    await chips(page)
       .getByRole("button", { name: /Check the NVDA price feed/ })
       .click();
     await expect(
@@ -407,12 +430,13 @@ test.describe("suggestions", () => {
       r.fulfill({ json: [failed] }),
     );
     await openWorkspace(page);
-    const list = page.locator(".suggestion-list");
+    const list = chips(page);
     await expect(list.getByRole("button").nth(0)).toContainText(
       "Retry backtest",
     );
-    await expect(list.getByRole("button").nth(0)).toContainText(
-      "Dataset is missing",
+    await expect(list.getByRole("button").nth(0)).toHaveAttribute(
+      "title",
+      /Dataset is missing/,
     );
 
     const retry = page.waitForRequest(
@@ -437,7 +461,6 @@ test.describe("suggestions", () => {
     expect((await sent).postDataJSON().message).toBe("Catch me up");
   });
 });
-
 test.describe("tools", () => {
   test("open from the Tools screen, the ask bar, the portfolio, a feed entry and an address", async ({
     page,
@@ -529,9 +552,7 @@ test.describe("tools", () => {
         page.getByRole("region", { name: tool.name, exact: true }),
       ).toBeVisible();
       await page.goBack();
-      await expect(
-        page.getByRole("heading", { name: "Everything I can do for you." }),
-      ).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Tools" })).toBeVisible();
     }
   });
 
@@ -694,9 +715,7 @@ test.describe("the marmot", () => {
     const timeline = await mockTimeline(page, settledTimeline());
     await mockWatches(page, []);
     await page.goto("/#tools");
-    await expect(
-      page.getByRole("heading", { name: "Everything I can do for you." }),
-    ).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Tools" })).toBeVisible();
     // Let the first load settle, then something arrives.
     await expect(page.locator(".arrival-notice")).toHaveCount(0);
     timeline.entries.push(
@@ -720,7 +739,7 @@ test.describe("the marmot", () => {
       /presenting|alert/,
     );
     await expect(page.locator(".mascot-status")).toHaveText(
-      /Something just came in|1 new update for you/,
+      /New reply|New on Today/,
     );
     // It stays an alert until you look, and the badge counts it.
     await expect(page.locator(".mascot-card")).toHaveAttribute(
@@ -744,9 +763,7 @@ test.describe("the marmot", () => {
   }) => {
     const timeline = await mockTimeline(page, settledTimeline());
     await page.goto("/#settings");
-    await expect(
-      page.getByRole("heading", { name: "How I work with you." }),
-    ).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
     timeline.entries.push(
       entry(3, "brief", "Closing brief: nothing to report.", {}, "b3", 0),
     );
@@ -765,10 +782,14 @@ test.describe("the marmot", () => {
     await mockTimeline(page, settledTimeline());
     await openWorkspace(page);
     await expect(page.locator(".marmot-view")).toHaveCount(2);
-    // The sidebar marmot is decoration beside its status words.
+    // The figures are decoration; the one button that names the marmot is
+    // what assistive technology meets.
     await expect(page.getByRole("img", { name: /alpine marmot/ })).toHaveCount(
-      1,
+      0,
     );
+    await expect(
+      page.getByRole("button", { name: /Quantara.s marmot/ }),
+    ).toHaveCount(1);
     for (const name of ["Portfolio", "Tools", "Settings"] as const) {
       await goTo(page, name);
       expect(await page.locator(".marmot-view").count()).toBeLessThanOrEqual(2);
@@ -787,6 +808,7 @@ test.describe("the marmot", () => {
     await mockRunningJob(page, job);
     await openWorkspace(page);
     await expect(page.locator(".streaming-reply")).toBeVisible();
+    await page.locator(".streaming-reply details.trail > summary").click();
     await expect(page.locator(".marmot-view").first()).toHaveAttribute(
       "data-renderer",
       "portrait",
@@ -804,7 +826,7 @@ test.describe("the marmot", () => {
     ).toBe("none");
     expect(
       await page
-        .locator(".today-hero-copy h1")
+        .locator(".hello h1")
         .evaluate((el) => getComputedStyle(el).animationName),
     ).toBe("none");
   });

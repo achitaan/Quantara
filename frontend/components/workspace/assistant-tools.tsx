@@ -20,7 +20,7 @@ export function AssistantTools() {
     <>
       {section === "documents" && (
         <>
-          <Panel subtitle="Give the assistant sources it can cite by page.">
+          <Panel>
             <label className="file">
               Import a research PDF
               <input

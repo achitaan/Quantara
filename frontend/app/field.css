@@ -3,11 +3,6 @@
   color: var(--muted);
   margin: 0;
 }
-.character-stage {
-  width: min(340px, 65vw);
-  height: clamp(140px, 29vh, 275px);
-  position: relative;
-}
 .marmot-view {
   position: relative;
   width: 100%;
@@ -33,38 +28,20 @@
   transform: scale(1.56);
   transform-origin: 50% 0;
 }
-.ground-shadow {
-  position: absolute;
-  width: 47%;
-  height: 8%;
-  bottom: 7%;
-  left: 26%;
-  border-radius: 50%;
-  background: #655538;
-  opacity: 0.17;
-  filter: blur(7px);
-}
-.thread-cap .marmot-view {
-  width: 56px;
-  height: 58px;
-  background: var(--selected);
-  border-radius: 50%;
-}
 .field-tools a {
   color: var(--accent);
   text-decoration: underline;
 }
 .action-title button,
 .picker-head button,
-.history-link,
 .field-item button {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   background: transparent;
-  border: 1px solid var(--line);
+  border: 0;
   color: var(--text);
-  border-radius: 4px;
+  border-radius: var(--r-pill);
   min-height: 38px;
   padding: 6px 13px;
   font: inherit;
@@ -76,11 +53,11 @@
   left: 24px;
   right: 24px;
   z-index: 3;
-  border: 1px solid var(--line);
-  border-radius: 4px;
+  border: 0;
+  border-radius: var(--r-card);
   background: var(--control);
   padding: 14px;
-  box-shadow: 0 5px 25px #101b1426;
+  box-shadow: var(--shadow-float);
   max-height: 50vh;
   overflow: auto;
 }
@@ -99,8 +76,8 @@
   margin-bottom: 15px;
 }
 .action-sheet {
-  border: 1px solid var(--line);
-  border-radius: 4px;
+  border: 0;
+  border-radius: var(--r-md);
   padding: 18px;
   margin: 12px 0;
 }
@@ -139,7 +116,6 @@
   align-items: center;
   gap: 8px;
   margin: 12px 0;
-  border-bottom: 1px solid var(--line);
   padding: 8px 0;
 }
 .field-item span {
@@ -157,11 +133,6 @@
 @media (max-width: 640px) {
   .action-sheet {
     padding: 12px;
-  }
-}
-@media (max-height: 640px) {
-  .character-stage {
-    height: 110px;
   }
 }
 
@@ -186,12 +157,12 @@
 .tool-picker {
   color: var(--text);
   background: var(--control);
-  border: 1px solid var(--line);
-  border-radius: 4px;
+  border: 0;
+  border-radius: var(--r-card);
   width: min(640px, calc(100% - 32px));
   max-height: calc(100dvh - 48px);
   padding: 0;
-  box-shadow: 0 12px 36px #07343d25;
+  box-shadow: var(--shadow-float);
   overflow: hidden;
 }
 .tool-picker[open] {
@@ -245,7 +216,7 @@
   flex: none;
   background: var(--bg);
   border: 1px solid var(--control-line);
-  border-radius: 4px;
+  border-radius: var(--r-md);
   margin: 10px 24px 18px;
   padding: 0 12px;
 }
@@ -279,12 +250,10 @@
   display: grid;
   grid-template-columns: 155px 1fr;
   min-height: 0;
-  border-top: 1px solid var(--line);
 }
 .tool-browser nav {
   background: var(--bg);
   padding: 12px 10px;
-  border-right: 1px solid var(--line);
   overflow: auto;
 }
 .tool-browser nav button {
@@ -295,7 +264,7 @@
   text-align: left;
   padding: 8px 10px;
   color: var(--muted);
-  border-radius: 4px;
+  border-radius: var(--r-md);
   font-size: 15px;
 }
 .tool-browser nav button[aria-pressed="true"] {
@@ -330,8 +299,7 @@
   text-align: left;
   background: transparent;
   border: 0;
-  border-bottom: 1px solid var(--line);
-  border-radius: 0;
+  border-radius: var(--r-md);
   padding: 11px 8px;
 }
 .tool-match strong,
@@ -368,13 +336,12 @@
 }
 .action-sheet {
   padding: clamp(16px, 3vw, 28px);
-  border-radius: 4px;
+  border-radius: var(--r-md);
   scroll-margin-top: 12px;
 }
 .action-title {
   margin-bottom: 20px;
   padding-bottom: 16px;
-  border-bottom: 1px solid var(--line);
 }
 .action-title p {
   font-size: 0.85rem;
@@ -424,7 +391,7 @@
   min-height: 44px;
   background: var(--bg);
   border: 1px solid var(--control-line);
-  border-radius: 4px;
+  border-radius: var(--r-md);
   padding: 8px 10px;
 }
 .action-sheet :is(button, summary) {
@@ -449,7 +416,6 @@
 }
 .tool-advanced {
   grid-column: 1 / -1;
-  border-block: 1px solid var(--line);
   margin: 0 0 16px;
 }
 .tool-advanced summary {
@@ -529,7 +495,6 @@
     color: var(--muted);
     font-size: 0.9rem;
     padding: 8px 18px;
-    border-bottom: 1px solid var(--line);
   }
   .tool-group-select select {
     flex: 1;
@@ -539,7 +504,7 @@
     font-size: 1rem;
     background: var(--bg);
     border: 1px solid var(--control-line);
-    border-radius: 4px;
+    border-radius: var(--r-md);
   }
   .tool-matches {
     height: min(360px, 44dvh);
@@ -578,7 +543,6 @@
   font-variant-numeric: tabular-nums;
 }
 .tool-browser nav button[aria-pressed="true"] {
-  box-shadow: inset 3px 0 var(--accent);
 }
 
 .action-sheet .form-grid {

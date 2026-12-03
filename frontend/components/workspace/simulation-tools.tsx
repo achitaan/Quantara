@@ -159,10 +159,7 @@ export function SimulationTools() {
       {((section === "backtest" && (backtestJob || simulationResult)) ||
         (section === "experiments" && lastTest)) && (
         <div ref={simulationResultsRef} style={{ scrollMarginTop: 120 }}>
-          <Panel
-            title="Simulation results"
-            subtitle="Historical replay results are saved automatically."
-          >
+          <Panel title="Simulation results">
             {active.some((j) => j.operation === "backtest") && (
               <p role="status">
                 Simulation running. Replaying historical bars…

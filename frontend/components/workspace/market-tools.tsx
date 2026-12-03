@@ -10,7 +10,7 @@ export function MarketTools() {
     <>
       {section === "watchlist" && (
         <>
-          <Panel subtitle="Saved symbols for your research workspace.">
+          <Panel>
             <form
               className="form-grid"
               onSubmit={form((d) =>
@@ -40,7 +40,7 @@ export function MarketTools() {
       )}
       {section === "market-library" && (
         <>
-          <Panel subtitle="Fixture labels and provider coverage travel with every result.">
+          <Panel>
             <Table
               data={datasets as unknown as Record<string, Json>[]}
               keys={[
@@ -122,7 +122,7 @@ export function MarketTools() {
       )}
       {section === "market-import" && (
         <>
-          <Panel subtitle="Raw, aligned OHLCV bars and explicit corporate actions.">
+          <Panel>
             <form
               onSubmit={form(async (d) => {
                 const file = d.get("file") as File;

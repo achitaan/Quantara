@@ -30,7 +30,7 @@ const defaults = {
       concentration_limit_percent: 35,
       report_changes: true,
     },
-    cash_flow: { enabled: true, days_ahead: 7, starting_balance: 0 },
+    cash_flow: { enabled: true, days_ahead: 7, starting_balance: null },
     weekly_review: { enabled: true, weekday: "friday", time: "17:00" },
     follow_up: { enabled: false, after_days: 2 },
   },
@@ -143,9 +143,9 @@ test.describe("proactive settings", () => {
   }) => {
     await open(page);
     await expect(page.locator(".level-picker").getByRole("radio")).toHaveCount(
-      4,
+      3,
     );
-    await expect(page.getByRole("radio", { name: /^Custom/ })).toBeDisabled();
+    await expect(page.getByRole("radio", { name: /^Custom/ })).toHaveCount(0);
     await expect(
       page.getByRole("radio", { name: "Brief", exact: true }),
     ).toBeChecked();
@@ -231,7 +231,7 @@ test.describe("proactive settings", () => {
     // Choosing a level again clears Custom.
     await page.getByRole("radio", { name: /^Balanced/ }).click();
     await expect(page.getByRole("radio", { name: /^Balanced/ })).toBeChecked();
-    await expect(page.getByRole("radio", { name: /^Custom/ })).toBeDisabled();
+    await expect(page.getByRole("radio", { name: /^Custom/ })).toHaveCount(0);
   });
 
   test("a routine's own settings are saved and kept", async ({ page }) => {
@@ -300,7 +300,7 @@ test.describe("proactive settings", () => {
     await page.getByLabel("Keep quiet hours").uncheck();
     await expect(page.getByLabel("Quiet from")).toBeDisabled();
     await expect(
-      page.getByText(/Price alerts are market events/),
+      page.getByText(/Price alerts don.t/),
     ).toBeVisible();
   });
 
@@ -485,7 +485,7 @@ test.describe("Run now", () => {
       /Posted\.|Nothing to report\.|Could not run\./,
       { timeout: 15000 },
     );
-    await expect(c.getByText("Has not run yet")).toHaveCount(0);
+    await expect(c.getByText("Not yet", { exact: true })).toHaveCount(0);
     await expect(c.locator(".routine-facts")).toContainText(
       /Posted|Nothing to report|Could not run/,
     );
@@ -530,7 +530,7 @@ test.describe("since you were last here, from the inbox", () => {
     ),
   ];
 
-  test("names routine posts after their routine, in the list and the feed", async ({
+  test("names routine posts after their routine, in the marker and the thread", async ({
     page,
   }) => {
     await mockTimeline(page, routineEntries());
@@ -539,17 +539,14 @@ test.describe("since you were last here, from the inbox", () => {
     await expect(
       page.getByRole("heading", {
         level: 1,
-        name: "4 updates since you were last here.",
+        name: "4 new updates.",
       }),
     ).toBeVisible();
-    const list = page.locator(".arrival-list button");
-    await expect(list).toHaveCount(4);
-    await expect(list.nth(0)).toContainText("Price alert");
-    await expect(list.nth(1)).toContainText("Follow-up");
-    await expect(list.nth(2)).toContainText("Portfolio check");
-    await expect(list.nth(3)).toContainText("Morning brief");
+    // One marker, in front of the first of the four.
+    await expect(page.locator(".new-marker")).toHaveText("4 new");
+    await expect(page.locator(".new-marker + #entry-3")).toHaveCount(1);
     // A routine's post is not mistaken for a price alert, or for a reply.
-    const kind = (id: number) => page.locator("#entry-" + id + " .card-kind");
+    const kind = (id: number) => page.locator("#entry-" + id + " .bubble-kind");
     await expect(kind(3)).toHaveText("Morning brief");
     await expect(kind(4)).toHaveText("Portfolio check");
     await expect(kind(5)).toHaveText("Follow-up");
@@ -576,9 +573,7 @@ test.describe("since you were last here, from the inbox", () => {
       "data-reason",
       "alert",
     );
-    await expect(page.locator(".mascot-status")).toHaveText(
-      "4 new updates for you",
-    );
+    await expect(page.locator(".mascot-status")).toHaveText("New on Today");
     // Today stays on screen: everything it listed is marked seen, newest first.
     await expect
       .poll(() => timeline.seenCalls, { timeout: 12000 })
@@ -590,8 +585,8 @@ test.describe("since you were last here, from the inbox", () => {
       "data-reason",
       "alert",
     );
-    // The list stays for the rest of the visit, and is gone on the next.
-    await expect(page.locator(".arrival-list button")).toHaveCount(4);
+    // The marker stays for the rest of the visit, and is gone on the next.
+    await expect(page.locator(".new-marker")).toHaveText("4 new");
     await page.reload();
     await expect(
       page.getByRole("heading", { level: 1, name: "All quiet." }),
@@ -632,13 +627,11 @@ test.describe("since you were last here, from the inbox", () => {
     await expect(
       page.getByRole("heading", {
         level: 1,
-        name: "9 updates since you were last here.",
+        name: "9 new updates.",
       }),
     ).toBeVisible();
-    await expect(page.locator(".arrival-list button")).toHaveCount(4);
-    await expect(
-      page.getByText("and 5 earlier in the activity below."),
-    ).toBeVisible();
+    // The inbox lists four, but the marker counts all nine.
+    await expect(page.locator(".new-marker")).toHaveText("9 new");
     await expect(
       navigation(page).getByRole("link", { name: /^Today\s*9\s*new/ }),
     ).toBeVisible();
@@ -665,7 +658,7 @@ test.describe("since you were last here, from the inbox", () => {
     await expect(
       page.getByRole("heading", {
         level: 1,
-        name: "1 update since you were last here.",
+        name: "1 new update.",
       }),
     ).toBeVisible();
     await expect.poll(() => timeline.seenCalls[0]).toBe(2);

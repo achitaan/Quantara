@@ -37,7 +37,7 @@ export function PaperTools() {
               </div>
             </div>
           )}
-          <Panel subtitle="Replay imported bars or poll arriving provider bars.">
+          <Panel>
             <form
               className="form-grid"
               onSubmit={form((d) =>

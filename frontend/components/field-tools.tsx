@@ -47,7 +47,6 @@ export function FieldTools({
       {error && <p role="alert">{error}</p>}
       {mode === "Memory" ? (
         <>
-          <p>Save a preference the marmot should use in future research.</p>
           {memories.map((m) => (
             <div className="field-item" key={m.id}>
               <span>
@@ -113,10 +112,6 @@ export function FieldTools({
         </>
       ) : (
         <>
-          <p>
-            Watch a move from the previous close. Alerts and the closing brief
-            arrive here.
-          </p>
           {watches.map((w) => (
             <div className="field-item" key={w.id}>
               <span>

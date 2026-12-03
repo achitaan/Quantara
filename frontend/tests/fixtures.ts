@@ -74,5 +74,7 @@ export async function goTo(
 
 export async function goToday(page: Page) {
   await goTo(page, "Today");
-  await expect(page.getByRole("region", { name: "Briefing" })).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Conversation" }),
+  ).toBeVisible();
 }

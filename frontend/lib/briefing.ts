@@ -231,7 +231,7 @@ export function buildBriefing(input: BriefInput): Briefing {
     add({
       id: "catch-up",
       title: "Catch me up",
-      reason: `${count} ${count === 1 ? "update" : "updates"} since you were last here, summarised with sources.`,
+      reason: `${count} new ${count === 1 ? "update" : "updates"}.`,
       action: { kind: "catch-up" },
     });
   if (stale)
@@ -246,54 +246,47 @@ export function buildBriefing(input: BriefInput): Briefing {
     add({
       id: "create-portfolio",
       title: "Create your first portfolio",
-      reason: "A ledger gives your research something real to work from.",
+      reason: "A ledger to work from.",
       action: { kind: "tool", tool: "portfolio-create" },
     });
   else if (input.holdings === 0)
     add({
       id: "import-holdings",
       title: "Import your holdings",
-      reason: "The active portfolio has no positions recorded yet.",
+      reason: "No positions recorded yet.",
       action: { kind: "tool", tool: "ledger" },
     });
   if (input.datasets === 0)
     add({
       id: "market-history",
       title: "Add market history",
-      reason: "Simulations and signals need saved price history.",
+      reason: "Needed for simulations.",
       action: { kind: "tool", tool: "market-fetch" },
     });
   if (input.watches && !watching.length)
     add({
       id: "first-watch",
       title: "Set a market watch",
-      reason: "I can post price alerts and a closing brief here.",
+      reason: "Price alerts and a closing brief.",
       action: { kind: "tool", tool: "watches" },
     });
 
   const first = input.loaded && input.entries.length === 0;
   let mode: Briefing["mode"] = "quiet";
   let headline = "All quiet.";
-  let lead = "Nothing new since you were last here.";
+  let lead = "";
   if (!input.loaded) {
     mode = "loading";
-    headline = "Checking what’s new…";
-    lead = "";
+    headline = "One moment…";
   } else if (first) {
     mode = "first-run";
     headline = "What are we researching?";
-    lead =
-      "I keep watch, run the numbers and report back here. Start with one of these, or ask me anything below.";
   } else if (count) {
     mode = "arrived";
-    headline = `${count} ${count === 1 ? "update" : "updates"} since you were last here.`;
-    lead = summarise(arrived);
-    if (count > arrived.length)
-      lead += `, and ${count - arrived.length} earlier`;
+    headline = `${count} new ${count === 1 ? "update" : "updates"}.`;
   } else if (working.length) {
     mode = "working";
     headline = "Working on it.";
-    lead = "Nothing new yet. I’ll post the result here when it finishes.";
   }
   if (mode === "quiet" || mode === "working") {
     const watchNote = watching.length
@@ -311,21 +304,4 @@ export function buildBriefing(input: BriefInput): Briefing {
     watching,
     suggestions: suggestions.slice(0, MAX_SUGGESTIONS),
   };
-}
-
-function summarise(arrived: BriefEntry[]) {
-  const totals = new Map<string, number>();
-  for (const e of arrived) {
-    const label = arrivalFor(e).kind;
-    totals.set(label, (totals.get(label) ?? 0) + 1);
-  }
-  const names: Record<string, [string, string]> = {
-    alert: ["price alert", "price alerts"],
-    brief: ["brief", "briefs"],
-    result: ["finished piece of research", "finished pieces of research"],
-    update: ["other update", "other updates"],
-  };
-  return [...totals]
-    .map(([kind, n]) => `${n} ${names[kind][n === 1 ? 0 : 1]}`)
-    .join(", ");
 }

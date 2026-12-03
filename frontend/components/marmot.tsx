@@ -10,6 +10,15 @@ import type {
   Quaternion,
   Vector3,
 } from "three";
+import {
+  easeGaze,
+  gazeAngles,
+  gazeDistance,
+  noGaze,
+  scaleGaze,
+  type Gaze,
+  type GazeTarget,
+} from "@/lib/gaze";
 
 export type Pose =
   | "Welcome"
@@ -18,7 +27,10 @@ export type Pose =
   | "Listening"
   | "Presenting"
   | "Alert"
-  | "Resting";
+  | "Resting"
+  | "Wave"
+  | "EarFlick"
+  | "Nod";
 export type MarmotSize = "stage" | "thread" | "nav";
 
 type Three = typeof import("three");
@@ -39,8 +51,26 @@ const PIXEL_CAP: Record<MarmotSize, number> = {
 // Nav shows head and shoulders: the head's extent plus this fraction of its
 // height below the chin.
 const SHOULDERS = 0.3;
-// Clips that play once and hold their last key instead of looping.
-const HOLD = new Set<string>(["Presenting", "Alert"]);
+// Clips that play once and hold their last key instead of looping. The three
+// reactions (Wave, EarFlick, Nod) end where they began, so holding is invisible.
+const HOLD = new Set<string>([
+  "Presenting",
+  "Alert",
+  "Wave",
+  "EarFlick",
+  "Nod",
+]);
+// Gestures and the arrival poses already move the head themselves, so the
+// head follows the gaze less strongly while they play.
+const GAZE_STRENGTH: Partial<Record<Pose, number>> = {
+  Presenting: 0.7,
+  Alert: 0.7,
+  Wave: 0.5,
+  EarFlick: 0.4,
+  Welcome: 0.8,
+};
+// The pointer counts as gone after this long without moving.
+const POINTER_IDLE_MS = 4000;
 // Used until the model has loaded and been measured (view-space units).
 const FALLBACK: Extent = { minX: -1.2, maxX: 1.2, minY: -1.65, maxY: 1.65 };
 const SAMPLES = 6;
@@ -158,23 +188,37 @@ export function Marmot({
   pose,
   small = false,
   size,
+  gaze = "none",
+  decorative = false,
 }: {
   pose: Pose;
   /** @deprecated Use `size="thread"`. Kept so existing callers keep working. */
   small?: boolean;
   size?: MarmotSize;
+  /**
+   * What the head follows. `pointer` follows the mouse on a screen that has
+   * one, `composer` looks at the message box, `none` leaves the head to the
+   * animation. Who decides is `lib/mascot-state.ts`.
+   */
+  gaze?: GazeTarget;
+  /** Hides the figure from assistive technology, when a button names it. */
+  decorative?: boolean;
 }) {
   const resolved: MarmotSize = size ?? (small ? "thread" : "stage");
   const host = useRef<HTMLDivElement>(null);
   const changePose = useRef<(p: Pose) => void>(() => {});
   const refit = useRef<() => void>(() => {});
   const poseRef = useRef(pose);
+  const gazeRef = useRef(gaze);
   const sizeRef = useRef(resolved);
   const [ready, setReady] = useState(false);
   useEffect(() => {
     poseRef.current = pose;
     changePose.current(pose);
   }, [pose]);
+  useEffect(() => {
+    gazeRef.current = gaze;
+  }, [gaze]);
   // Changing size re-frames the existing renderer; it never reloads the model.
   useEffect(() => {
     sizeRef.current = resolved;
@@ -231,11 +275,19 @@ export function Marmot({
       let frame = 0;
       let visible = true;
       let previous = 0;
+      // Something changed that the loop cannot see by itself (a new pose).
+      let dirty = true;
       let mixer: AnimationMixer | undefined;
+      let head: Object3D | undefined;
       let bounds: { full: Extent; crop: Extent | null } = {
         full: FALLBACK,
         crop: null,
       };
+      // Where the pointer last was; only a mouse or pen counts.
+      let pointer: { x: number; y: number; at: number } | null = null;
+      let gazeNow: Gaze = noGaze;
+      const turn = new T.Euler();
+      const offset = new T.Quaternion();
       const resize = () => {
         const width = container.clientWidth,
           height = container.clientHeight;
@@ -252,18 +304,66 @@ export function Marmot({
         // Resizing clears the canvas; redraw straight away.
         if (mixer) renderer.render(scene, camera);
       };
+      // Where the head should point right now, as angles on top of the clip.
+      const gazeTarget = (name: Pose): Gaze => {
+        const mode = gazeRef.current;
+        if (!head || mode === "none") return noGaze;
+        let at: { x: number; y: number } | null = null;
+        if (mode === "composer") {
+          const box = document
+            .getElementById("ask-input")
+            ?.getBoundingClientRect();
+          if (box)
+            at = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+        } else if (
+          pointer &&
+          performance.now() - pointer.at < POINTER_IDLE_MS
+        ) {
+          at = pointer;
+        }
+        if (!at) return noGaze;
+        const rect = container.getBoundingClientRect();
+        const from = {
+          x: rect.left + rect.width / 2,
+          y: rect.top + rect.height * 0.4,
+        };
+        return scaleGaze(gazeAngles(from, at), GAZE_STRENGTH[name] ?? 1);
+      };
+      let currentName: Pose = poseRef.current;
+      let current: import("three").AnimationAction | undefined;
       const animate = (time: number) => {
         if (disposed || ticket !== generation || !visible || document.hidden)
           return;
         frame = requestAnimationFrame(animate);
         if (time - previous < 33) return;
-        mixer?.update(Math.min((time - previous) / 1000, 0.08));
+        const dt = Math.min((time - previous) / 1000, 0.08);
         previous = time;
+        const wanted = gazeTarget(currentName);
+        const before = gazeNow;
+        gazeNow =
+          gazeDistance(gazeNow, wanted) < 0.002
+            ? wanted
+            : easeGaze(gazeNow, wanted, dt);
+        const turning = gazeDistance(before, gazeNow) > 0;
+        // A finished one-shot pose with a head that is not moving has nothing
+        // new to draw, so the frame is skipped.
+        const still =
+          !!current?.paused && current.getEffectiveWeight() >= 0.999;
+        if (still && !turning && !dirty) return;
+        dirty = false;
+        mixer?.update(dt);
+        // The clip writes the head's rotation every update, so the gaze is
+        // added afterwards and never accumulates.
+        if (head && gazeDistance(gazeNow, noGaze) > 0) {
+          turn.set(gazeNow.pitch, gazeNow.yaw, gazeNow.roll);
+          head.quaternion.multiply(offset.setFromEuler(turn));
+        }
         renderer.render(scene, camera);
       };
       function restart() {
         cancelAnimationFrame(frame);
         previous = performance.now();
+        dirty = true;
         frame = requestAnimationFrame(animate);
       }
       const observer = new IntersectionObserver(([entry]) => {
@@ -278,8 +378,17 @@ export function Marmot({
         setReady(false);
         cancelAnimationFrame(frame);
       };
+      const onMove = (e: PointerEvent) => {
+        if (e.pointerType === "touch") return;
+        pointer = { x: e.clientX, y: e.clientY, at: performance.now() };
+      };
+      const onLeave = () => {
+        pointer = null;
+      };
       canvas.addEventListener("webglcontextlost", lost);
       document.addEventListener("visibilitychange", restart);
+      window.addEventListener("pointermove", onMove, { passive: true });
+      document.documentElement.addEventListener("mouseleave", onLeave);
       container.appendChild(canvas);
       resize();
       function disposeModel(model: Object3D) {
@@ -299,6 +408,8 @@ export function Marmot({
         observed.disconnect();
         canvas.removeEventListener("webglcontextlost", lost);
         document.removeEventListener("visibilitychange", restart);
+        window.removeEventListener("pointermove", onMove);
+        document.documentElement.removeEventListener("mouseleave", onLeave);
         changePose.current = () => {};
         refit.current = () => {};
         mixer?.stopAllAction();
@@ -313,14 +424,16 @@ export function Marmot({
         return;
       }
       scene.add(gltf.scene);
+      head = gltf.scene.getObjectByName("Head") ?? undefined;
       // Frame the figure from its real extent over every clip, not by guesswork.
       bounds = measure(T, gltf.scene, camera, gltf.animations) ?? bounds;
       mixer = new T.AnimationMixer(gltf.scene);
-      let current: import("three").AnimationAction | undefined;
       changePose.current = (name) => {
         const clip = T.AnimationClip.findByName(gltf.animations, name);
         if (!clip || !mixer) return;
         const next = mixer.clipAction(clip);
+        currentName = name;
+        dirty = true;
         if (next === current) return;
         // Gestures play once and hold their last key; the rest loop.
         if (HOLD.has(name)) {
@@ -363,9 +476,14 @@ export function Marmot({
         (resolved === "thread" ? " small" : "") +
         (resolved === "nav" ? " nav" : "")
       }
-      role="img"
-      aria-label="Quantara’s alpine marmot in a teal field vest"
+      {...(decorative
+        ? { "aria-hidden": true }
+        : {
+            role: "img",
+            "aria-label": "Quantara’s alpine marmot in a teal field vest",
+          })}
       data-renderer={ready ? "3d" : "portrait"}
+      data-pose={pose}
     >
       {!ready && <img src="/marmot/portrait.webp" alt="" />}
     </div>

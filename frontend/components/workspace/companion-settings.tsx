@@ -12,6 +12,7 @@ import { api } from "@/lib/client";
 import {
   problemText,
   proactivityLevels,
+  routineBlurbs,
   routineLabels,
   statusWord,
   weekdays,
@@ -31,6 +32,7 @@ interface Param {
   min?: number;
   max?: number;
   step?: number | "any";
+  optional?: boolean;
   help?: string;
 }
 
@@ -44,7 +46,7 @@ const params: Partial<Record<RoutineId, Param[]>> = {
       min: 1,
       max: 100,
       step: "any",
-      help: "Tell me when one position grows past this share of the portfolio.",
+      help: "Alert above this share of the portfolio.",
     },
     {
       key: "report_changes",
@@ -63,10 +65,11 @@ const params: Partial<Record<RoutineId, Param[]>> = {
     },
     {
       key: "starting_balance",
-      label: "Starting balance",
+      label: "Opening balance",
       kind: "number",
       step: "any",
-      help: "The balance the shortfall check starts from.",
+      optional: true,
+      help: "Leave blank to skip shortfall checks.",
     },
   ],
   weekly_review: [
@@ -81,7 +84,6 @@ const params: Partial<Record<RoutineId, Param[]>> = {
       min: 1,
       max: 30,
       step: 1,
-      help: "How long something stays unresolved before I mention it.",
     },
   ],
 };
@@ -248,15 +250,10 @@ function when(value?: string | null) {
 function LevelSection({ model }: { model: Model }) {
   const { settings, pending } = model;
   const busy = pending !== null;
-  const current = proactivityLevels.find((l) => l.id === settings?.proactivity);
   return (
     <section className="settings-block" aria-labelledby="settings-level">
       <div className="settings-label">
         <h2 id="settings-level">How often I reach out</h2>
-        <p>
-          I write to you on Today by myself. Choose how much, and the routines
-          below follow.
-        </p>
       </div>
       <div className="settings-body">
         {!settings ? (
@@ -265,39 +262,39 @@ function LevelSection({ model }: { model: Model }) {
           <>
             <fieldset className="level-picker" disabled={busy}>
               <legend className="sr-only">Proactivity</legend>
-              {proactivityLevels.map((level) => (
-                <label
-                  key={level.id}
-                  data-disabled={
-                    level.id === "custom" && settings.proactivity !== "custom"
-                      ? true
-                      : undefined
-                  }
-                >
-                  <input
-                    type="radio"
-                    name="proactivity"
-                    value={level.id}
-                    checked={settings.proactivity === level.id}
-                    disabled={
+              {proactivityLevels
+                .filter(
+                  (l) => l.id !== "custom" || settings.proactivity === "custom",
+                )
+                .map((level) => (
+                  <label
+                    key={level.id}
+                    data-disabled={
                       level.id === "custom" && settings.proactivity !== "custom"
+                        ? true
+                        : undefined
                     }
-                    onChange={() =>
-                      void model.save("level", { proactivity: level.id })
-                    }
-                  />
-                  <span>
-                    <strong>{level.name}</strong>
-                    <small>{level.blurb}</small>
-                  </span>
-                </label>
-              ))}
+                  >
+                    <input
+                      type="radio"
+                      name="proactivity"
+                      value={level.id}
+                      checked={settings.proactivity === level.id}
+                      disabled={
+                        level.id === "custom" &&
+                        settings.proactivity !== "custom"
+                      }
+                      onChange={() =>
+                        void model.save("level", { proactivity: level.id })
+                      }
+                    />
+                    <span>
+                      <strong>{level.name}</strong>
+                      <small>{level.blurb}</small>
+                    </span>
+                  </label>
+                ))}
             </fieldset>
-            <p className="level-note">
-              {current?.id === "custom"
-                ? "You have chosen your own mix. Turn routines on or off below."
-                : "Picking a level switches the routines below on or off. Custom appears when you change one yourself."}
-            </p>
             <fieldset className="tone-picker" disabled={busy}>
               <legend className="settings-legend">Detail in my notes</legend>
               <div className="segmented">
@@ -387,12 +384,8 @@ function TimingSection({ model }: { model: Model }) {
   return (
     <section className="settings-block" aria-labelledby="settings-timing">
       <div className="settings-label">
-        <h2 id="settings-timing">Timing and quiet hours</h2>
-        <p>
-          When I may write, in your time zone. A routine that falls due in quiet
-          hours waits until they end. Price alerts are market events, so quiet
-          hours never delay them.
-        </p>
+        <h2 id="settings-timing">Quiet hours</h2>
+        <p>Routines wait until quiet hours end. Price alerts don’t.</p>
       </div>
       <div className="settings-body">
         {!settings ? (
@@ -405,7 +398,7 @@ function TimingSection({ model }: { model: Model }) {
                 label="Time zone"
                 help={
                   <>
-                    An IANA name such as America/Toronto.
+                    e.g. America/Toronto.
                     {device && device !== timezone && (
                       <>
                         {" "}
@@ -487,7 +480,7 @@ function TimingSection({ model }: { model: Model }) {
                   checked={weekdaysOnly}
                   onChange={(e) => setWeekdaysOnly(e.target.checked)}
                 />
-                <span>Weekdays only: no routines on Saturday or Sunday</span>
+                <span>Weekdays only</span>
               </label>
             </fieldset>
             <div className="button-row">
@@ -549,8 +542,17 @@ function RoutineCard({
     for (const f of fields) {
       const value = draft[f.key];
       if (f.kind === "number") {
-        const n = Number(value);
-        if (String(value).trim() === "" || !Number.isFinite(n)) {
+        const raw = String(value).trim();
+        if (raw === "") {
+          if (f.optional) {
+            patch[f.key] = null;
+            continue;
+          }
+          setFieldError(f.label + ": enter a number.");
+          return;
+        }
+        const n = Number(raw);
+        if (!Number.isFinite(n)) {
           setFieldError(f.label + ": enter a number.");
           return;
         }
@@ -604,7 +606,7 @@ function RoutineCard({
       <div className="routine-head">
         <div>
           <h3>{routine.title}</h3>
-          <p>{routine.description}</p>
+          <p>{routineBlurbs[routine.id] ?? routine.description}</p>
         </div>
         <label className="switch">
           <input
@@ -630,11 +632,7 @@ function RoutineCard({
         </div>
         <div>
           <dt>Next</dt>
-          <dd>
-            {routine.enabled
-              ? (next ?? "Only when there is something to say")
-              : "Off, so it will not run by itself"}
-          </dd>
+          <dd>{routine.enabled ? (next ?? "When needed") : "Off"}</dd>
         </div>
         <div>
           <dt>Last run</dt>
@@ -645,7 +643,7 @@ function RoutineCard({
                 {last.message && <small>{last.message}</small>}
               </>
             ) : (
-              "Has not run yet"
+              "Not yet"
             )}
           </dd>
         </div>
@@ -692,7 +690,7 @@ function RoutineCard({
                         min={f.min}
                         max={f.max}
                         step={f.step}
-                        required
+                        required={!f.optional}
                         value={String(draft[f.key] ?? "")}
                         onChange={(e) =>
                           setDraft({ ...draft, [f.key]: e.target.value })
@@ -738,7 +736,7 @@ function RoutineCard({
               )}
             </>
           ) : (
-            "Runs it once, right now, whatever the schedule."
+            ""
           )}
         </p>
       </div>
@@ -752,10 +750,6 @@ function RoutinesSection({ model }: { model: Model }) {
     <section className="settings-block" aria-labelledby="settings-routines">
       <div className="settings-label">
         <h2 id="settings-routines">Routines</h2>
-        <p>
-          Each one posts to Today only when it has something worth saying. The
-          numbers always come from your recorded data.
-        </p>
       </div>
       <div className="settings-body">
         {!settings || !routines ? (

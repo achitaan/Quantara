@@ -18,7 +18,7 @@ export function CashflowTools() {
     <>
       {section === "cash-import" && (
         <>
-          <Panel subtitle="Import income and spending in one currency.">
+          <Panel>
             <label className="file">
               Import cash transaction CSV
               <input
@@ -56,7 +56,7 @@ export function CashflowTools() {
       )}
       {section === "forecast" && (
         <>
-          <Panel subtitle="Evaluate a chronological holdout, then refit on recorded history.">
+          <Panel>
             <form
               onSubmit={form((d) =>
                 api("cashflow", {

@@ -209,8 +209,7 @@ export function Result({ value }: { value: unknown }) {
       )}
       {obj.provisional === true && (
         <p className="notice">
-          This tax result is provisional. Review incomplete records and
-          replacement windows.
+          Provisional: records or replacement windows are incomplete.
         </p>
       )}
       {obj.warning && <p className="notice">{text(obj.warning)}</p>}

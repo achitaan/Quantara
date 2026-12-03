@@ -34,7 +34,7 @@ export function ModelTools() {
               </div>
             </div>
           )}
-          <Panel subtitle="The environment shares the simulator's costs and accounting.">
+          <Panel>
             <form
               className="form-grid"
               onSubmit={form((d) =>
@@ -143,10 +143,7 @@ export function ModelTools() {
       {((section === "train" && (trainingJob || trainingResult)) ||
         (section === "models" && models.length > 0)) && (
         <div ref={trainingResultsRef} style={{ scrollMarginTop: 120 }}>
-          <Panel
-            title="Training and evaluation charts"
-            subtitle="Learning curves use training data; performance comparisons use untouched test history."
-          >
+          <Panel title="Training and evaluation charts">
             {trainingJob && (
               <>
                 <p role="status">

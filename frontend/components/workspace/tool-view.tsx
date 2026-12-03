@@ -29,8 +29,6 @@ export function ToolView() {
     <div className="tool-page">
       <nav className="crumbs" aria-label="Breadcrumb">
         <a href={addressFor("tools")}>Tools</a>
-        <span aria-hidden="true"> / </span>
-        <span>{tool.group}</span>
       </nav>
       <section
         className="action-sheet tool-sheet"
@@ -39,7 +37,6 @@ export function ToolView() {
       >
         <div className="action-title">
           <div>
-            <p>{tool.group}</p>
             <h1 id="active-tool-title" tabIndex={-1} ref={title}>
               {tool.name}
             </h1>

@@ -10,7 +10,7 @@ export function OpeningWorkspace() {
       <div className="brand">
         <span>Quantara</span>
       </div>
-      <p role="status">Opening your workspace…</p>
+      <p role="status">Opening…</p>
     </main>
   );
 }
@@ -25,21 +25,17 @@ export function SignIn() {
           onChange={() => void toggleTheme()}
         />
       </div>
+      <div className="login-art">
+        <div className="login-marmot">
+          <Marmot pose="Welcome" size="stage" gaze="pointer" />
+        </div>
+      </div>
       <div className="login-card">
         <div className="brand">
           <MarmotAvatar size="md" />
           <span>Quantara</span>
         </div>
-        <p className="eyebrow">LOCAL-FIRST RESEARCH</p>
-        <h1>
-          Make room for
-          <br />
-          better questions.
-        </h1>
-        <p>
-          Portfolios, strategy simulation and grounded AI in one research
-          workspace.
-        </p>
+        <h1>Welcome back.</h1>
         <form
           onSubmit={async (e) => {
             e.preventDefault();
@@ -58,22 +54,7 @@ export function SignIn() {
             {busy ? "Signing in…" : "Enter workspace →"}
           </button>
         </form>
-        <small>Use the credentials generated in your local .env file.</small>
-      </div>
-      <div className="login-art">
-        <span className="orbit one" />
-        <span className="orbit two" />
-        <span className="orbit three" />
-        <div className="login-marmot">
-          <Marmot pose="Welcome" size="stage" />
-        </div>
-        <div>
-          Ideas.
-          <br />
-          Evidence.
-          <br />
-          <em>Perspective.</em>
-        </div>
+        <small>Credentials are in your .env file.</small>
       </div>
     </main>
   );

@@ -1,19 +1,73 @@
 "use client";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ToolPicker } from "@/components/tool-picker";
 import { upload } from "@/lib/client";
+import type { SuggestionAction } from "@/lib/briefing";
 import type { ToolId } from "@/lib/research-tools";
+import { useBriefing, useSuggestionRunner } from "./use-briefing";
 import { useWorkspace } from "./workspace-provider";
 
+const chipIcons: Record<SuggestionAction["kind"], ReactNode> = {
+  tool: (
+    <>
+      <rect x="4.5" y="4.5" width="6" height="6" rx="1.6" />
+      <rect x="13.5" y="4.5" width="6" height="6" rx="1.6" />
+      <rect x="4.5" y="13.5" width="6" height="6" rx="1.6" />
+      <rect x="13.5" y="13.5" width="6" height="6" rx="1.6" />
+    </>
+  ),
+  "catch-up": (
+    <path d="M12 4v5m0 6v5M4 12h5m6 0h5M7 7l2.5 2.5m5 5L17 17M17 7l-2.5 2.5m-5 5L7 17" />
+  ),
+  retry: <path d="M19 12a7 7 0 1 1-2.1-5M19 4.5V8h-3.5" />,
+};
+
+/** A few suggestions from the account's real state, as pills. */
+function Chips() {
+  const briefing = useBriefing();
+  const run = useSuggestionRunner();
+  const list = briefing.suggestions.slice(0, 3);
+  if (!list.length) return null;
+  return (
+    <ul className="chips" aria-label="Suggestions">
+      {list.map((s) => (
+        <li key={s.id}>
+          <button
+            type="button"
+            className="chip"
+            title={s.reason}
+            onClick={() => run(s.action)}
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.7"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              {chipIcons[s.action.kind]}
+            </svg>
+            {s.title}
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /**
- * The ask bar: always available, on every screen. Asking a question is one
- * of several things you can do, so it sits at the bottom edge rather than
- * being the page. A message sent from another screen takes you to Today,
- * where the reply's steps appear as they happen.
+ * The message box, on every screen. On Today, before anything has been said,
+ * it sits under the greeting with the suggestions beneath it (`home`);
+ * otherwise it is pinned to the bottom, like a messaging app, with the
+ * suggestions just above. A message sent from another screen takes you to
+ * Today, where the reply appears as it is written.
  */
-export function AskBar() {
+export function AskBar({ variant = "dock" }: { variant?: "dock" | "home" }) {
   const {
     agent,
+    surface,
     openTool,
     portfolios,
     datasets,
@@ -29,6 +83,14 @@ export function AskBar() {
     file = useRef<HTMLInputElement>(null),
     trigger = useRef<HTMLElement | null>(null);
   const { draft, setDraft, sending, chat, error, setError } = agent;
+
+  // Moving from the centred box to the pinned one keeps you typing.
+  useEffect(() => {
+    if (variant === "dock" && agent.sentAt && Date.now() - agent.sentAt < 4000)
+      textarea.current?.focus();
+    // Only when this box has just appeared.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   function showPicker(from: HTMLElement) {
     trigger.current = from;
@@ -51,10 +113,12 @@ export function AskBar() {
     await agent.send();
     textarea.current?.focus();
   }
+  const chips = surface === "today" ? <Chips /> : null;
 
   return (
-    <div className="ask-bar">
+    <div className={"ask-bar " + variant}>
       <div className="ask-inner">
+        {variant === "dock" && chips}
         {scopeOpen && (
           <div className="action-picker field-scope">
             <div className="picker-head">
@@ -125,7 +189,7 @@ export function AskBar() {
           </div>
         )}
         <form
-          className="ask-form"
+          className="composer"
           onSubmit={(e) => {
             e.preventDefault();
             void submit();
@@ -155,20 +219,26 @@ export function AskBar() {
               }
             }}
           />
-          <div className="ask-controls">
+          <div className="composer-row">
             <button
               type="button"
+              className="round"
+              aria-label="Tools"
+              title="Tools"
               aria-expanded={toolsOpen}
               aria-haspopup="dialog"
               onClick={(e) => showPicker(e.currentTarget)}
             >
-              <b aria-hidden>＋</b> Tools
+              <svg viewBox="0 0 24 24" aria-hidden>
+                <path d="M12 5v14M5 12h14" />
+              </svg>
             </button>
             <button
               type="button"
-              className="attach-btn"
+              className="round"
               onClick={() => file.current?.click()}
               aria-label="Attach research PDF"
+              title="Attach research PDF"
             >
               <svg viewBox="0 0 24 24" aria-hidden>
                 <path d="m8 13 6-6a3 3 0 0 1 4 4l-8 8a5 5 0 1 1-7-7l9-9" />
@@ -176,13 +246,20 @@ export function AskBar() {
             </button>
             <button
               type="button"
+              className="round"
+              aria-label="Context"
+              title="Research context"
               aria-expanded={scopeOpen}
               onClick={() => {
                 showTools(false);
                 showScope((v) => !v);
               }}
             >
-              Context
+              <svg viewBox="0 0 24 24" aria-hidden>
+                <path d="M4 8h9M17 8h3M4 16h3M11 16h9" />
+                <circle cx="15" cy="8" r="2" />
+                <circle cx="9" cy="16" r="2" />
+              </svg>
             </button>
             <input
               hidden
@@ -200,7 +277,7 @@ export function AskBar() {
               }}
             />
             <button
-              className="send-btn"
+              className="round send-btn"
               aria-label="Send message"
               disabled={!draft.trim() || sending || !!chat}
             >
@@ -210,6 +287,7 @@ export function AskBar() {
             </button>
           </div>
         </form>
+        {variant === "home" && chips}
       </div>
     </div>
   );

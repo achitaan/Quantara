@@ -8,12 +8,16 @@ test("the alpine marmot renders and the mobile reduced-motion portrait keeps the
   );
   await page.setViewportSize({ width: 1440, height: 900 });
   await openWorkspace(page);
-  const marmot = page.getByRole("img", { name: /alpine marmot/ });
+  // The sidebar marmot is a button holding the figure; the figure is decoration.
+  const marmot = page.locator(".mascot-stage .marmot-view");
   await expect(marmot).toHaveAttribute("data-renderer", "3d", {
     timeout: 20000,
   });
   await expect(
     page.getByRole("heading", { name: "What are we researching?" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /Quantara.s marmot/ }),
   ).toBeVisible();
   await page.screenshot({ path: "../runtime/companion-welcome.png" });
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -108,10 +112,9 @@ test("an imported dataset and a backtest result can be inspected again in the sa
   await page.reload();
   await goToday(page);
   const result = page
-    .locator(".field-message.action")
+    .locator("li.msg[data-role='action']")
     .filter({ hasText: "Backtest completed." })
     .last();
-  await result.getByText("How this was produced").click();
   await result.getByText("Inspect recorded result").click();
   await expect(result.getByText("Trade log", { exact: false })).toBeVisible();
   await expect(
@@ -246,7 +249,7 @@ test("catch-up posts a cited recap into the conversation without replacing the d
   await draft.fill("My next question is about risk.");
   await openAction(page, "Catch me up");
   const recap = page
-    .locator(".field-message.assistant")
+    .locator("li.msg[data-role='assistant']")
     .filter({ hasText: "completed tool run" })
     .last();
   await expect(recap).toBeVisible({ timeout: 15000 });
@@ -271,7 +274,7 @@ test("a market watch proposed in chat carries its inputs into the tool", async (
     .fill("Let me know if QQQ rises 4.75%.");
   await page.getByRole("button", { name: "Send message" }).click();
   const proposal = page
-    .locator(".field-message.assistant")
+    .locator("li.msg[data-role='assistant']")
     .filter({ hasText: "Review the trigger below" })
     .last();
   await proposal.getByRole("button", { name: "Set a market watch" }).click();

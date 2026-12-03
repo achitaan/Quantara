@@ -69,7 +69,8 @@ test("nothing new is reported calmly, not padded", () => {
   const b = buildBriefing(settled);
   expect(b.mode).toBe("quiet");
   expect(b.headline).toBe("All quiet.");
-  expect(b.lead).toContain("Nothing new");
+  // Only what is true now: no restating that nothing is new.
+  expect(b.lead).toBe("Watching 1 symbol.");
   expect(b.arrivals).toEqual([]);
   expect(b.suggestions).toEqual([]);
 });
@@ -82,8 +83,8 @@ test("what the inbox reported is listed newest first, labelled by kind", () => {
   ];
   const b = buildBriefing({ ...settled, arrived, arrivedCount: 3 });
   expect(b.mode).toBe("arrived");
-  expect(b.headline).toBe("3 updates since you were last here.");
-  expect(b.lead).toBe("1 price alert, 1 brief, 1 other update");
+  expect(b.headline).toBe("3 new updates.");
+  expect(b.lead).toBe("");
   expect(b.arrivals.map((a) => [a.id, a.kind, a.label])).toEqual([
     [5, "update", "Portfolio check"],
     [4, "brief", "Closing brief"],
@@ -91,7 +92,7 @@ test("what the inbox reported is listed newest first, labelled by kind", () => {
   ]);
   // The reason for "Catch me up" counts them too.
   const catchUp = b.suggestions.find((s) => s.id === "catch-up");
-  expect(catchUp?.reason).toContain("3 updates since you were last here");
+  expect(catchUp?.reason).toContain("3 new updates");
 });
 
 test("a routine's post is named after the routine, not after its role", () => {
@@ -144,8 +145,8 @@ test("long lists show the latest few and count the rest", () => {
   const b = buildBriefing({ ...settled, arrived, arrivedCount: 9 });
   expect(b.arrivals).toHaveLength(4);
   expect(b.moreArrivals).toBe(5);
-  expect(b.headline).toBe("9 updates since you were last here.");
-  expect(b.lead).toBe("5 price alerts, and 4 earlier");
+  expect(b.headline).toBe("9 new updates.");
+  expect(b.lead).toBe("");
 });
 
 test("running jobs and enabled watches are listed with their state", () => {

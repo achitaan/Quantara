@@ -15,6 +15,16 @@ export type CompanionSettingsUpdate =
   components["schemas"]["CompanionSettingsUpdate"];
 export type Inbox = components["schemas"]["Inbox"];
 
+/** One line for each routine, in place of the longer text the API sends. */
+export const routineBlurbs: Record<RoutineId, string> = {
+  morning_brief: "Where things stand, each market morning.",
+  closing_brief: "Where your watches ended the day.",
+  portfolio_check: "When a position grows large or holdings change.",
+  cash_flow: "Upcoming payments and projected shortfalls.",
+  weekly_review: "Research, watches and holdings, once a week.",
+  follow_up: "Nudges about loose ends.",
+};
+
 /** The label an entry carries in the feed, the notice and the briefing. */
 export const routineLabels: Record<RoutineId, string> = {
   morning_brief: "Morning brief",
@@ -37,23 +47,22 @@ export const proactivityLevels = [
   {
     id: "quiet",
     name: "Quiet",
-    blurb:
-      "Portfolio checks and cash-flow notices, only when something needs you.",
+    blurb: "Only when something needs you.",
   },
   {
     id: "balanced",
     name: "Balanced",
-    blurb: "Adds the morning and closing briefs and the weekly review.",
+    blurb: "Plus briefs and a weekly review.",
   },
   {
     id: "engaged",
     name: "Engaged",
-    blurb: "Everything, including gentle follow-ups on loose ends.",
+    blurb: "Everything, with follow-ups.",
   },
   {
     id: "custom",
     name: "Custom",
-    blurb: "Your own mix of routines.",
+    blurb: "Your own mix.",
   },
 ] as const;
 

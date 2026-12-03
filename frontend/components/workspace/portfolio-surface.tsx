@@ -11,13 +11,7 @@ import { useWorkspace } from "./workspace-provider";
 export function PortfolioSurface() {
   const {
     portfolios,
-    datasets,
-    strategies,
-    backtests,
-    reports,
-    busy,
     preferences,
-    submit,
     changeContext,
     openTool,
     portfolio,
@@ -38,9 +32,6 @@ export function PortfolioSurface() {
         <section className="current-overview" aria-label="Portfolio overview">
           <div className="current-section-bar">
             <h2 className="section-title">Holdings</h2>
-            <span className="current-data-note">
-              Recorded ledger · Virtual execution
-            </span>
           </div>
           <div className="current-dashboard">
             <div className="current-holdings">
@@ -49,16 +40,7 @@ export function PortfolioSurface() {
               ) : (
                 <div className="current-empty">
                   <MarmotAvatar size="lg" />
-                  <h2>
-                    {portfolio
-                      ? "A clear starting point"
-                      : "Make room for your portfolio"}
-                  </h2>
-                  <p>
-                    {portfolio
-                      ? "No holdings recorded yet. Import your transactions to build a view of your positions."
-                      : "Create a portfolio, then import your transactions to keep your research connected."}
-                  </p>
+                  <h2>{portfolio ? "No holdings yet" : "No portfolio yet"}</h2>
                 </div>
               )}
               <div className="current-holdings-actions">
@@ -79,16 +61,13 @@ export function PortfolioSurface() {
                 >
                   <span aria-hidden="true">⇄</span>Risk & allocation
                 </button>
-                <span>
-                  {holdings.length}{" "}
-                  {holdings.length === 1 ? "security" : "securities"}
-                </span>
+                {holdings.length > 0 && (
+                  <span>
+                    {holdings.length}{" "}
+                    {holdings.length === 1 ? "security" : "securities"}
+                  </span>
+                )}
               </div>
-              <p className="current-record-note">
-                Prices, holdings value and allocation are unavailable from the
-                recorded ledger. Risk analysis uses equal weights over recorded
-                symbols.
-              </p>
             </div>
             <aside
               className="current-simulation"
@@ -106,9 +85,7 @@ export function PortfolioSurface() {
                 </button>
               </div>
               <p className="current-simulation-note">
-                Latest recorded experiment
-                <br />
-                Hypothetical results · excludes live performance
+                Hypothetical results, not live performance.
               </p>
               {lastTest && (
                 <p className="current-experiment-name">{text(lastTest.name)}</p>
@@ -153,9 +130,7 @@ export function PortfolioSurface() {
                   ))}
                 </ul>
               ) : (
-                <p className="quiet-note">
-                  No saved symbols yet. Add securities from the watchlist tool.
-                </p>
+                <p className="quiet-note">No symbols yet.</p>
               )}
               <button
                 type="button"
@@ -164,10 +139,6 @@ export function PortfolioSurface() {
               >
                 Manage watchlist <span aria-hidden="true">↗</span>
               </button>
-              <p className="quiet-note">
-                {datasets.length} saved datasets · {strategies.length} strategy
-                definitions · {backtests.length} saved experiments
-              </p>
             </section>
             <section aria-labelledby="activity-title">
               <h2 id="activity-title" className="section-title">
@@ -207,34 +178,11 @@ export function PortfolioSurface() {
                   </table>
                 </div>
               ) : (
-                <p className="quiet-note">No transactions recorded yet.</p>
+                <p className="quiet-note">No transactions yet.</p>
               )}
-              <p className="quiet-note">
-                {backtests.length || reports.length
-                  ? `${backtests.length} simulations and ${reports.length} analyses are saved.`
-                  : "No saved research yet. Run a simulation or analysis to record your first result."}
-              </p>
             </section>
           </div>
         </section>
-        <div className="current-demo-row">
-          <p>Explore the workflow with synthetic research data.</p>
-          <button
-            type="button"
-            className="text-action"
-            disabled={busy}
-            onClick={() => void submit("demo", {})}
-          >
-            {busy ? "Working…" : "Load research demo"}
-            <span aria-hidden="true">↗</span>
-          </button>
-        </div>
-        <footer>
-          <span className="current-footer-brand">
-            Quantara <small>Invest with intention.</small>
-          </span>
-          <span>Local-first · Reproducible history · Virtual execution</span>
-        </footer>
       </div>
     </>
   );

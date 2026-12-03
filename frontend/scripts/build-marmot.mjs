@@ -584,6 +584,105 @@ const clips = [
     ]),
     quatCycle("Tail", 6.4, 16, (p) => [0, 0.06 * Math.sin(TAU * p), 0]),
   ]),
+  // Reactions to the person. Each starts and ends at the rest pose, plays once
+  // (the component clamps it) and stays inside the range the Welcome clip
+  // already covers, so the camera framing measured from the clips is unchanged.
+  //
+  // Wave: the free arm lifts and waves twice while the head turns to the viewer.
+  new T.AnimationClip("Wave", 1.9, [
+    quat(
+      "Head",
+      [0, 0.4, 1.3, 1.9],
+      [
+        [0, 0, 0],
+        [-0.04, 0.2, 0.05],
+        [-0.03, 0.18, 0.04],
+        [0, 0, 0],
+      ],
+    ),
+    quat(
+      "FreeArm",
+      [0, 0.35, 0.65, 0.95, 1.25, 1.6, 1.9],
+      [
+        [0, 0, 0],
+        [-0.4, 0, 1.5],
+        [-0.48, 0, 1.85],
+        [-0.46, 0, 1.5],
+        [-0.48, 0, 1.82],
+        [-0.2, 0, 0.5],
+        [0, 0, 0],
+      ],
+    ),
+  ]),
+  // EarFlick: both ears twitch, one just after the other, and the head tilts a
+  // little as if something caught its attention.
+  new T.AnimationClip("EarFlick", 1.5, [
+    quat(
+      "Head",
+      [0, 0.3, 1, 1.5],
+      [
+        [0, 0, 0],
+        [-0.03, 0.12, -0.1],
+        [-0.02, 0.1, -0.08],
+        [0, 0, 0],
+      ],
+    ),
+    ...["EarL", "EarR"].flatMap((n, i) => {
+      const s = earSide[n],
+        d = i * 0.1;
+      return [
+        quat(
+          n,
+          [0, 0.15 + d, 0.3 + d, 0.45 + d, 0.6 + d, 1.5],
+          [
+            [0, 0, 0],
+            [0, 0, s * 0.45],
+            [0, 0, -s * 0.12],
+            [0, 0, s * 0.35],
+            [0, 0, 0],
+            [0, 0, 0],
+          ],
+        ),
+        vec(
+          n,
+          "position",
+          [0, 0.15 + d, 0.6 + d, 1.5],
+          [
+            earRest[n],
+            raise(earRest[n], 0.04),
+            raise(earRest[n], 0.02),
+            earRest[n],
+          ],
+        ),
+      ];
+    }),
+  ]),
+  // Nod: two small dips of the head, a quick acknowledgement that a message was
+  // sent. The torso settles a hair with the first dip.
+  new T.AnimationClip("Nod", 1.2, [
+    quat(
+      "Head",
+      [0, 0.25, 0.5, 0.78, 1.2],
+      [
+        [0, 0, 0],
+        [0.2, 0.08, 0],
+        [-0.02, 0.08, 0],
+        [0.15, 0.06, 0],
+        [0, 0, 0],
+      ],
+    ),
+    vec(
+      "Torso",
+      "scale",
+      [0, 0.25, 0.6, 1.2],
+      [
+        [1, 1, 1],
+        [1.004, 0.99, 1.004],
+        [1, 1, 1],
+        [1, 1, 1],
+      ],
+    ),
+  ]),
 ];
 const encoded = await new GLTFExporter().parseAsync(scene, {
   binary: true,

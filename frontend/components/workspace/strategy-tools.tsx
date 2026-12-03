@@ -37,7 +37,7 @@ export function StrategyTools() {
       )}
       {section === "strategy-create" && (
         <>
-          <Panel subtitle="Rules are validated before they can execute.">
+          <Panel>
             <form
               className="form-grid"
               onSubmit={form((d) =>

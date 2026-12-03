@@ -17,7 +17,7 @@ export function SignalTools() {
     <>
       {section === "headline" && (
         <>
-          <Panel subtitle="Local classifiers remain separate from Qwen.">
+          <Panel>
             <form
               onSubmit={form((d) =>
                 api("signals/import", {
@@ -81,7 +81,7 @@ export function SignalTools() {
       )}
       {section === "signal-evaluate" && (
         <>
-          <Panel subtitle="Labels crossing the train/test boundary are purged.">
+          <Panel>
             <form
               onSubmit={form((d) =>
                 api("signals/evaluate", {
