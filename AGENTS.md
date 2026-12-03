@@ -23,6 +23,8 @@ $env:BACKEND_URL = "http://127.0.0.1:8000"; npm run dev -- --port 3100
 
 The owner usually previews a production build on port 3100 (`next start`). After any `npm run build`, that server must be restarted: it keeps serving the old HTML, whose script and style chunks no longer exist, and the page renders blank (the chunks return HTTP 400).
 
+While agents have uncommitted frontend work in the main tree, serve the owner's preview from a clean worktree of the latest commit instead, so they never see half-finished changes. The worktree is at `C:\Users\Achita\AppData\Local\Temp\opencode\quantara-preview`, with `frontend\node_modules` as a junction to the main tree's. Run `git worktree add --detach <path> HEAD`, build there, then `next start --hostname 127.0.0.1 -p 3100` from its `frontend` folder with `BACKEND_URL=http://127.0.0.1:8000`. The API runs from the main tree, because backend changes are committed before restarting it.
+
 ## Verify
 
 From the repository root:
@@ -142,7 +144,11 @@ Status at the time of writing:
   - `35cb152`: four new marmot poses (`Listening`, `Presenting`, `Alert`, `Resting`) and the `stage`/`thread`/`nav` sizes.
   - `1744cb7`: backend proactive routines (morning and closing briefs, portfolio check, cash flow, weekly review, follow-ups) in `routines.py`, with per-account settings in `routine_settings.py` (proactivity `quiet`/`balanced`/`engaged`/`custom`, tone, timezone, quiet hours, weekdays only). Routes: `companion/settings`, `companion/routines`, `companion/routines/{id}/run`, `companion/inbox`, `companion/inbox/seen`. Routines run after the price watches on the same 60-second tick. It also adds an opt-in `AUTO_LOGIN` for a single-user machine, off by default.
   - `3e08056`: the frontend redesign. It adds the sidebar, the Today briefing and feed, the Tools surface, the marmot pose driven by agent state, the reasoning trail, proactive settings with routines and Run now, inbox-driven unread counts, and the white light theme.
-- **In progress, not yet merged:** capturing the model's own reasoning as `meta.reasoning` and `details.reasoning`. It comes with a per-account `show_reasoning` setting and an `LLM_THINK` environment switch.
+  - `fdbfaea`: the model's own reasoning. With `LLM_THINK`, a per-account `show_reasoning` and a `LLM_THINK_TOKENS` budget (default 400) that never eats into the answer's tokens, it is published live as `details.reasoning` and saved as `meta.reasoning`. Specialists do not think, and the measurements are in `docs/VISUALIZATION_AND_ASSISTANT.md`.
+  - `f601dbe`: the proxy passes the real `Host` as `x-quantara-client-host`, and auto sign-in refuses non-loopback hosts in both the proxy and the API. `npm start` binds to 127.0.0.1.
+- **In progress, not yet merged:**
+  - The soft, minimal restyle after cue.im and manus.im (no divider lines, rounded soft surfaces, little text), a texting-style thread, an interactive marmot, and a text cleanup.
+  - Fixes from the routines review: an opening balance for cash flow, holdings valued at dated closes, Run now gating, time-zone changes, backoff, closing-brief timing, and session cleanup.
 - **Testing note:** on the owner's machine pytest's default temporary and cache folders can be access-denied, which shows up as dozens of setup errors. Run `pytest -p no:cacheprovider --basetemp <a writable folder>` instead.
 
 Update this section as that work lands.
