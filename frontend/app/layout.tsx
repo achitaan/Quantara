@@ -4,6 +4,7 @@ import "./field.css";
 import "./shell.css";
 import "./today.css";
 import "./surfaces.css";
+import "./phase2.css";
 export const metadata: Metadata = {
   title: "Quantara · Research workspace",
   description: "Local-first portfolio research and strategy simulation",

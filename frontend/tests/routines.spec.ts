@@ -33,6 +33,7 @@ const defaults = {
     cash_flow: { enabled: true, days_ahead: 7, starting_balance: null },
     weekly_review: { enabled: true, weekday: "friday", time: "17:00" },
     follow_up: { enabled: false, after_days: 2 },
+    research_ideas: { enabled: true, time: "12:30" },
   },
 };
 async function resetSettings(page: Page) {
@@ -50,6 +51,7 @@ test.describe("routine names and messages (no browser)", () => {
       "follow_up",
       "morning_brief",
       "portfolio_check",
+      "research_ideas",
       "weekly_review",
     ]);
     expect(routineOf({ routine: "weekly_review" })).toBe("weekly_review");
@@ -150,7 +152,7 @@ test.describe("proactive settings", () => {
       page.getByRole("radio", { name: "Brief", exact: true }),
     ).toBeChecked();
     const cards = page.locator("li.routine");
-    await expect(cards).toHaveCount(6);
+    await expect(cards).toHaveCount(7);
     await expect(cards.locator("h3")).toHaveText([
       "Morning brief",
       "Closing brief",
@@ -158,6 +160,7 @@ test.describe("proactive settings", () => {
       "Cash flow",
       "Weekly review",
       "Follow-ups",
+      "Research ideas",
     ]);
     for (const title of [
       "Morning brief",
@@ -166,6 +169,7 @@ test.describe("proactive settings", () => {
       "Cash flow",
       "Weekly review",
       "Follow-ups",
+      "Research ideas",
     ]) {
       const c = card(page, title);
       await expect(c.getByRole("switch", { name: title })).toBeVisible();
@@ -380,7 +384,7 @@ test.describe("proactive settings", () => {
     fail = false;
     await page.getByRole("button", { name: "Try again" }).first().click();
     await expect(page.getByRole("radio", { name: /^Balanced/ })).toBeChecked();
-    await expect(page.locator("li.routine")).toHaveCount(6);
+    await expect(page.locator("li.routine")).toHaveCount(7);
   });
 });
 

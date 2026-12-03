@@ -64,6 +64,24 @@ export async function mockTimeline(
   await page.route("**/api/companion/inbox", (route: Route) =>
     route.fulfill({ json: inbox() }),
   );
+  // Research ideas and proposals come from the account's recorded data, which
+  // other tests change. A test about them registers its own route later, which
+  // takes precedence over these quiet defaults.
+  await page.route("**/api/companion/ideas", (route: Route) =>
+    route.fulfill({
+      json: {
+        ideas: [],
+        uses_fixture: false,
+        screened_datasets: 0,
+        disclaimer: "",
+      },
+    }),
+  );
+  await page.route("**/api/companion/proposals*", (route: Route) =>
+    route.request().method() === "GET"
+      ? route.fulfill({ json: [] })
+      : route.fallback(),
+  );
   await page.route("**/api/companion/inbox/seen", (route: Route) => {
     const id = Number(route.request().postDataJSON().entry_id);
     state.seenCalls.push(id);

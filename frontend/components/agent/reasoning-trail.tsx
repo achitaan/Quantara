@@ -9,6 +9,7 @@ import {
   trailSummary,
 } from "@/lib/reasoning";
 import { label } from "@/lib/format";
+import { hostOf } from "@/lib/links";
 import type { Job } from "@/lib/client";
 import { Evidence } from "./evidence";
 
@@ -158,6 +159,27 @@ export function FinishedTrail({
                 <p>{p.text}</p>
               </blockquote>
             ))}
+          </section>
+        )}
+        {trail.web.length > 0 && (
+          <section className="trail-part">
+            <h3>Web sources used</h3>
+            <ul className="trail-list trail-web">
+              {trail.web.map((w, i) => (
+                <li key={i} id={"web-" + entryId + "-" + i}>
+                  {w.href ? (
+                    <a href={w.href} target="_blank" rel="noreferrer">
+                      {w.title || hostOf(w.href)}
+                      <span aria-hidden="true"> ↗</span>
+                    </a>
+                  ) : (
+                    <strong>{w.title || "Web source"}</strong>
+                  )}
+                  {w.server && <small>{w.server}</small>}
+                  {w.snippet && <small>{w.snippet}</small>}
+                </li>
+              ))}
+            </ul>
           </section>
         )}
         {(trail.retrieval || trail.seconds !== undefined || trail.warning) && (

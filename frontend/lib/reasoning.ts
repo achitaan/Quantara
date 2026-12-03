@@ -9,6 +9,8 @@
  * labelled as the model's thoughts.
  */
 
+import { safeHref } from "./links";
+
 type Bag = Record<string, unknown>;
 const bag = (v: unknown): Bag =>
   v && typeof v === "object" && !Array.isArray(v) ? (v as Bag) : {};
@@ -33,14 +35,23 @@ export interface TrailPassage {
   page: string;
   text: string;
 }
+export interface TrailWebSource {
+  title: string;
+  href?: string;
+  server: string;
+  snippet: string;
+}
 export interface Trail {
   reasoning?: string;
   steps: TrailStep[];
   tools: TrailTool[];
   passages: TrailPassage[];
+  /** Outside sources an MCP server or public data source returned. */
+  web: TrailWebSource[];
   retrieval?: { mode: string; passages: number };
   seconds?: number;
   warning?: string;
+  deep?: boolean;
 }
 
 /** Reasoning text, or undefined when absent, empty or not a string. */
@@ -76,6 +87,13 @@ export function finishedTrail(meta: unknown): Trail {
       page: String(s.page ?? ""),
       text: str(s.text),
     })),
+    web: list(m.web_sources).map((w) => ({
+      title: str(w.title),
+      href: safeHref(w.url),
+      server: str(w.server),
+      snippet: str(w.snippet),
+    })),
+    deep: m.deep_research === true,
     retrieval:
       typeof m.retrieval_mode === "string"
         ? {
@@ -95,6 +113,7 @@ export function hasTrail(t: Trail) {
       t.steps.length ||
       t.tools.length ||
       t.passages.length ||
+      t.web.length ||
       t.retrieval ||
       t.warning,
   );
@@ -109,6 +128,7 @@ export function trailSummary(t: Trail) {
     ...count(t.steps.length, "step"),
     ...count(t.tools.length, "tool"),
     ...count(t.passages.length, "passage"),
+    ...count(t.web.length, "web source"),
     ...(t.seconds !== undefined ? [t.seconds.toFixed(1) + "s"] : []),
     ...(t.warning ? ["1 warning"] : []),
   ].join(" · ");

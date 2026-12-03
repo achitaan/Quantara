@@ -5,6 +5,7 @@ import { upload } from "@/lib/client";
 import type { SuggestionAction } from "@/lib/briefing";
 import type { ToolId } from "@/lib/research-tools";
 import { useBriefing, useSuggestionRunner } from "./use-briefing";
+import { ProposalCards } from "./proposal-cards";
 import { useWorkspace } from "./workspace-provider";
 
 const chipIcons: Record<SuggestionAction["kind"], ReactNode> = {
@@ -20,6 +21,9 @@ const chipIcons: Record<SuggestionAction["kind"], ReactNode> = {
     <path d="M12 4v5m0 6v5M4 12h5m6 0h5M7 7l2.5 2.5m5 5L17 17M17 7l-2.5 2.5m-5 5L7 17" />
   ),
   retry: <path d="M19 12a7 7 0 1 1-2.1-5M19 4.5V8h-3.5" />,
+  ask: (
+    <path d="M5 6.5A2.5 2.5 0 0 1 7.5 4h9A2.5 2.5 0 0 1 19 6.5v6a2.5 2.5 0 0 1-2.5 2.5H11l-4 3.5V15h-.5A2.5 2.5 0 0 1 4 12.5Z" />
+  ),
 };
 
 /** A few suggestions from the account's real state, as pills. */
@@ -49,7 +53,8 @@ function Chips() {
             >
               {chipIcons[s.action.kind]}
             </svg>
-            {s.title}
+            <span className="chip-text">{s.title}</span>
+            {s.detail && <small>{s.detail}</small>}
           </button>
         </li>
       ))}
@@ -118,6 +123,7 @@ export function AskBar({ variant = "dock" }: { variant?: "dock" | "home" }) {
   return (
     <div className={"ask-bar " + variant}>
       <div className="ask-inner">
+        {surface === "today" && <ProposalCards />}
         {variant === "dock" && chips}
         {scopeOpen && (
           <div className="action-picker field-scope">
@@ -260,6 +266,25 @@ export function AskBar({ variant = "dock" }: { variant?: "dock" | "home" }) {
                 <circle cx="15" cy="8" r="2" />
                 <circle cx="9" cy="16" r="2" />
               </svg>
+            </button>
+            <button
+              type="button"
+              className="pill-toggle"
+              aria-pressed={agent.deepResearch}
+              title="Take longer, use more sources and steps"
+              onClick={() => agent.setDeepResearch(!agent.deepResearch)}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden>
+                {agent.deepResearch ? (
+                  <path d="m5 12.5 4.5 4.5L19 7.5" />
+                ) : (
+                  <>
+                    <circle cx="10.5" cy="10.5" r="5.5" />
+                    <path d="m15 15 5 5M8.5 10.5h4M10.5 8.5v4" />
+                  </>
+                )}
+              </svg>
+              Deep research
             </button>
             <input
               hidden

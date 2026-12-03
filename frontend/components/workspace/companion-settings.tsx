@@ -86,6 +86,7 @@ const params: Partial<Record<RoutineId, Param[]>> = {
       step: 1,
     },
   ],
+  research_ideas: [{ key: "time", label: "Time of day", kind: "time" }],
 };
 
 const noParams: Param[] = [];

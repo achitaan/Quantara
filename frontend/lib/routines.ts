@@ -23,6 +23,7 @@ export const routineBlurbs: Record<RoutineId, string> = {
   cash_flow: "Upcoming payments and projected shortfalls.",
   weekly_review: "Research, watches and holdings, once a week.",
   follow_up: "Nudges about loose ends.",
+  research_ideas: "Statistical ideas worth studying.",
 };
 
 /** The label an entry carries in the feed, the notice and the briefing. */
@@ -33,6 +34,7 @@ export const routineLabels: Record<RoutineId, string> = {
   cash_flow: "Cash-flow notice",
   weekly_review: "Weekly review",
   follow_up: "Follow-up",
+  research_ideas: "Research ideas",
 };
 
 /** The routine an entry came from, when it came from one. */

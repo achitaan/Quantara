@@ -4,6 +4,7 @@ import { MarketTools } from "./market-tools";
 import { ModelTools } from "./model-tools";
 import { PaperTools } from "./paper-tools";
 import { PortfolioTools } from "./portfolio-tools";
+import { QuantTools } from "./quant-tools";
 import { RecordedResult } from "./recorded-result";
 import { SignalTools } from "./signal-tools";
 import { SimulationTools } from "./simulation-tools";
@@ -25,6 +26,7 @@ export function ToolPanels() {
       <CashflowTools />
       <TaxTools />
       <ModelTools />
+      <QuantTools />
       <AssistantTools />
       <RecordedResult />
     </>

@@ -36,13 +36,24 @@ export interface BriefWatch {
 export type SuggestionAction =
   | { kind: "tool"; tool: ToolId }
   | { kind: "catch-up" }
-  | { kind: "retry"; jobId: string };
+  | { kind: "retry"; jobId: string }
+  | { kind: "ask"; prompt: string };
 
 export interface Suggestion {
   id: string;
   title: string;
   reason: string;
+  /** A few words on the chip, such as the number behind a research idea. */
+  detail?: string;
   action: SuggestionAction;
+}
+/** A statistical research idea the backend screened from recorded data. */
+export interface BriefIdea {
+  id: string;
+  title: string;
+  metric: string;
+  summary: string;
+  prompt: string;
 }
 export interface Arrival {
   id: number;
@@ -82,6 +93,8 @@ export interface BriefInput {
   holdings: number;
   datasets: number;
   strategies: number;
+  /** Research ideas screened from recorded data, strongest first. */
+  ideas?: readonly BriefIdea[];
 }
 
 export interface Briefing {
@@ -119,6 +132,7 @@ export function entryLabel(e: Pick<BriefEntry, "role" | "meta">) {
 
 const MAX_ARRIVALS = 4;
 const MAX_SUGGESTIONS = 4;
+const MAX_IDEAS = 2;
 
 /** The first line of an entry, without markdown marks or citation tags. */
 export function entryTitle(content: string, max = 96) {
@@ -270,6 +284,17 @@ export function buildBriefing(input: BriefInput): Briefing {
       reason: "Price alerts and a closing brief.",
       action: { kind: "tool", tool: "watches" },
     });
+
+  // After the set-up nudges: a couple of statistical ideas worth studying.
+  if (input.loaded)
+    for (const idea of (input.ideas ?? []).slice(0, MAX_IDEAS))
+      add({
+        id: "idea-" + idea.id,
+        title: idea.title,
+        reason: idea.summary || idea.title,
+        detail: idea.metric || undefined,
+        action: { kind: "ask", prompt: idea.prompt },
+      });
 
   const first = input.loaded && input.entries.length === 0;
   let mode: Briefing["mode"] = "quiet";

@@ -206,6 +206,8 @@ export function Thread({ head }: { head: ReactNode }) {
                     now={now}
                     render={render}
                     open={openTool}
+                    ask={(prompt) => void agent.send(prompt)}
+                    actionable={item.id === lastId}
                     delivery={
                       item.side === "you"
                         ? deliveryFor(

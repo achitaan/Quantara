@@ -5,6 +5,7 @@ import { MarmotAvatar } from "@/components/marmot-avatar";
 import { record, rows } from "@/lib/client";
 import { arrivalFor, entryTitle } from "@/lib/briefing";
 import { label } from "@/lib/format";
+import { hostOf, markdownUrl, safeHref } from "@/lib/links";
 import { routineLabels, routineOf } from "@/lib/routines";
 import { findTool, type ToolId } from "@/lib/research-tools";
 import { clock, dayLabel, type ThreadMessage } from "@/lib/thread";
@@ -79,6 +80,8 @@ export function Message({
   item,
   render,
   open,
+  ask,
+  actionable = false,
   delivery,
   onRetry,
   now,
@@ -86,6 +89,10 @@ export function Message({
   item: ThreadMessage<Entry>;
   render: (v: unknown) => ReactNode;
   open: Open;
+  /** Sends a follow-up question, from a suggested next step. */
+  ask?: (prompt: string) => void;
+  /** True for the newest message, the only one that offers next steps. */
+  actionable?: boolean;
   delivery?: Delivery;
   onRetry: (jobId: string) => void;
   now: number;
@@ -133,19 +140,61 @@ export function Message({
       "passage-" + entry.id + "-" + i,
     ),
   );
-  const body = entry.content.replace(
-    /\[((?:doc|report|backtest|dataset|portfolio|entry):[^\]]+)\]/g,
-    (raw, ref: string) => {
-      const id = cited.get(ref);
-      return id
-        ? "[Source " +
-            (Array.from(cited.keys()).indexOf(ref) + 1) +
-            "](#" +
-            id +
-            ")"
-        : raw;
-    },
-  );
+  // Outside sources (a search server, a public data source): links only when plain http(s).
+  const webSources = rows(meta.web_sources);
+  const webById = new Map(webSources.map((w) => [String(w.id), w]));
+  const webNumber = new Map<string, number>();
+  const webLinks = webSources.flatMap((w, i) => {
+    const href = safeHref(w.url);
+    return href
+      ? [
+          {
+            key: String(w.id ?? i),
+            href,
+            title:
+              typeof w.title === "string" && w.title.trim()
+                ? w.title.trim()
+                : hostOf(href),
+            server: typeof w.server === "string" ? w.server : "",
+            snippet: typeof w.snippet === "string" ? w.snippet : "",
+          },
+        ]
+      : [];
+  });
+  const titleOf = new Map(webLinks.map((w) => [markdownUrl(w.href), w.title]));
+  const actions = rows(meta.suggested_actions).flatMap((a) => {
+    const prompt = typeof a.prompt === "string" ? a.prompt.trim() : "";
+    const tool = findTool(
+      typeof a.tool === "string" ? a.tool.replaceAll("_", "-") : undefined,
+    );
+    const text =
+      typeof a.label === "string" && a.label.trim()
+        ? a.label.trim()
+        : (tool?.name ?? "");
+    return text && (prompt || tool) ? [{ text, prompt, tool }] : [];
+  });
+  const deep = meta.deep_research === true;
+  const body = entry.content
+    .replace(
+      /\[((?:doc|report|backtest|dataset|portfolio|entry):[^\]]+)\]/g,
+      (raw, ref: string) => {
+        const id = cited.get(ref);
+        return id
+          ? "[Source " +
+              (Array.from(cited.keys()).indexOf(ref) + 1) +
+              "](#" +
+              id +
+              ")"
+          : raw;
+      },
+    )
+    .replace(/\[web:([A-Za-z0-9_-]+)\]/g, (raw, id: string) => {
+      const href = safeHref(webById.get(id)?.url);
+      if (!href) return raw;
+      if (!webNumber.has(id))
+        webNumber.set(id, cited.size + webNumber.size + 1);
+      return "[Source " + webNumber.get(id) + "](" + markdownUrl(href) + ")";
+    });
   const evidence: TrailEvidence[] = refs.map((ref) => {
     const split = ref.indexOf("/");
     return {
@@ -210,27 +259,46 @@ export function Message({
               <Icon name={iconName} />
               {caption}
               {meta.legacy_title ? ` · ${String(meta.legacy_title)}` : ""}
+              {deep && <span className="deep-badge">Deep research</span>}
+            </p>
+          )}
+          {!caption && deep && (
+            <p className="bubble-kind" data-kind="deep">
+              <span className="deep-badge">Deep research</span>
             </p>
           )}
           <div className="bubble-body">
             <ReactMarkdown
               skipHtml
               components={{
-                a: ({ href, children }) => (
-                  <a
-                    href={href}
-                    onClick={(event) => {
-                      if (
-                        !href?.startsWith("#") ||
-                        !Array.from(cited.values()).includes(href.slice(1))
-                      )
-                        return;
-                      if (revealAnchor(href.slice(1))) event.preventDefault();
-                    }}
-                  >
-                    {children}
-                  </a>
-                ),
+                a: ({ href, children }) => {
+                  if (href && /^https?:\/\//i.test(href))
+                    return (
+                      <a
+                        href={href}
+                        target="_blank"
+                        rel="noreferrer"
+                        title={titleOf.get(href)}
+                      >
+                        {children}
+                      </a>
+                    );
+                  return (
+                    <a
+                      href={href}
+                      onClick={(event) => {
+                        if (
+                          !href?.startsWith("#") ||
+                          !Array.from(cited.values()).includes(href.slice(1))
+                        )
+                          return;
+                        if (revealAnchor(href.slice(1))) event.preventDefault();
+                      }}
+                    >
+                      {children}
+                    </a>
+                  );
+                },
               }}
             >
               {body}
@@ -270,6 +338,25 @@ export function Message({
             ))}
           </ul>
         )}
+        {webLinks.length > 0 && (
+          <ul className="web-sources" aria-label="Web sources">
+            {webLinks.map((w) => (
+              <li key={w.key}>
+                <a
+                  className="source-chip"
+                  href={w.href}
+                  target="_blank"
+                  rel="noreferrer"
+                  title={w.snippet || w.href}
+                >
+                  <span className="source-chip-title">{w.title}</span>
+                  {w.server && <span className="soft-pill">{w.server}</span>}
+                  <span aria-hidden="true">↗</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        )}
         {linkedTool && (
           <button
             type="button"
@@ -291,6 +378,23 @@ export function Message({
             }
             render={render}
           />
+        )}
+        {side === "marmot" && actionable && actions.length > 0 && (
+          <ul className="action-chips" aria-label="Suggested next steps">
+            {actions.map((a, i) => (
+              <li key={i}>
+                <button
+                  type="button"
+                  className="chip"
+                  onClick={() =>
+                    a.prompt && ask ? ask(a.prompt) : a.tool && open(a.tool.id)
+                  }
+                >
+                  {a.text}
+                </button>
+              </li>
+            ))}
+          </ul>
         )}
         {delivery?.state === "sent" && <p className="msg-status">Sent</p>}
         {delivery?.state === "stopped" && (

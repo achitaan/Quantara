@@ -2,6 +2,8 @@
 import { FieldTools } from "@/components/field-tools";
 import { MarmotAvatar } from "@/components/marmot-avatar";
 import { ProactiveSettings } from "./companion-settings";
+import { McpSettings } from "./mcp-settings";
+import { MonitorsSettings } from "./monitors-settings";
 import { text } from "@/lib/format";
 import { useSurfaceFocus } from "./use-surface-focus";
 import { useWorkspace } from "./workspace-provider";
@@ -44,6 +46,8 @@ export function SettingsSurface() {
         </div>
       </section>
 
+      <MonitorsSettings />
+
       <section className="settings-block" aria-labelledby="settings-memory">
         <div className="settings-label">
           <h2 id="settings-memory">Memory</h2>
@@ -52,6 +56,8 @@ export function SettingsSurface() {
           <FieldTools mode="Memory" />
         </div>
       </section>
+
+      <McpSettings />
 
       <section className="settings-block" aria-labelledby="settings-appearance">
         <div className="settings-label">

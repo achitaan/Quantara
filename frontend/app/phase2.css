@@ -1,0 +1,562 @@
+/*
+ * Companion extras: deep research, external sources, proposals, monitors,
+ * MCP servers and the statistical tools. Same soft language as the rest:
+ * grey fills, pills, no rules between things.
+ */
+
+/* A suggestion pill may carry a few words more, and may be long. */
+.chip {
+  max-width: 100%;
+}
+.chip-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chip small {
+  flex: none;
+  font-size: 13px;
+  color: var(--muted);
+}
+.ask-bar.dock .chip {
+  flex: none;
+  max-width: min(24rem, 86vw);
+}
+.ask-bar.home .chips .chip {
+  max-width: min(100%, 26rem);
+}
+
+/* Deep research, in the composer row. */
+.pill-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 6px 14px;
+  margin-left: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.pill-toggle svg {
+  width: 19px;
+  height: 19px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.pill-toggle:hover {
+  background: var(--tint);
+  color: var(--text);
+}
+.pill-toggle[aria-pressed="true"] {
+  background: var(--selected);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.pill-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.deep-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 8px;
+  padding: 1px 10px;
+  border-radius: var(--r-pill);
+  background: var(--selected);
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 650;
+}
+.bubble-kind > .deep-badge:first-child {
+  margin-left: 0;
+}
+
+/* Small grey pill used for a server name, a count or a rule. */
+.soft-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: var(--r-pill);
+  background: var(--selected);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+/* Outside sources and next steps under a reply. */
+.web-sources,
+.action-chips {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: 100%;
+}
+.web-sources li,
+.action-chips li {
+  min-width: 0;
+  max-width: 100%;
+}
+.source-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 40px;
+  padding: 6px 14px;
+  border-radius: var(--r-pill);
+  background: var(--tint);
+  color: var(--accent);
+  font-size: 14.5px;
+  font-weight: 550;
+}
+.source-chip:hover {
+  background: var(--selected);
+}
+.source-chip-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 22rem;
+}
+.source-chip .soft-pill {
+  flex: none;
+  background: var(--bg);
+}
+.action-chips .chip {
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+}
+.trail-web a {
+  overflow-wrap: anywhere;
+}
+
+/* Things waiting for one tap, above the message box. */
+.proposals {
+  display: grid;
+  gap: 8px;
+}
+.proposals ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.proposal {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 14px 16px 14px 20px;
+  border-radius: 22px;
+  background: var(--tint);
+  box-shadow: var(--shadow-soft);
+}
+.proposal-text {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+.proposal-text strong {
+  display: block;
+  font-size: 15.5px;
+  letter-spacing: -0.01em;
+}
+.proposal-text p {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.proposal-actions {
+  display: flex;
+  gap: 8px;
+  flex: none;
+}
+.proposal-actions button {
+  min-height: 44px;
+  padding: 8px 20px;
+  font-size: 14.5px;
+}
+.proposal-actions button:not(.primary) {
+  background: var(--control);
+}
+.proposal .form-problem {
+  flex: 1 1 100%;
+  margin: 0;
+}
+.proposal-more,
+.proposal-said {
+  margin: 0;
+  padding: 0 8px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.proposal-said {
+  color: var(--accent);
+  font-weight: 600;
+}
+.proposal-said:empty {
+  display: none;
+}
+
+/* Settings: built-in sources, MCP servers and monitors. */
+.source-pills p {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.source-pills ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.source-pills li {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 6px 16px 6px 12px;
+  border-radius: var(--r-pill);
+  background: var(--control);
+  font-size: 14.5px;
+  font-weight: 550;
+}
+.source-pills svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--accent);
+}
+.server-list {
+  list-style: none;
+  margin: 18px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+.server-card {
+  display: grid;
+  gap: 12px;
+  padding: 18px 20px;
+  border-radius: 20px;
+  background: var(--control);
+  min-width: 0;
+}
+.server-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+}
+.server-head > div {
+  min-width: 0;
+}
+.server-head h3 {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.server-card[data-enabled="false"] .server-head h3 {
+  color: var(--muted);
+}
+.server-url {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.server-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.server-when {
+  color: var(--muted);
+  font-size: 13px;
+}
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 12px 3px 10px;
+  border-radius: var(--r-pill);
+  background: var(--selected);
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 650;
+}
+.status-pill i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.status-pill[data-status="connected"] i {
+  background: var(--accent);
+}
+.status-pill[data-status="triggered"] i {
+  background: var(--coral);
+}
+.status-pill[data-status="error"] {
+  background: var(--error-bg);
+  color: var(--error-text);
+}
+.status-pill[data-status="error"] i {
+  background: var(--error-text);
+}
+.server-card .form-problem {
+  margin: 0;
+}
+.server-tools summary {
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 600;
+}
+.server-tools ul {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.server-tools li {
+  display: grid;
+  gap: 2px;
+  font-size: 14px;
+}
+.server-tools small {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.server-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.server-actions button {
+  min-height: 44px;
+  padding: 8px 20px;
+  font-size: 14.5px;
+}
+.server-actions .danger {
+  background: var(--error-bg);
+  color: var(--error-text);
+  font-weight: 650;
+}
+.server-note {
+  margin: 0;
+  min-height: 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+.server-note:empty {
+  display: none;
+}
+.server-note strong {
+  color: var(--text);
+}
+.add-server {
+  margin-top: 22px;
+}
+.add-server fieldset {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 6px 20px;
+}
+.add-server fieldset > .preset-row,
+.add-server .field-wide {
+  grid-column: 1 / -1;
+}
+.add-server .field {
+  margin-bottom: 0;
+}
+.settings-body .add-server .field :is(input, select) {
+  width: 100%;
+  max-width: none;
+}
+.add-server .settings-legend {
+  margin-bottom: 4px;
+  font-weight: 600;
+}
+.preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.preset-row .chip {
+  min-height: 40px;
+  background: var(--control);
+  font-size: 14.5px;
+}
+.preset-row .chip:hover {
+  background: var(--selected);
+}
+.settings-body .add-server select {
+  background: var(--control);
+  border: 1px solid var(--control-line);
+  border-radius: var(--r-md);
+  padding: 8px 10px;
+  color: var(--text);
+  font-size: 16px;
+  min-height: 44px;
+  max-width: 360px;
+}
+.settings-body > .quiet-note,
+.settings-body > .source-pills + .quiet-note {
+  margin-top: 16px;
+}
+
+/* Statistical tools and data sources. */
+.takeaways {
+  margin: 0 0 20px;
+  padding: 18px 22px;
+  border-radius: 20px;
+  background: var(--tint);
+}
+.takeaways h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 650;
+}
+.takeaways ul {
+  margin: 0;
+  padding-left: 1.2em;
+  display: grid;
+  gap: 8px;
+}
+.takeaways li {
+  font-size: 15px;
+  line-height: 1.55;
+}
+.quant-lead {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+.quant-metrics {
+  gap: 14px 20px;
+}
+.quant-metrics > div {
+  padding-left: 0;
+}
+.quant-group {
+  margin-top: 22px;
+}
+.quant-group h3 {
+  margin: 0 0 10px;
+  font-size: 15px;
+  font-weight: 650;
+}
+.quant-pairs {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 10px 20px;
+}
+.quant-pairs dt {
+  color: var(--muted);
+  font-size: 13px;
+}
+.quant-pairs dd {
+  margin: 2px 0 0;
+  font-size: 16px;
+  font-weight: 500;
+}
+.source-links {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+.source-links li {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.source-links small {
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+.quant-panel + .quant-panel {
+  margin-top: 24px;
+}
+
+@media (max-width: 760px) {
+  .pill-toggle {
+    padding: 6px 12px;
+  }
+  .proposal {
+    padding: 14px 16px;
+  }
+  .proposal-actions {
+    width: 100%;
+  }
+  .proposal-actions button {
+    flex: 1;
+  }
+  .server-card {
+    padding: 16px;
+  }
+  .source-chip-title {
+    max-width: 14rem;
+  }
+}
+/* The composer row must fit a small phone: four buttons and the pill. */
+@media (max-width: 480px) {
+  .composer-row {
+    gap: 2px;
+  }
+  .pill-toggle {
+    gap: 6px;
+    padding: 6px 10px;
+    margin-left: 2px;
+    font-size: 13.5px;
+  }
+  .pill-toggle svg {
+    width: 17px;
+    height: 17px;
+  }
+}
+@media (max-width: 359px) {
+  .composer-row .round:not(.send-btn) {
+    width: 36px;
+    height: 36px;
+  }
+  .pill-toggle[aria-pressed="false"] svg {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pill-toggle {
+    transition: none;
+  }
+}

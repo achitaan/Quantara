@@ -173,6 +173,66 @@ export const tools = [
     group: "Research library",
     description: "Synthetic records to explore.",
   },
+  {
+    id: "covariance",
+    name: "Covariance & PCA",
+    group: "Quant & statistics",
+    description: "Shrinkage covariance and effective bets.",
+  },
+  {
+    id: "distribution",
+    name: "Return distribution",
+    group: "Quant & statistics",
+    description: "Skew, kurtosis, normality and Sortino.",
+  },
+  {
+    id: "cointegration",
+    name: "Pairs & cointegration",
+    group: "Quant & statistics",
+    description: "Engle-Granger test, z-score, half-life.",
+  },
+  {
+    id: "regime",
+    name: "Volatility regime",
+    group: "Quant & statistics",
+    description: "Rolling vol, EWMA and correlation spikes.",
+  },
+  {
+    id: "monte-carlo",
+    name: "Monte Carlo stress",
+    group: "Quant & statistics",
+    description: "Bootstrap vs normal drawdown fan.",
+  },
+  {
+    id: "hrp",
+    name: "Hierarchical weights",
+    group: "Quant & statistics",
+    description: "Clustered HRP, no matrix inversion.",
+  },
+  {
+    id: "sec-filings",
+    name: "SEC EDGAR filings",
+    group: "Data sources",
+    description: "Recent 10-K, 10-Q and 8-K filings.",
+  },
+  {
+    id: "fred-series",
+    name: "FRED macro data",
+    group: "Data sources",
+    description: "Treasury yields, CPI, Fed Funds, VIX.",
+  },
+  {
+    id: "arxiv-papers",
+    name: "arXiv quant papers",
+    group: "Data sources",
+    description: "Search quantitative finance research.",
+  },
+  {
+    id: "fundamentals",
+    name: "Company fundamentals",
+    group: "Data sources",
+    description: "Valuation, margins and 52-week range.",
+  },
 ] as const;
 
 export type ResearchTool = (typeof tools)[number];

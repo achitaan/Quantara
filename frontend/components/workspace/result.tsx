@@ -38,6 +38,19 @@ export function Result({ value }: { value: unknown }) {
   const changedCosts = modelEvaluation.cost_settings_changed;
   return (
     <div className="result">
+      {Array.isArray(obj.statistical_takeaways) &&
+        obj.statistical_takeaways.length > 0 && (
+          <section className="takeaways">
+            <h3>What stands out</h3>
+            <ul>
+              {obj.statistical_takeaways
+                .filter((t): t is string => typeof t === "string")
+                .map((t, i) => (
+                  <li key={i}>{t}</li>
+                ))}
+            </ul>
+          </section>
+        )}
       {obj.metrics && state.equity && obj.engine_version !== 2 && (
         <p className="notice">
           This result was saved with an earlier simulator. Rerun it with the

@@ -1,5 +1,6 @@
 "use client";
 import { buildBriefing, type SuggestionAction } from "@/lib/briefing";
+import { useIdeas } from "./use-ideas";
 import { useWorkspace } from "./workspace-provider";
 
 /**
@@ -9,6 +10,7 @@ import { useWorkspace } from "./workspace-provider";
  */
 export function useBriefing() {
   const {
+    user,
     agent,
     arrivals,
     jobsLive,
@@ -17,6 +19,7 @@ export function useBriefing() {
     datasets,
     strategies,
   } = useWorkspace();
+  const ideas = useIdeas(user);
   return buildBriefing({
     entries: agent.entries,
     loaded: agent.loaded && arrivals.loaded,
@@ -28,6 +31,7 @@ export function useBriefing() {
     holdings: Object.keys(portfolio?.balance.holdings || {}).length,
     datasets: datasets.length,
     strategies: strategies.length,
+    ideas,
   });
 }
 
@@ -37,6 +41,7 @@ export function useSuggestionRunner() {
   return function run(action: SuggestionAction) {
     if (action.kind === "tool") openTool(action.tool);
     else if (action.kind === "catch-up") void agent.catchUp();
+    else if (action.kind === "ask") void agent.send(action.prompt);
     else void agent.retry(action.jobId);
   };
 }

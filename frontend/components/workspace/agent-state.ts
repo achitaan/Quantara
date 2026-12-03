@@ -49,6 +49,7 @@ export function useAgentState({
     [before, setBefore] = useState<number | null>(null),
     [loaded, setLoaded] = useState(false);
   const [draft, setDraftValue] = useState(""),
+    [deepResearch, setDeepResearch] = useState(false),
     [lastEditAt, setLastEditAt] = useState<number | null>(null),
     [sending, setSending] = useState(false),
     [error, setError] = useState("");
@@ -184,8 +185,11 @@ export function useAgentState({
     if (!message || sending || chat) return false;
     setSending(true);
     setError("");
-    if (sendKey.current.text !== message)
-      sendKey.current = { text: message, id: crypto.randomUUID() };
+    // Deep research belongs to the message you typed, not to a shortcut.
+    const deep = !shortcut && deepResearch;
+    const identity = message + (deep ? "\u0000deep" : "");
+    if (sendKey.current.text !== identity)
+      sendKey.current = { text: identity, id: crypto.randomUUID() };
     try {
       const job = await api<Job>("companion/messages", {
         turn_id: sendKey.current.id,
@@ -193,11 +197,14 @@ export function useAgentState({
         portfolio_id: portfolio || null,
         dataset_id: dataset || null,
         use_rag: useRag,
+        deep_research: deep,
       });
       addJob(job);
       if (!shortcut) {
         setDraftValue((current) => (current.trim() === message ? "" : current));
         setLastEditAt(null);
+        // A slow, thorough run is opt-in each time.
+        setDeepResearch(false);
       }
       sendKey.current = { text: "", id: "" };
       onSent();
@@ -252,6 +259,8 @@ export function useAgentState({
     hasEarlier: before !== null && before > 0,
     draft,
     setDraft,
+    deepResearch,
+    setDeepResearch,
     lastEditAt,
     sending,
     chat,
