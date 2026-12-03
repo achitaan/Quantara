@@ -65,10 +65,81 @@ def test_on_signs_a_loopback_client_in_as_the_configured_account(tmp_path):
     ],
 )
 def test_on_never_signs_in_anything_but_a_direct_local_request(tmp_path, address, host, headers):
-    with browser(app_for(tmp_path, True), address, host) as client:
+    app = app_for(tmp_path, True)
+    with browser(app, address, host) as client:
         response = client.get(ME, headers=headers)
         assert response.status_code == 401 and "quantara_session" not in response.cookies
-        assert client.get("/api/v1/portfolios", headers=headers).status_code == 401
+        # Nothing was signed in: no session exists, and the cookie jar holds none to reuse.
+        assert app.state.store.list("session", "system") == []
+        assert client.cookies.get("quantara_session") is None
+
+
+CLIENT_HOST = "x-quantara-client-host"  # set by the frontend proxy to the Host its visitor used
+
+
+@pytest.mark.parametrize(
+    "visitor_host",
+    [
+        "192.168.1.20:3100",  # a LAN visitor of the proxy
+        "evil.example:3100",  # DNS rebinding: the browser thinks this name is the app
+        "evil.example",
+        "[2001:db8::1]:3100",
+        "localhost.evil.example",
+        "127.0.0.1.evil.example:3100",
+        "evil.example, 127.0.0.1",
+        "",
+        "[",  # not even a host
+    ],
+)
+def test_on_refuses_when_the_proxy_reports_a_visitor_that_is_not_addressing_this_machine(tmp_path, visitor_host):
+    app = app_for(tmp_path, True)
+    with browser(app) as client:  # the proxy itself: loopback peer, Host 127.0.0.1:8000
+        response = client.get(ME, headers={CLIENT_HOST: visitor_host, "host": "127.0.0.1:8000"})
+        assert response.status_code == 401 and "quantara_session" not in response.cookies
+        assert app.state.store.list("session", "system") == []
+        # Two copies are as good as the worst one.
+        response = client.get(ME, headers=[(CLIENT_HOST, "127.0.0.1:3100"), (CLIENT_HOST, visitor_host)])
+        assert response.status_code == 401
+        assert app.state.store.list("session", "system") == []
+
+
+@pytest.mark.parametrize("visitor_host", ["127.0.0.1:3100", "localhost:3100", "[::1]:3100", "localhost", "LOCALHOST:3100"])
+def test_on_signs_in_when_the_proxy_reports_a_loopback_visitor(tmp_path, visitor_host):
+    with browser(app_for(tmp_path, True)) as client:
+        response = client.get(ME, headers={CLIENT_HOST: visitor_host})
+        assert response.status_code == 200 and response.json()["username"] == "demo"
+        assert client.get("/api/v1/portfolios").status_code == 200
+
+
+def test_on_still_judges_a_request_without_the_client_host_header_by_its_own_host_and_peer(tmp_path):
+    # Straight to the API (no proxy): the Host and peer checks above are all there is.
+    with browser(app_for(tmp_path, True), host="evil.example") as client:
+        assert client.get(ME).status_code == 401
+    with browser(app_for(tmp_path, True)) as client:
+        assert client.get(ME).status_code == 200
+
+
+def test_the_client_host_header_changes_nothing_outside_auto_sign_in(tmp_path):
+    import os
+
+    lan = {CLIENT_HOST: "192.168.1.20:3100"}
+    # Off: the header neither helps nor hurts, and password login ignores it.
+    with browser(app_for(tmp_path, False)) as client:
+        assert client.get(ME, headers=lan).status_code == 401
+        login = client.post("/api/v1/auth/login", json={"username": "demo", "password": os.environ["TEAM_PASSWORD"]}, headers=lan)
+        assert login.status_code == 200
+        # An existing session keeps working through a non-loopback visitor, on any route.
+        assert client.get(ME, headers=lan).status_code == 200
+        assert client.get("/api/v1/portfolios", headers=lan).status_code == 200
+    # On: password login and a real session are unaffected too.
+    app = app_for(tmp_path, True)
+    with browser(app) as client:
+        client.get(ME).raise_for_status()
+        assert client.get("/api/v1/portfolios", headers=lan).status_code == 200
+        assert client.get(ME, headers=lan).status_code == 200  # a valid session needs no auto sign-in
+    with browser(app, cookies={"quantara_session": "signed-out"}) as client:
+        login = client.post("/api/v1/auth/login", json={"username": "demo", "password": os.environ["TEAM_PASSWORD"]}, headers=lan)
+        assert login.status_code == 200
 
 
 def test_on_still_requires_a_session_for_every_other_route(tmp_path):

@@ -55,10 +55,13 @@ Restart the API and sign in with the new password from `.env`. Rotation revokes 
 
 ### Skip the sign-in screen (single-user local only)
 
-Set `AUTO_LOGIN=true` in the root `.env` and restart the API. The frontend's first `auth/me` call then signs a local browser in as the existing `TEAM_USERNAME` account; no account is created. The default is `false`, which keeps the sign-in screen.
+Set `AUTO_LOGIN=true` in the root `.env` and **restart the API**; the setting is read at start-up. The frontend's first `auth/me` call then signs the browser in as the existing `TEAM_USERNAME` account; no account is created. The default is `false`, which keeps the sign-in screen. Signing out stops automatic sign-in until you sign in again or restart the browser.
 
-Only enable this when you are the only person who can reach the machine's ports. The API decides "local" from the connection it receives, and the frontend's `/api` proxy connects from this machine for every visitor, so anyone who can open the frontend would be signed in as you. Keep the API (`--host 127.0.0.1`) and the frontend bound to loopback, never enable it on a shared computer, a LAN-exposed port, a container or a deployment, and leave it `false` in team configurations. Requests that carry forwarding headers, a non-local `Host` or a foreign `Origin` are never signed in automatically, and every other route still requires the session. Signing out stops automatic sign-in until you sign in again or restart the browser.
+This is for a computer only you use. Keep both the API (`--host 127.0.0.1`) and the frontend (`npm run start` binds `127.0.0.1`; `npm run dev` does too) on loopback, and never enable it in a container, a deployment or a team configuration.
 
+The frontend's `/api` proxy tells the API which `Host` each visitor used, and automatic sign-in is refused unless that is `localhost`, `127.0.0.1` or `[::1]`. The proxy also refuses it by itself for any other `Host`. So a visitor on your network who opens `http://<your-pc-ip>:3100`, or a web page that uses DNS rebinding to reach `127.0.0.1` under another name, gets the normal sign-in screen. Forwarding headers, a foreign `Origin` and a non-local peer are refused too, every other route still needs the session, and password sign-in is unchanged.
+
+What this cannot cover: another user or program on the same computer can always reach loopback and will be signed in as you. If that is a concern, leave `AUTO_LOGIN` off. Binding a server to `0.0.0.0`, or putting your own reverse proxy in front of it, removes these protections; do not do either with `AUTO_LOGIN=true`.
 ## Local Qwen through Ollama
 
 The default is Ollama with `qwen3.5:4b`. Calculations and simulations remain available when the language model is offline. Local mode rejects cloud model tags and nonlocal Ollama hosts and has no automatic hosted fallback.
@@ -84,6 +87,8 @@ The setup script downloads the pinned official Ollama release and checks its pub
 | `LLM_MODEL`         | `qwen3.5:4b`                             | Model tag                                 |
 | `OLLAMA_URL`        | `http://127.0.0.1:11434`                 | Backend connection to Ollama              |
 | `LLM_MAX_TOKENS`    | `600`                                    | Maximum generated response length         |
+| `LLM_THINK`         | `true`                                   | Global switch for the model's visible reasoning; `false` turns it off for every account |
+| `LLM_THINK_TOKENS`  | `400`                                    | Thinking budget per answer, on top of `LLM_MAX_TOKENS` |
 | `LLM_KEEP_ALIVE`    | `30m`                                    | Requested model residency after inference |
 | `EMBEDDING_MODEL`   | `sentence-transformers/all-MiniLM-L6-v2` | Document encoder                          |
 

@@ -143,8 +143,12 @@ def create_app(settings=None, store=None):
 
         Refused unless every check passes; any refusal is the normal 401. The peer address
         is what the API sees: a reverse proxy on this machine (such as the Next.js one)
-        looks like loopback for every visitor, so this is only safe when nothing but this
-        machine can reach the frontend and the API.
+        looks like loopback for every visitor. The frontend proxy therefore reports the
+        `Host` its visitor used in `x-quantara-client-host`; when that header is present it
+        must also name this machine, which closes LAN visitors and DNS rebinding through the
+        proxy. A request without the header came straight to the API, where the `Host` and
+        peer checks already describe the real caller, so it is judged on those alone.
+        Another local user or program can always reach loopback; nothing here stops that.
         """
         refuse = HTTPException(401, "Sign in to Quantara")
         if request.cookies.get("quantara_session") == SIGNED_OUT:
@@ -154,13 +158,22 @@ def create_app(settings=None, store=None):
             local = ipaddress.ip_address(host).is_loopback
         except ValueError:
             local = False
-        names = ("localhost", "127.0.0.1", "::1")
-        served_as = urlsplit("//" + request.headers.get("host", "")).hostname
+
+        def loopback_name(value):
+            try:
+                return urlsplit("//" + value).hostname in ("localhost", "127.0.0.1", "::1")
+            except ValueError:
+                return False
+
+        served_as = loopback_name(request.headers.get("host", ""))
+        # A header sent more than once, or an empty one, is not a plain loopback name.
+        client_hosts = request.headers.getlist("x-quantara-client-host")
+        seen_by_proxy = all(loopback_name(value) for value in client_hosts)
         origin = request.headers.get("origin")
         forwarded = any(
             request.headers.get(h) for h in ("forwarded", "x-forwarded-for", "x-real-ip")
         )
-        if not local or forwarded or served_as not in names:
+        if not local or forwarded or not served_as or not seen_by_proxy:
             raise refuse
         if origin and origin not in settings.origins:
             raise refuse

@@ -1,5 +1,10 @@
 import { NextRequest } from "next/server";
 export const dynamic = "force-dynamic";
+// The API sees every request from this server, so it cannot tell who is really calling.
+// Pass on the Host the visitor used, in a header the visitor cannot set, so the API can
+// refuse automatic sign-in for anyone not addressing this machine (AUTO_LOGIN).
+const CLIENT_HOST = "x-quantara-client-host";
+const LOOPBACK_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$/i;
 async function proxy(
   request: NextRequest,
   context: { params: Promise<{ path: string[] }> },
@@ -9,6 +14,17 @@ async function proxy(
     return Response.json({ detail: "Invalid API path" }, { status: 400 });
   }
   const base = process.env.BACKEND_URL || "http://127.0.0.1:8000";
+  const host = request.headers.get("host") || "";
+  const local = LOOPBACK_HOST.test(host);
+  // Defence in depth: a visitor not addressing this machine is never signed in
+  // automatically, whatever the API does. With no session cookie there is nothing to
+  // check, so refuse without asking the API.
+  const sessionCheck =
+    request.method === "GET" && path.length === 2 && path[0] === "auth" && path[1] === "me";
+  const session = request.cookies.get("quantara_session")?.value;
+  if (sessionCheck && !local && (!session || session === "signed-out")) {
+    return Response.json({ detail: "Sign in to Quantara" }, { status: 401 });
+  }
   const headers = new Headers();
   for (const key of [
     "content-type",
@@ -20,6 +36,8 @@ async function proxy(
     const value = request.headers.get(key);
     if (value) headers.set(key, value);
   }
+  headers.delete(CLIENT_HOST); // never trust a copy sent by the browser
+  headers.set(CLIENT_HOST, host);
   try {
     const response = await fetch(
       base + "/api/v1/" + path.join("/") + request.nextUrl.search,
@@ -33,6 +51,12 @@ async function proxy(
         signal: request.signal,
       },
     );
+    // A session check from a non-local visitor that comes back with a new cookie would be
+    // an automatic sign-in. Refuse it.
+    if (sessionCheck && !local && response.headers.get("set-cookie")) {
+      await response.body?.cancel();
+      return Response.json({ detail: "Sign in to Quantara" }, { status: 401 });
+    }
     const output = new Headers();
     for (const key of [
       "content-type",
