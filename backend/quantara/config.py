@@ -7,6 +7,8 @@ from dotenv import load_dotenv
 # Only the integrated application's root config, never a prototype's backend/.env.
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
+DEFAULT_ORIGINS = "http://localhost:3100,http://127.0.0.1:3100"
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -34,11 +36,12 @@ class Settings:
     cookie_secure: bool = os.getenv("COOKIE_SECURE", "false").lower() == "true"
     # Opt-in, single-user machines only: signs a loopback client in as TEAM_USERNAME.
     auto_login: bool = os.getenv("AUTO_LOGIN", "false").lower() == "true"
+    # Compose sets its own ALLOWED_ORIGINS (port 3000). The native default covers the
+    # documented dev server on 3100 only: another local app on a common port such as 3000
+    # is same-site with the API, so listing it would let that app make writes and trigger
+    # AUTO_LOGIN with the owner's session.
     origins: tuple[str, ...] = tuple(
-        os.getenv(
-            "ALLOWED_ORIGINS",
-            "http://localhost:3000,http://127.0.0.1:3000,http://localhost:3100,http://127.0.0.1:3100",
-        ).split(",")
+        os.getenv("ALLOWED_ORIGINS", DEFAULT_ORIGINS).split(",")
     )
 
 

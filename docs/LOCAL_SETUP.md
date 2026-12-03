@@ -61,6 +61,8 @@ This is for a computer only you use. Keep both the API (`--host 127.0.0.1`) and 
 
 The frontend's `/api` proxy tells the API which `Host` each visitor used, and automatic sign-in is refused unless that is `localhost`, `127.0.0.1` or `[::1]`. The proxy also refuses it by itself for any other `Host`. So a visitor on your network who opens `http://<your-pc-ip>:3100`, or a web page that uses DNS rebinding to reach `127.0.0.1` under another name, gets the normal sign-in screen. Forwarding headers, a foreign `Origin` and a non-local peer are refused too, every other route still needs the session, and password sign-in is unchanged.
 
+Sessions expire after 24 hours and expired ones are deleted whenever a new one starts. Automatic sign-in cannot reuse an earlier session, because only a hash of each token is stored, so a client without a cookie gets a new session; the newest five automatic sessions are kept, and a browser holding an older one signs in again on its next `auth/me`.
+
 What this cannot cover: another user or program on the same computer can always reach loopback and will be signed in as you. If that is a concern, leave `AUTO_LOGIN` off. Binding a server to `0.0.0.0`, or putting your own reverse proxy in front of it, removes these protections; do not do either with `AUTO_LOGIN=true`.
 ## Local Qwen through Ollama
 
@@ -140,7 +142,7 @@ For a team environment, configure `DEMO_MODE=false`, `TEAM_USERNAME`, `TEAM_PASS
 .\.venv\Scripts\python.exe scripts\team_user.py
 ```
 
-Passwords are hashed, sessions use HttpOnly cookies, and API requests enforce ownership and origin checks. For HTTPS deployment, set `COOKIE_SECURE=true` and the intended `ALLOWED_ORIGINS` in the API environment. The supplied Compose file fixes allowed origins to local port 3000 and does not forward `COOKIE_SECURE` from `.env`; update its API environment mapping for deployment.
+Passwords are hashed, sessions use HttpOnly cookies, and API requests enforce ownership and origin checks. For HTTPS deployment, set `COOKIE_SECURE=true` and the intended `ALLOWED_ORIGINS` in the API environment. A native run allows only the origins of the documented dev server on port 3100 unless you set `ALLOWED_ORIGINS`; port 3000 is not in the default, because another local app on that common port is same-site with the API and could otherwise make changes with your session. The supplied Compose file sets its own allowed origins and fixes them to local port 3000 and does not forward `COOKIE_SECURE` from `.env`; update its API environment mapping for deployment.
 
 CI validates Compose configuration. Full Compose/Redis/Celery startup remains an acceptance check for the intended environment; native checks do not establish container deployment readiness.
 

@@ -2853,11 +2853,18 @@
             "default": 7
           },
           "starting_balance": {
-            "type": "number",
-            "maximum": 1000000000000.0,
-            "minimum": -1000000000000.0,
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1000000000000.0,
+                "minimum": -1000000000000.0
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Starting Balance",
-            "default": 0
+            "description": "The balance before the first recorded cash-flow transaction. Nobody has entered one until it is set, so shortfalls are not projected while it is null. 0 means 'not set' too: earlier versions saved 0 for every account, and a saved 0 cannot be told apart from that default."
           }
         },
         "additionalProperties": false,
@@ -2877,9 +2884,16 @@
             "title": "Days Ahead"
           },
           "starting_balance": {
-            "type": "number",
-            "maximum": 1000000000000.0,
-            "minimum": -1000000000000.0,
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1000000000000.0,
+                "minimum": -1000000000000.0
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Starting Balance"
           }
         },
@@ -4651,6 +4665,7 @@
         "properties": {
           "entry_id": {
             "type": "integer",
+            "maximum": 9.223372036854776e+18,
             "minimum": 1.0,
             "title": "Entry Id"
           }

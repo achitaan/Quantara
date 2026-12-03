@@ -224,13 +224,22 @@ def closing_brief(store, owner, day, closing, at=None):
     if not allowed:
         # Disabled, inside quiet hours or too stale: the tick retries until it is allowed or expires.
         return
-    stamp = day.date().isoformat()
-    built = closing_content(store, owner, stamp, closing, settings.tone)
-    if not built:
+    if routines.closing_backing_off(store, owner, at):
         return
-    content, meta = built
-    with store.lock, store.sessions.begin() as session:
-        posted = timeline.append(session, owner, "brief:" + stamp, "brief", content, meta)
+    stamp = day.date().isoformat()
+    try:
+        built = closing_content(store, owner, stamp, closing, settings.tone)
+        if not built:
+            return
+        content, meta = built
+        with store.lock, store.sessions.begin() as session:
+            posted = timeline.append(
+                session, owner, "brief:" + stamp, "brief", content, meta, at.isoformat()
+            )
+    except Exception:
+        log.exception("Closing brief for %s failed", stamp)
+        routines.note_closing_failure(store, owner, stamp, at)
+        return
     if posted:
         routines.note_closing(store, owner, stamp, at)
 

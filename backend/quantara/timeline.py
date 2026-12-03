@@ -15,6 +15,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    or_,
     select,
     func,
 )
@@ -22,6 +23,16 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from .db import Base
+
+# How the catch-up recap names the companion's own routine posts.
+ROUTINE_LABELS = {
+    "morning_brief": ("morning brief", "morning briefs"),
+    "closing_brief": ("closing brief", "closing briefs"),
+    "portfolio_check": ("portfolio check", "portfolio checks"),
+    "cash_flow": ("cash-flow notice", "cash-flow notices"),
+    "weekly_review": ("weekly review", "weekly reviews"),
+    "follow_up": ("follow-up", "follow-ups"),
+}
 
 
 class Entry(Base):
@@ -179,19 +190,28 @@ def catch_up(store, owner, turn_id):
                 owned, Entry.role == "assistant", watermark <= cutoff
             )
         )
+        routine = Entry.meta["routine"].as_string()
         scope = (
             owned,
             Entry.id > (previous or 0),
             Entry.id <= cutoff,
-            Entry.role.in_(roles),
+            or_(Entry.role.in_(roles), routine.is_not(None)),
         )
-        totals = dict(
-            session.execute(
-                select(Entry.role, func.count(Entry.id))
-                .where(*scope)
-                .group_by(Entry.role)
-            ).all()
-        )
+        # Proactive routine posts are counted under their own names; plain price alerts,
+        # briefs and tool runs under their roles.
+        counted = {}
+        for role, name, count in session.execute(
+            select(Entry.role, routine, func.count(Entry.id))
+            .where(*scope)
+            .group_by(Entry.role, routine)
+        ).all():
+            category = name if name else ("closing_brief" if role == "brief" else role)
+            counted[category] = counted.get(category, 0) + count
+        names = {"watch": roles["watch"], **ROUTINE_LABELS, "action": roles["action"]}
+        for category in counted:
+            names.setdefault(category, (category.replace("_", " "),) * 2)
+        order = [c for c in names if c in counted]
+        totals = counted
         highlights = list(
             session.scalars(
                 select(Entry).where(*scope).order_by(Entry.id.desc()).limit(4)
@@ -242,15 +262,14 @@ def catch_up(store, owner, turn_id):
             snippet = (
                 cleaned
                 if len(cleaned) <= 220
-                else cleaned[:217].rsplit(" ", 1)[0] + "…"
+                else cleaned[:217].rsplit(" ", 1)[0] + "â€¦"
             )
             return re.sub(r"([\\*_\[\]`<>])", r"\\\1", snippet)
 
         if totals:
             counts = [
-                f"{totals[role]} {names[totals[role] != 1]}"
-                for role, names in roles.items()
-                if role in totals
+                f"{totals[category]} {names[category][totals[category] != 1]}"
+                for category in order
             ]
             period = (
                 "Since your last catch-up"
@@ -277,21 +296,21 @@ def catch_up(store, owner, turn_id):
                         ):
                             detail += f" Simulated return {total_return:+.2%}."
                 at = str(item.meta.get("observed_at") or item.created_at)[:10]
-                bullets.append(f"- {at} · {detail} [entry:{item.id}]")
+                bullets.append(f"- {at} Â· {detail} [entry:{item.id}]")
             if sum(totals.values()) > len(highlights):
                 paragraphs.append("Your four most recent updates")
             paragraphs.append("\n".join(bullets))
         elif previous is not None:
             paragraphs = [
-                "There are no new price alerts, closing briefs, or completed tool runs since your last catch-up."
+                "There are no new price alerts, briefs, routine notes, or completed tool runs since your last catch-up."
             ]
         else:
             paragraphs = [
-                "Your research history has no price alerts, closing briefs, or completed tool runs yet."
+                "Your research history has no price alerts, briefs, routine notes, or completed tool runs yet."
             ]
         if question:
             paragraphs.append(
-                f"Earlier you asked “{excerpt(question)}” [entry:{question.id}]"
+                f"Earlier you asked â€œ{excerpt(question)}â€ [entry:{question.id}]"
             )
         if symbols:
             paragraphs.append(

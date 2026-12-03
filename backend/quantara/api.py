@@ -179,7 +179,7 @@ def create_app(settings=None, store=None):
             raise refuse
         username = os.getenv("TEAM_USERNAME", "demo" if settings.demo_mode else "")
         try:
-            token = store.start_session(username)
+            token = store.start_session(username, auto=True)
         except KeyError:
             raise refuse from None  # only the account that already exists is ever used
         response.set_cookie(

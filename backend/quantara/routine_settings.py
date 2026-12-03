@@ -98,7 +98,21 @@ class PortfolioCheck(Schema):
 class CashFlow(Schema):
     enabled: bool = True
     days_ahead: int = Field(default=7, ge=1, le=90)
-    starting_balance: float = Field(default=0, ge=-1e12, le=1e12, allow_inf_nan=False)
+    starting_balance: float | None = Field(
+        default=None,
+        ge=-1e12,
+        le=1e12,
+        allow_inf_nan=False,
+        description="The balance before the first recorded cash-flow transaction. Nobody "
+        "has entered one until it is set, so shortfalls are not projected while it is "
+        "null. 0 means 'not set' too: earlier versions saved 0 for every account, and a "
+        "saved 0 cannot be told apart from that default.",
+    )
+
+    @field_validator("starting_balance")
+    @classmethod
+    def zero_means_unset(cls, value):
+        return None if value == 0 else value
 
 
 class WeeklyReview(Schema):
@@ -260,11 +274,8 @@ def settings_key(owner):
     return stable_key(owner, "companion-settings")
 
 
-def load(store, owner):
-    try:
-        saved = store.get("companion_settings", settings_key(owner), owner)
-    except KeyError:
-        return CompanionSettings()
+def read(saved):
+    """Settings from a saved payload; defaults when it cannot be read."""
     try:
         return CompanionSettings.model_validate(
             {k: v for k, v in saved.items() if k != "id"}
@@ -274,20 +285,37 @@ def load(store, owner):
         return CompanionSettings()
 
 
+def load(store, owner):
+    try:
+        saved = store.get("companion_settings", settings_key(owner), owner)
+    except KeyError:
+        return CompanionSettings()
+    return read(saved)
+
+
 def update(store, owner, patch):
-    """Apply a partial update and return the saved settings."""
+    """Apply a partial update and return the saved settings.
+
+    The saved settings are read, merged and written inside one edit lock, so two saves
+    that change different fields cannot overwrite each other.
+    """
     patch = dict(patch)
     level = patch.pop("proactivity", None)
-    current = load(store, owner).model_dump(mode="json")
-    if level in PRESETS:
-        for routine in ROUTINE_IDS:
-            current["routines"][routine]["enabled"] = routine in PRESETS[level]
-    merged = merge(current, patch)
-    merged["proactivity"] = derive_level(merged["routines"])
-    value = CompanionSettings.model_validate(merged).model_dump(mode="json")
     ident = settings_key(owner)
-    store.create_once("companion_settings", owner, value, ident)
+    store.create_once(
+        "companion_settings",
+        owner,
+        CompanionSettings().model_dump(mode="json"),
+        ident,
+    )
     with store.edit("companion_settings", ident, owner) as saved:
+        current = read(saved).model_dump(mode="json")
+        if level in PRESETS:
+            for routine in ROUTINE_IDS:
+                current["routines"][routine]["enabled"] = routine in PRESETS[level]
+        merged = merge(current, patch)
+        merged["proactivity"] = derive_level(merged["routines"])
+        value = CompanionSettings.model_validate(merged).model_dump(mode="json")
         saved.clear()
         saved.update(value)
     return CompanionSettings.model_validate(value)

@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import date, datetime, time, timedelta, timezone
 import os
+from threading import Barrier
 from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
@@ -164,7 +165,7 @@ def test_partial_updates_keep_the_rest_and_bad_values_are_rejected_clearly(ws):
     assert changed["tone"] == "detailed"
     assert changed["quiet_hours"] == {"enabled": True, "start": "22:00", "end": "06:30"}
     assert changed["routines"]["cash_flow"]["days_ahead"] == 14
-    assert changed["routines"]["cash_flow"]["starting_balance"] == 0
+    assert changed["routines"]["cash_flow"]["starting_balance"] is None
     assert changed["routines"]["weekly_review"] == {
         "enabled": True,
         "weekday": "monday",
@@ -287,7 +288,7 @@ def morning(client):
 
 
 def test_morning_brief_posts_once_per_session_across_repeated_and_overlapping_ticks(
-    ws, tmp_path
+    ws, tmp_path, monkeypatch
 ):
     client, store = ws
     portfolio(store, CONCENTRATED)
@@ -310,18 +311,33 @@ def test_morning_brief_posts_once_per_session_across_repeated_and_overlapping_ti
     )  # first sight: the routine is armed, nothing is late-delivered
     routines.tick(store, local(2025, 3, 3, 8, 29))
     assert morning(client) == []
-    routines.tick(store, local(2025, 3, 3, 8, 31))
-    routines.tick(store, local(2025, 3, 3, 8, 32))
-    routines.tick(store, local(2025, 3, 3, 10, 0))
     # The native thread and a Celery worker each have their own store on the same database.
+    # They tick first, together, before any period is recorded, and each one holds its post
+    # at a barrier until all four have composed the brief, so the inserts really race.
     other = Store("sqlite:///" + str(tmp_path / "routines.db"))
+    arrived = []
+    barrier = Barrier(4)
+    real_post = routines.post
+
+    def gated_post(*args):
+        arrived.append(1)
+        barrier.wait(10)
+        return real_post(*args)
+
+    monkeypatch.setattr(routines, "post", gated_post)
     with ThreadPoolExecutor(4) as pool:
         list(
             pool.map(
-                lambda s: routines.tick(s, local(2025, 3, 3, 8, 40)),
+                lambda s: routines.tick(s, local(2025, 3, 3, 8, 31)),
                 [store, other, store, other],
             )
         )
+    monkeypatch.setattr(routines, "post", real_post)
+    assert len(arrived) == 4  # every ticker reached the insert before any finished
+    assert len(morning(client)) == 1
+    routines.tick(store, local(2025, 3, 3, 8, 31))
+    routines.tick(store, local(2025, 3, 3, 8, 32))
+    routines.tick(store, local(2025, 3, 3, 10, 0))
     [entry] = morning(client)
     assert entry["role"] == "brief"
     assert entry["key"] == "routine:morning_brief:2025-03-03"
@@ -642,7 +658,16 @@ def closed_watch(store, session="2025-03-03"):
     return watch, closing
 
 
-def test_closing_brief_keeps_its_behaviour_but_respects_enabled_quiet_hours_and_staleness(
+def close_session(store, watch, session):
+    """Mark `session` as the one the watch last observed to close."""
+    closing = calendar().session_close(session).to_pydatetime()
+    with store.edit("watch", watch["id"], OWNER) as saved:
+        saved["closed_session"] = session
+        saved["observed_at"] = closing.isoformat()
+    return closing
+
+
+def test_closing_brief_keeps_its_behaviour_but_respects_quiet_hours_and_staleness(
     ws, monkeypatch
 ):
     client, store = ws
@@ -652,9 +677,6 @@ def test_closing_brief_keeps_its_behaviour_but_respects_enabled_quiet_hours_and_
         lambda *_: pytest.fail("no market fetch expected"),
     )
     watch, closing = closed_watch(store)
-    put(client, routines={"closing_brief": {"enabled": False}})
-    watches.tick(store, closing + timedelta(minutes=1))
-    assert posted(client, "closing_brief") == []
     put(
         client,
         routines={"closing_brief": {"enabled": True}},
@@ -676,9 +698,7 @@ def test_closing_brief_keeps_its_behaviour_but_respects_enabled_quiet_hours_and_
     assert client.get(BASE + "routines").json()[1]["last_result"]["status"] == "posted"
     # A brief held back for more than a day and a half is dropped, not delivered stale.
     cal = calendar()
-    tuesday = cal.session_close("2025-03-04").to_pydatetime()
-    with store.edit("watch", watch["id"], OWNER) as saved:
-        saved["closed_session"] = "2025-03-04"
+    tuesday = close_session(store, watch, "2025-03-04")
     watches.closing_brief(
         store,
         OWNER,
@@ -695,6 +715,87 @@ def test_closing_brief_keeps_its_behaviour_but_respects_enabled_quiet_hours_and_
         tuesday + timedelta(hours=10),
     )
     assert len(posted(client, "closing_brief")) == 2
+
+
+def test_closing_brief_is_not_sent_for_a_close_that_happened_while_it_was_off(
+    ws, monkeypatch
+):
+    client, store = ws
+    monkeypatch.setattr(
+        watches.market,
+        "fetch_market",
+        lambda *_: pytest.fail("no market fetch expected"),
+    )
+    watch, closing = closed_watch(store)
+    put(client, routines={"closing_brief": {"enabled": False}})
+    watches.tick(store, closing + timedelta(minutes=1))
+    assert posted(client, "closing_brief") == []
+    # Switched back on well within 36 hours: the missed close is not delivered late.
+    put(client, routines={"closing_brief": {"enabled": True}})
+    for hours in (1, 2, 3):
+        watches.tick(store, closing + timedelta(hours=hours))
+    assert posted(client, "closing_brief") == []
+    # The next close happens while it is on, so it is delivered.
+    next_close = close_session(store, watch, "2025-03-04")
+    watches.tick(store, next_close + timedelta(minutes=1))
+    [brief] = posted(client, "closing_brief")
+    assert brief["key"] == "brief:2025-03-04"
+    # Off and on again around a close that was seen while on changes nothing: no repeat.
+    put(client, routines={"closing_brief": {"enabled": False}})
+    watches.tick(store, next_close + timedelta(minutes=5))
+    put(client, routines={"closing_brief": {"enabled": True}})
+    watches.tick(store, next_close + timedelta(minutes=6))
+    assert len(posted(client, "closing_brief")) == 1
+
+
+def test_closing_brief_is_stamped_with_the_time_it_was_delivered_at_not_the_clock(
+    ws, monkeypatch
+):
+    client, store = ws
+    monkeypatch.setattr(
+        watches.market,
+        "fetch_market",
+        lambda *_: pytest.fail("no market fetch expected"),
+    )
+    _, closing = closed_watch(store)
+    moment = closing + timedelta(minutes=3)
+    watches.tick(store, moment)
+    [brief] = posted(client, "closing_brief")
+    assert brief["created_at"] == moment.isoformat()
+    state = client.get(BASE + "routines").json()[1]
+    assert state["last_run_at"] == moment.isoformat()
+
+
+def test_a_closing_brief_that_cannot_be_built_is_recorded_and_retried_after_a_pause(
+    ws, monkeypatch
+):
+    client, store = ws
+    monkeypatch.setattr(
+        watches.market,
+        "fetch_market",
+        lambda *_: pytest.fail("no market fetch expected"),
+    )
+    watch, closing = closed_watch(store)
+    calls = []
+    real = watches.closing_content
+
+    def broken(*args, **kwargs):
+        calls.append(1)
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(watches, "closing_content", broken)
+    watches.tick(store, closing + timedelta(minutes=1))
+    watches.tick(store, closing + timedelta(minutes=2))
+    watches.tick(store, closing + timedelta(minutes=5))
+    assert len(calls) == 1  # backs off instead of failing every minute
+    info = client.get(BASE + "routines").json()[1]
+    assert info["last_result"]["status"] == "could_not_run"
+    assert "closing brief" in info["last_result"]["message"]
+    assert "boom" not in info["last_result"]["message"]
+    monkeypatch.setattr(watches, "closing_content", real)
+    watches.tick(store, closing + timedelta(minutes=12))
+    assert len(posted(client, "closing_brief")) == 1
+    assert client.get(BASE + "routines").json()[1]["last_result"]["status"] == "posted"
 
 
 def test_balanced_accounts_still_get_one_closing_brief_per_session(ws, monkeypatch):
@@ -725,7 +826,8 @@ def test_portfolio_check_reports_a_breach_once_and_then_only_real_changes(ws):
     [first] = checks(client)
     assert (
         first["role"] == "watch"
-        and "AAPL is 80.0% of the portfolio, above your 35% limit." in first["content"]
+        and "AAPL is 80.0% of the portfolio at its last recorded trade price (2025-01-03), above your 35% limit."
+        in first["content"]
     )
     assert "not live market prices" in first["content"]
     assert (
@@ -904,7 +1006,8 @@ def test_cash_flow_announces_each_upcoming_payment_and_shortfall_once(ws):
         "balance would fall below zero on 2025-04-05 (about -1,000.00 CAD)"
         in entry["content"]
     )
-    assert "starting balance -4,000.00 CAD" in entry["content"]
+    assert "opening balance you entered (-4,000.00 CAD)" in entry["content"]
+    assert "recorded balance" not in entry["content"]
     assert entry["meta"]["shortfall"]["date"] == "2025-04-05" and entry["meta"][
         "recorded_through"
     ].startswith("2025-03-06")
@@ -932,6 +1035,14 @@ def test_cash_flow_stays_silent_without_anything_due_and_says_when_nothing_is_re
     seed_cashbook(store)
     put(client, routines={"cash_flow": {"days_ahead": 1}})
     routines.tick(store, t + timedelta(hours=2))
+    assert posted(client, "cash_flow") == []
+    # Without an opening balance only payments are checked, and the message says so.
+    assert (
+        "No recurring payment falls within the next 1 day."
+        in client.get(BASE + "routines").json()[3]["last_result"]["message"]
+    )
+    put(client, routines={"cash_flow": {"starting_balance": 500}})
+    routines.tick(store, t + timedelta(hours=4))
     assert posted(client, "cash_flow") == []
     assert (
         "No recurring payment or shortfall"
@@ -1468,3 +1579,496 @@ def test_both_schedulers_run_the_routines(tmp_path, monkeypatch):
     worker.watch_market()
     watches.tick(Store(url))
     assert len(calls) == 2
+
+
+# --- review fixes ---------------------------------------------------------------------------
+
+
+def force_tick_state(store, routine):
+    return routines.load_state(store, OWNER).get(routine, {})
+
+
+def test_a_time_zone_change_does_not_skip_a_brief_the_new_zone_has_not_had(ws):
+    client, store = ws
+    portfolio(store, CONCENTRATED)
+    put(client, timezone="Asia/Tokyo")
+    routines.tick(store, local(2025, 3, 11, 7, 0, "Asia/Tokyo"))
+    routines.tick(store, local(2025, 3, 11, 8, 31, "Asia/Tokyo"))
+    assert [e["key"] for e in morning(client)] == ["routine:morning_brief:2025-03-11"]
+    # Moving west: Tuesday 11 March is still ahead in Toronto, with its own 08:30.
+    put(client, timezone="America/Toronto")
+    routines.tick(store, local(2025, 3, 11, 8, 29))
+    assert len(morning(client)) == 1
+    routines.tick(store, local(2025, 3, 11, 8, 31))
+    routines.tick(store, local(2025, 3, 11, 8, 40))
+    routines.tick(store, local(2025, 3, 11, 9, 0))
+    first, second = morning(client)
+    assert first["meta"]["period"] == second["meta"]["period"] == "2025-03-11"
+    assert second["key"] == "routine:morning_brief:2025-03-11:America/Toronto"
+    assert second["created_at"] == local(2025, 3, 11, 8, 31).isoformat()
+    # Back where it started on the same day, the zone's own brief is due again, once.
+    put(client, timezone="Asia/Tokyo")
+    routines.tick(store, local(2025, 3, 11, 20, 45, "Asia/Tokyo"))
+    assert len(morning(client)) == 2
+
+
+def test_a_routine_that_raises_is_not_retried_every_tick(ws, monkeypatch):
+    client, store = ws
+    portfolio(store, CONCENTRATED)
+    calls = {"morning_brief": 0, "portfolio_check": 0}
+    for name in calls:
+
+        def broken(_, name=name):
+            calls[name] += 1
+            raise RuntimeError("boom")
+
+        monkeypatch.setitem(
+            routines.ROUTINES, name, replace(routines.ROUTINES[name], compose=broken)
+        )
+    routines.tick(store, local(2025, 3, 3, 7, 0))
+    for minute in (31, 32, 35, 40):
+        routines.tick(store, local(2025, 3, 3, 8, minute))
+    assert calls["morning_brief"] == 1  # scheduled: waits out the retry pause
+    routines.tick(store, local(2025, 3, 3, 8, 42))
+    assert calls["morning_brief"] == 2
+    assert calls["portfolio_check"] == 2  # a condition waits out its 15-minute interval
+    info = client.get(BASE + "routines").json()[0]
+    assert info["last_result"]["status"] == "could_not_run"
+
+
+def test_a_manual_run_does_not_change_when_the_scheduled_check_runs(ws):
+    client, store = ws
+    record = portfolio(store, CONCENTRATED)
+    first = local(2025, 3, 3, 12, 0)
+    routines.tick(store, first)
+    assert len(checks(client)) == 1
+    before = force_tick_state(store, "portfolio_check")
+    routines.run_now(store, OWNER, "portfolio_check", first + timedelta(minutes=10))
+    after = force_tick_state(store, "portfolio_check")
+    assert after["last_check_at"] == before["last_check_at"] == first.isoformat()
+    assert after["last_run_at"] == (first + timedelta(minutes=10)).isoformat()
+    # The scheduled check is due 15 minutes after the previous scheduled one, not the manual one.
+    add_tx(
+        store,
+        record,
+        tx("b9", "buy", "2025-03-04T14:30:00Z", symbol="MSFT", quantity=1, price=100),
+    )
+    routines.tick(store, first + timedelta(minutes=16))
+    assert any("MSFT: new position" in e["content"] for e in checks(client))
+
+
+def test_a_manual_run_marks_what_it_reported_so_the_next_scheduled_check_stays_quiet(
+    ws,
+):
+    client, store = ws
+    portfolio(store, CONCENTRATED)
+    seed_cashbook(store)
+    put(client, routines={"cash_flow": {"starting_balance": -4000}})
+    moment = local(2025, 4, 3, 12, 0)
+    result = routines.run_now(store, OWNER, "portfolio_check", moment)
+    assert result["status"] == "posted"
+    result = routines.run_now(store, OWNER, "cash_flow", moment)
+    assert result["status"] == "posted"
+    for minutes in (20, 90, 200):
+        routines.tick(store, moment + timedelta(minutes=minutes))
+    assert len(checks(client)) == 1 and len(posted(client, "cash_flow")) == 1
+    assert all(e["meta"]["manual"] for e in checks(client))
+
+
+def test_a_manual_failure_leaves_the_scheduled_failure_alone(ws, monkeypatch):
+    client, store = ws
+
+    def unavailable(_):
+        raise routines.Unavailable("Not today")
+
+    monkeypatch.setitem(
+        routines.ROUTINES,
+        "morning_brief",
+        replace(routines.ROUTINES["morning_brief"], compose=unavailable),
+    )
+    routines.tick(store, local(2025, 3, 3, 7, 0))
+    routines.tick(store, local(2025, 3, 3, 8, 31))
+    scheduled = force_tick_state(store, "morning_brief")
+    assert scheduled["failed_period"] == "2025-03-03"
+    assert scheduled["failed_at"] == local(2025, 3, 3, 8, 31).isoformat()
+    routines.run_now(store, OWNER, "morning_brief", local(2025, 3, 3, 8, 50))
+    manual = force_tick_state(store, "morning_brief")
+    assert manual["failed_period"] == "2025-03-03"
+    assert manual["failed_at"] == scheduled["failed_at"]
+    assert manual["last_check_at"] == scheduled["last_check_at"]
+    assert manual["last_run_at"] == local(2025, 3, 3, 8, 50).isoformat()
+    assert manual["last_result"]["status"] == "could_not_run"
+    # A manual success does not clear it either; only a scheduled run does.
+    monkeypatch.setitem(
+        routines.ROUTINES,
+        "morning_brief",
+        replace(routines.ROUTINES["morning_brief"], compose=routines.morning_brief),
+    )
+    portfolio(store, CONCENTRATED)
+    routines.run_now(store, OWNER, "morning_brief", local(2025, 3, 3, 8, 52))
+    assert force_tick_state(store, "morning_brief")["failed_period"] == "2025-03-03"
+    routines.tick(store, local(2025, 3, 3, 8, 55))
+    assert force_tick_state(store, "morning_brief")["failed_period"] is None
+
+
+def test_weekdays_only_goes_by_the_day_a_routine_is_delivered(ws):
+    client, store = ws
+    portfolio(store, CONCENTRATED)
+    put(client, weekdays_only=True, routines={"morning_brief": {"time": "23:30"}})
+    routines.tick(store, local(2025, 3, 7, 12, 0))  # Friday
+    # Due Friday 23:30, held back by quiet hours to Saturday 07:00: Saturday is no delivery day.
+    routines.tick(store, local(2025, 3, 7, 23, 40))
+    routines.tick(store, local(2025, 3, 8, 7, 1))
+    routines.tick(store, local(2025, 3, 8, 7, 30))
+    assert morning(client) == []
+    put(client, weekdays_only=False)
+    routines.tick(store, local(2025, 3, 8, 7, 31))
+    assert [e["meta"]["period"] for e in morning(client)] == ["2025-03-07"]
+
+
+def test_a_deferred_scheduled_routine_is_found_on_the_last_minute_of_its_window(ws):
+    client, store = ws
+    seed_week(store)
+    put(
+        client,
+        routines={"weekly_review": {"weekday": "friday", "time": "23:30"}},
+    )
+    routines.tick(store, local(2025, 3, 7, 12, 0))
+    # Due Friday 23:30 and held to Saturday 07:00; its 24-hour window ends Sunday 07:00,
+    # two calendar days after the day it was due.
+    routines.tick(store, local(2025, 3, 7, 23, 45))
+    assert posted(client, "weekly_review") == []
+    routines.tick(store, local(2025, 3, 9, 7, 0))
+    [review] = posted(client, "weekly_review")
+    assert review["key"] == "routine:weekly_review:2025-W10"
+    assert review["meta"]["window_end"] == local(2025, 3, 9, 7, 0).isoformat()
+    routines.tick(store, local(2025, 3, 9, 7, 1))
+    assert len(posted(client, "weekly_review")) == 1
+
+
+def test_cash_flow_does_not_project_a_shortfall_from_an_opening_balance_nobody_entered(
+    ws,
+):
+    client, store = ws
+    seed_cashbook(store)
+    assert client.get(BASE + "settings").json()["routines"]["cash_flow"][
+        "starting_balance"
+    ] is None
+    # The recorded flows alone add up to a positive amount here, but a ledger of only
+    # outflows would look "below zero" from nothing at all.
+    with store.edit("cashbook", "cashbook:" + OWNER, OWNER) as saved:
+        saved["transactions"] = [
+            t for t in saved["transactions"] if t["category"] == "rent"
+        ]
+    moment = local(2025, 4, 3, 12, 0)
+    routines.tick(store, moment)
+    [entry] = posted(client, "cash_flow")
+    text = entry["content"]
+    assert "2025-04-05 · rent · -1,500.00 CAD" in text
+    assert "Add an opening balance in Settings to check for shortfalls." in text
+    assert "below zero" not in text and "balance" not in text.replace(
+        "opening balance", ""
+    )
+    assert entry["meta"]["shortfall"] is None
+    assert entry["meta"]["opening_balance"] is None
+    # Once an opening balance is entered the same data can fall short, in "projected" words.
+    put(client, routines={"cash_flow": {"starting_balance": 5000}})
+    routines.tick(store, moment + timedelta(hours=2))
+    shortfall = posted(client, "cash_flow")[-1]["content"]
+    assert "projected balance would fall below zero on 2025-04-05" in shortfall
+    assert "recorded balance" not in shortfall
+    assert "Add an opening balance" not in shortfall
+
+
+def test_a_saved_zero_opening_balance_counts_as_not_set(ws):
+    client, store = ws
+    assert cfg.CashFlow(starting_balance=0).starting_balance is None
+    # Settings saved by earlier versions hold 0 for every account.
+    client.get(BASE + "settings")
+    value = cfg.CompanionSettings().model_dump(mode="json")
+    value["routines"]["cash_flow"]["starting_balance"] = 0.0
+    store.create_once("companion_settings", OWNER, value, cfg.settings_key(OWNER))
+    assert cfg.load(store, OWNER).routines.cash_flow.starting_balance is None
+    assert client.get(BASE + "settings").json()["routines"]["cash_flow"][
+        "starting_balance"
+    ] is None
+    set_ = put(client, routines={"cash_flow": {"starting_balance": 250.5}})
+    assert set_["routines"]["cash_flow"]["starting_balance"] == 250.5
+    assert put(client, tone="detailed")["routines"]["cash_flow"]["starting_balance"] == 250.5
+    assert put(client, routines={"cash_flow": {"starting_balance": 0}})["routines"][
+        "cash_flow"
+    ]["starting_balance"] is None
+    put(client, routines={"cash_flow": {"starting_balance": -10}})
+    cleared = put(client, routines={"cash_flow": {"starting_balance": None}})
+    assert cleared["routines"]["cash_flow"]["starting_balance"] is None
+    assert (
+        client.put(
+            BASE + "settings",
+            json={"routines": {"cash_flow": {"starting_balance": 1e13}}},
+        ).status_code
+        == 422
+    )
+
+
+def test_concurrent_settings_saves_do_not_overwrite_each_other(ws, monkeypatch):
+    client, store = ws
+    reached = []
+    barrier = Barrier(2)
+    real = cfg.merge
+
+    def held(base, patch):
+        # Both saves read the settings before either writes them, unless the whole
+        # read-merge-write is inside one lock; then the second can only wait.
+        reached.append(1)
+        try:
+            barrier.wait(0.5)
+        except Exception:
+            pass
+        return real(base, patch)
+
+    monkeypatch.setattr(cfg, "merge", held)
+    changes = [
+        {"tone": "detailed"},
+        {"routines": {"cash_flow": {"days_ahead": 21}}},
+    ]
+    with ThreadPoolExecutor(2) as pool:
+        list(pool.map(lambda patch: cfg.update(store, OWNER, patch), changes))
+    saved = cfg.load(store, OWNER)
+    assert saved.tone == "detailed" and saved.routines.cash_flow.days_ahead == 21
+
+
+def test_catch_up_names_routine_posts_instead_of_counting_them_as_alerts(ws):
+    client, store = ws
+    with store.sessions.begin() as session:
+        timeline.append(session, OWNER, "alert", "watch", "AMD crossed.", {"symbol": "AMD"})
+        timeline.append(session, OWNER, "b", "brief", "Morning brief", {"routine": "morning_brief"})
+        timeline.append(session, OWNER, "p", "watch", "Portfolio check", {"routine": "portfolio_check"})
+        timeline.append(session, OWNER, "c", "watch", "Cash flow", {"routine": "cash_flow"})
+        timeline.append(session, OWNER, "c2", "watch", "Cash flow", {"routine": "cash_flow"})
+        timeline.append(session, OWNER, "w", "brief", "Weekly review", {"routine": "weekly_review"})
+        timeline.append(session, OWNER, "f", "assistant", "Loose ends", {"routine": "follow_up"})
+        timeline.append(session, OWNER, "old", "brief", "Closing brief 2024")
+        timeline.append(session, OWNER, "cb", "brief", "Closing brief", {"routine": "closing_brief"})
+        timeline.append(session, OWNER, "plain", "assistant", "Just an answer")
+    recap = timeline.catch_up(store, OWNER, "none")["content"]
+    assert (
+        "you have 1 price alert, 1 morning brief, 2 closing briefs, 1 portfolio check, "
+        "2 cash-flow notices, 1 weekly review, 1 follow-up." in recap
+    )
+    assert "closing brief," not in recap.replace("2 closing briefs", "")
+
+
+def test_an_oversized_seen_id_is_rejected_not_a_server_error(ws):
+    client, _ = ws
+    assert client.post(BASE + "inbox/seen", json={"entry_id": 2**63}).status_code == 422
+    assert client.post(BASE + "inbox/seen", json={"entry_id": 10**30}).status_code == 422
+    assert (
+        client.post(BASE + "inbox/seen", json={"entry_id": 2**63 - 1}).status_code == 404
+    )
+
+
+def test_the_native_default_origins_leave_out_port_3000_which_only_compose_uses():
+    from quantara.config import DEFAULT_ORIGINS
+
+    origins = DEFAULT_ORIGINS.split(",")
+    assert origins == ["http://localhost:3100", "http://127.0.0.1:3100"]
+
+
+# --- holdings valuation from recorded market data ------------------------------------------------
+
+
+def daily_dataset(store, rows, name="Daily closes", interval="1d", fixture=False):
+    """rows: (symbol, session date, close) for daily data or (symbol, UTC time, close)."""
+    cal = calendar()
+    bars = []
+    for symbol, when, close in rows:
+        if interval == "1d":
+            stamp = cal.session_open(when).to_pydatetime().isoformat()
+        else:
+            stamp = when
+        bars.append(
+            {
+                "timestamp": stamp,
+                "symbol": symbol,
+                "open": close,
+                "high": close,
+                "low": close,
+                "close": close,
+                "volume": 1,
+            }
+        )
+    bars.sort(key=lambda b: (b["timestamp"], b["symbol"]))
+    return store.create(
+        "dataset",
+        OWNER,
+        {
+            "name": name,
+            "interval": interval,
+            "source": "test",
+            "coverage": "test",
+            "fixture": fixture,
+            "bars": bars,
+            "actions": [],
+        },
+    )
+
+
+NOON = local(2025, 3, 5, 12, 0)  # Wednesday 17:00 UTC: the 5 March daily bar is not complete
+
+
+def test_holdings_are_valued_at_the_latest_completed_dataset_close_with_its_date(ws):
+    client, store = ws
+    portfolio(store, CONCENTRATED)  # AAPL 80 bought at 100; cash 2,000
+    daily_dataset(
+        store,
+        [
+            ("AAPL", "2025-02-27", 110.0),
+            ("AAPL", "2025-02-28", 120.0),
+            ("AAPL", "2025-03-05", 999.0),  # its session has not closed yet
+        ],
+    )
+    routines.tick(store, NOON)
+    [entry] = checks(client)
+    # 80 x 120 = 9,600 of 11,600 in total
+    assert (
+        "AAPL is 82.8% of the portfolio at the 2025-02-28 close, above your 35% limit."
+        in entry["content"]
+    )
+    assert "last recorded trade price" not in entry["content"]
+    assert "Daily closes" in entry["content"]
+    sources = [s["name"] for s in entry["meta"]["sources"]]
+    assert sources == [
+        "Recorded portfolio transactions",
+        "Recorded market data: Daily closes",
+    ]
+    assert entry["meta"]["largest_position"]["price_basis"] == "dataset"
+    run_ = routines.run_now(store, OWNER, "morning_brief", NOON)["entry"]["content"]
+    assert "AAPL: 80 · 120.00 at the 2025-02-28 close" in run_
+    assert "valued at the latest completed close" in run_
+    # Once that session has closed its bar counts.
+    after = routines.run_now(store, OWNER, "portfolio_check", NOON + timedelta(hours=6))
+    assert "at the 2025-03-05 close" in after["entry"]["content"]
+
+
+def test_holdings_without_a_dataset_fall_back_to_the_last_trade_price_and_say_so(ws):
+    client, store = ws
+    portfolio(
+        store,
+        [
+            tx("d1", "deposit", "2025-01-02T14:30:00Z", amount=10000),
+            tx("b1", "buy", "2025-01-03T14:30:00Z", symbol="AAPL", quantity=40, price=100),
+            tx("b2", "buy", "2025-01-03T14:30:00Z", symbol="MSFT", quantity=40, price=100),
+        ],
+    )
+    daily_dataset(store, [("MSFT", "2025-02-27", 50.0), ("MSFT", "2025-02-28", 50.0)])
+    daily_dataset(
+        store,
+        [("AAPL", "2025-02-28", 1.0), ("AAPL", "2025-03-03", 1.0)],
+        name="Made up",
+        fixture=True,
+    )
+    routines.tick(store, NOON)
+    [entry] = checks(client)
+    text = entry["content"]
+    assert (
+        "AAPL is 50.0% of the portfolio at its last recorded trade price (2025-01-03), above your 35% limit."
+        in text
+    )
+    assert "AAPL is valued at the last recorded trade price because no market dataset covers it" in text
+    assert "Made up" not in text  # a synthetic fixture is never a market close
+    assert entry["meta"]["largest_position"]["price_basis"] == "trade"
+
+
+def test_the_latest_close_across_intervals_is_the_one_that_was_known_last(ws):
+    _, store = ws
+    record = portfolio(store, CONCENTRATED)
+    daily_dataset(store, [("AAPL", "2025-03-03", 101.0), ("AAPL", "2025-03-04", 102.0)])
+    # A five-minute bar that ended after the daily close, and one still in progress.
+    daily_dataset(
+        store,
+        [
+            ("AAPL", "2025-03-04T21:50:00+00:00", 103.0),  # ends 21:55, after the 21:00 close
+            ("AAPL", "2025-03-05T16:55:00+00:00", 150.0),  # ends 17:00, not past `at`
+        ],
+        name="Intraday",
+        interval="5m",
+    )
+    at = datetime(2025, 3, 5, 16, 59, tzinfo=timezone.utc)
+
+    def closes(symbols):
+        return routines.dataset_closes(store, OWNER, symbols, at)
+
+    found = closes(["AAPL"])["AAPL"]
+    assert (found["close"], found["interval"]) == (103.0, "5m")
+    position = routines.valuation(record, closes)["positions"]["AAPL"]
+    assert position["phrase"] == "at the 2025-03-04 21:55 UTC close of its 5m bar"
+    # Equal moments prefer the daily close.
+    at2 = datetime(2025, 3, 4, 22, 0, tzinfo=timezone.utc)
+    daily_dataset(
+        store,
+        [("AAPL", "2025-03-04T20:55:00+00:00", 77.0)],  # ends 21:00 = the daily close
+        name="Late",
+        interval="5m",
+    )
+    found = routines.dataset_closes(store, OWNER, ["AAPL"], at2)["AAPL"]
+    assert found["close"] == 103.0  # the 21:55 bar is still the latest
+    at3 = datetime(2025, 3, 4, 21, 30, tzinfo=timezone.utc)
+    found = routines.dataset_closes(store, OWNER, ["AAPL"], at3)["AAPL"]
+    assert (found["close"], found["interval"]) == (102.0, "1d")
+
+
+def test_a_dataset_close_is_adjusted_for_a_later_recorded_split_and_other_currencies_keep_trades(
+    ws,
+):
+    _, store = ws
+    record = portfolio(
+        store,
+        [
+            tx("d1", "deposit", "2025-01-02T14:30:00Z", amount=10000),
+            tx("b1", "buy", "2025-01-03T14:30:00Z", symbol="AAPL", quantity=10, price=100),
+            tx("s1", "split", "2025-03-04T14:30:00Z", symbol="AAPL", quantity=2),
+        ],
+    )
+    daily_dataset(store, [("AAPL", "2025-02-27", 100.0), ("AAPL", "2025-02-28", 100.0)])
+    at = NOON
+
+    def closes(symbols):
+        return routines.dataset_closes(store, OWNER, symbols, at)
+
+    v = routines.valuation(record, closes)
+    assert v["positions"]["AAPL"]["quantity"] == 20
+    assert v["positions"]["AAPL"]["price"] == 50  # 100 before the 2-for-1 split
+    assert v["held"] == 1000
+    cad = store.create(
+        "portfolio",
+        OWNER,
+        {
+            "name": "CAD",
+            "currency": "CAD",
+            "transactions": [
+                {**tx("d1", "deposit", "2025-01-02T14:30:00Z", amount=10000), "currency": "CAD"},
+                {**tx("b1", "buy", "2025-01-03T14:30:00Z", symbol="AAPL", quantity=10, price=130), "currency": "CAD"},
+            ],
+        },
+    )
+    position = routines.valuation(cad, closes)["positions"]["AAPL"]
+    assert position["basis"] == "trade" and position["price"] == 130
+
+
+def test_a_holding_with_no_price_at_all_is_left_out_and_named(ws, monkeypatch):
+    _, store = ws
+    record = portfolio(store, CONCENTRATED)
+    # The ledger always has a buy behind a holding, so simulate a price that cannot be read.
+    real = routines.accounting.ledger
+
+    def with_extra(portfolio_):
+        balance = real(portfolio_)
+        balance["holdings"]["GHOST"] = 3.0
+        return balance
+
+    monkeypatch.setattr(routines.accounting, "ledger", with_extra)
+    v = routines.valuation(record)
+    assert v["unvalued"] == ["GHOST"] and "GHOST" not in v["positions"]
+    assert v["total"] == v["held"] + v["cash"] == 10000
+    sentence = routines.basis_sentence(v)
+    assert "GHOST could not be valued" in sentence and "left out of the total" in sentence

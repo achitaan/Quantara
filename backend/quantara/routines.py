@@ -11,6 +11,7 @@ key is unique per account and the insert is conflict-free.
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 import logging
+from types import SimpleNamespace
 from typing import Callable
 
 from sqlalchemy import func, or_, select
@@ -157,11 +158,85 @@ def selected_portfolio(store, owner):
     return rows[0] if rows else None
 
 
-def valuation(record):
-    """Cash, holdings and their value at the last recorded trade price of each symbol.
+def dataset_closes(store, owner, symbols, at):
+    """The latest completed close of each symbol in the owner's recorded market datasets.
 
-    Live prices are not recorded. Valuing at the last recorded buy or sell price (adjusted
-    for later recorded splits) is reproducible from the ledger and is labelled as such.
+    Synthetic fixtures are skipped. Only completed bars count, as in `market.completed_bars`:
+    a daily bar once its session has closed, an intraday bar once it has ended. When several
+    datasets (or intervals) cover a symbol, the close that was known latest wins, and a
+    daily close beats an intraday bar that ended at the same moment. Bars are stored in
+    time order, so each dataset is read from its end and only until every symbol is found.
+    """
+    wanted, found = set(symbols), {}
+    if not wanted:
+        return found
+    p = Record.payload
+    with store.sessions() as session:
+        ids = session.scalars(
+            select(Record.id).where(
+                Record.kind == "dataset",
+                Record.owner == owner,
+                p["fixture"].as_boolean().is_not(True),
+            )
+        ).all()
+    for ident in ids:
+        try:
+            saved = store.get("dataset", ident, owner)
+            interval = saved["interval"]
+            step = {"1m": 1, "5m": 5}.get(interval)
+            if interval != "1d" and step is None:
+                continue
+            pending = set(wanted)
+            for bar in reversed(saved["bars"]):
+                if not pending:
+                    break
+                symbol = bar["symbol"]
+                if symbol not in pending:
+                    continue
+                stamp = parse(bar["timestamp"])
+                if stamp is None:
+                    continue
+                try:
+                    done = market.completed_bars(
+                        [SimpleNamespace(timestamp=stamp)], interval, at
+                    )
+                except ValueError:
+                    continue  # a daily bar dated outside any market session
+                if not done:
+                    continue
+                pending.discard(symbol)
+                ended = (
+                    market.calendar()
+                    .session_close(stamp.date().isoformat())
+                    .to_pydatetime()
+                    if interval == "1d"
+                    else stamp + timedelta(minutes=step)
+                )
+                rank = (ended, interval == "1d")
+                if symbol not in found or rank > found[symbol]["rank"]:
+                    found[symbol] = dict(
+                        rank=rank,
+                        close=float(bar["close"]),
+                        bar_at=stamp,
+                        ended_at=ended,
+                        interval=interval,
+                        dataset_id=ident,
+                        dataset=saved.get("name", "Market dataset"),
+                    )
+        except (KeyError, TypeError, ValueError):
+            log.warning("Market dataset %s could not be read for valuation", ident)
+    return found
+
+
+def valuation(record, closes=None):
+    """Cash, holdings and their value, preferring recorded market closes.
+
+    `closes` maps the holdings' symbols to `dataset_closes`. A symbol that has one is
+    valued at that dataset's latest completed close, divided by any recorded split dated
+    after the bar. A symbol without one falls back to the last recorded buy or sell price
+    (adjusted for later recorded splits). Live prices are not recorded, and each position
+    says which basis it uses and its date. A holding with neither is left out of the
+    value and listed in `unvalued`.
     """
     try:
         portfolio = Portfolio.model_validate(payload_of(record))
@@ -170,6 +245,10 @@ def valuation(record):
         raise Unavailable(
             "The portfolio records are inconsistent: " + str(exc)
         ) from None
+    splits = sorted(
+        (t for t in portfolio.transactions if t.type == "split" and not t.affiliated),
+        key=lambda t: t.timestamp,
+    )
     prices = {}
     for tx in sorted(portfolio.transactions, key=lambda t: t.timestamp):
         if tx.affiliated or not tx.symbol:
@@ -178,22 +257,48 @@ def valuation(record):
             prices[tx.symbol] = [tx.price, tx.timestamp]
         elif tx.type == "split" and tx.symbol in prices:
             prices[tx.symbol][0] /= tx.quantity
-    missing = [s for s in balance["holdings"] if s not in prices]
-    if missing:
-        raise Unavailable(
-            "No trade price is recorded for "
-            + ", ".join(sorted(missing))
-            + ", so the holdings cannot be valued"
-        )
-    positions = {
-        s: {
-            "quantity": q,
-            "price": prices[s][0],
-            "price_as_of": prices[s][1].isoformat(),
-            "value": q * prices[s][0],
-        }
-        for s, q in balance["holdings"].items()
-    }
+    # Market datasets quote US dollars; they are not mixed into another currency's ledger.
+    closes = (closes or (lambda _symbols: {}))(list(balance["holdings"]))
+    if balance["currency"] != "USD":
+        closes = {}
+    positions, unvalued = {}, []
+    for symbol, quantity in balance["holdings"].items():
+        if symbol in closes:
+            c = closes[symbol]
+            price = c["close"]
+            for tx in splits:
+                if tx.symbol == symbol and tx.timestamp > c["bar_at"]:
+                    price /= tx.quantity
+            as_of = c["ended_at"] if c["interval"] != "1d" else c["bar_at"]
+            if c["interval"] == "1d":
+                phrase = f"at the {as_of.date().isoformat()} close"
+            else:
+                phrase = (
+                    f"at the {as_of:%Y-%m-%d %H:%M} UTC close of its "
+                    f"{c['interval']} bar"
+                )
+            positions[symbol] = dict(
+                basis="dataset",
+                price=price,
+                price_as_of=as_of.isoformat(),
+                phrase=phrase,
+                short=f"close {as_of.date().isoformat()}",
+                dataset=c["dataset"],
+                dataset_id=c["dataset_id"],
+            )
+        elif symbol in prices:
+            date_ = prices[symbol][1].date().isoformat()
+            positions[symbol] = dict(
+                basis="trade",
+                price=prices[symbol][0],
+                price_as_of=prices[symbol][1].isoformat(),
+                phrase=f"at its last recorded trade price ({date_})",
+                short=f"trade price {date_}",
+            )
+        else:
+            unvalued.append(symbol)
+            continue
+        positions[symbol].update(quantity=quantity, value=quantity * positions[symbol]["price"])
     held = sum(p["value"] for p in positions.values())
     stamps = [t.timestamp for t in portfolio.transactions if not t.affiliated]
     return {
@@ -202,6 +307,7 @@ def valuation(record):
         "currency": balance["currency"],
         "cash": balance["cash"],
         "positions": positions,
+        "unvalued": sorted(unvalued),
         "held": held,
         "total": held + balance["cash"],
         "latest_record": max(stamps).isoformat() if stamps else None,
@@ -211,12 +317,73 @@ def valuation(record):
     }
 
 
-def portfolio_source(v):
-    return {
-        "name": "Recorded portfolio transactions",
-        "as_of": v["latest_record"],
-        "detail": "Holdings are valued at the last recorded trade price per symbol, not live market prices.",
-    }
+def valued(ctx, record):
+    """`valuation` using the market datasets as of this run."""
+    return valuation(
+        record, lambda symbols: dataset_closes(ctx.store, ctx.owner, symbols, ctx.at)
+    )
+
+
+def basis_sentence(v):
+    """What the value rests on, naming each kind of price and what was left out."""
+    datasets = sorted(
+        {p["dataset"] for p in v["positions"].values() if p["basis"] == "dataset"}
+    )
+    trades = sorted(s for s, p in v["positions"].items() if p["basis"] == "trade")
+    parts = []
+    if datasets:
+        parts.append(
+            "holdings are valued at the latest completed close in your recorded market data ("
+            + ", ".join(datasets)
+            + ")"
+        )
+    if trades:
+        parts.append(
+            ", ".join(trades)
+            + (" is" if len(trades) == 1 else " are")
+            + " valued at the last recorded trade price because no market dataset covers "
+            + ("it" if len(trades) == 1 else "them")
+        )
+    if v["unvalued"]:
+        parts.append(
+            ", ".join(v["unvalued"])
+            + " could not be valued (no dataset close or trade price is recorded) and "
+            + ("is" if len(v["unvalued"]) == 1 else "are")
+            + " left out of the total"
+        )
+    text = "; ".join(parts) if parts else "there are no holdings to value"
+    return (
+        f"Basis: {text}, plus recorded cash {money(v['cash'], v['currency'])}. "
+        "These are not live market prices."
+    )
+
+
+def portfolio_sources(v):
+    out = [
+        {
+            "name": "Recorded portfolio transactions",
+            "as_of": v["latest_record"],
+            "detail": "Holdings and cash come from the recorded ledger.",
+        }
+    ]
+    used = {}
+    for p in v["positions"].values():
+        if p["basis"] == "dataset":
+            latest = max(p["price_as_of"], used.get(p["dataset_id"], ("", ""))[0])
+            used[p["dataset_id"]] = (latest, p["dataset"])
+    for as_of, name in sorted(used.values(), key=lambda u: u[1]):
+        out.append(
+            {
+                "name": f"Recorded market data: {name}",
+                "as_of": as_of,
+                "detail": "Latest completed close for the symbols it covers.",
+            }
+        )
+    if any(p["basis"] == "trade" for p in v["positions"].values()):
+        out[0]["detail"] += (
+            " Symbols without market data are valued at their last recorded trade price."
+        )
+    return out
 
 
 def local_session(day: date, tz):
@@ -319,8 +486,12 @@ def paper_in_window(store, owner, start, end):
 # --- morning brief -------------------------------------------------------------
 
 
-def upcoming_cash(store, owner, today, days, balance_start=0.0):
-    """Recurring cash-flow items due from `today` through `days` days ahead."""
+def upcoming_cash(store, owner, today, days, opening_balance=None):
+    """Recurring cash-flow items due from `today` through `days` days ahead.
+
+    A shortfall is only projected from an opening balance the user entered; without one
+    the recorded flows alone say nothing about what the account holds.
+    """
     from .forecast import recurring_payments
 
     try:
@@ -358,8 +529,17 @@ def upcoming_cash(store, owner, today, days, balance_start=0.0):
     occurrences.sort(key=lambda o: (o["date"], o["category"]))
     recorded = sum(t.amount for t in transactions)
     shortfall = None
+    shortfall_basis = None
     if len(currencies) == 1:
-        balance = balance_start + recorded
+        shortfall_basis = dict(
+            currency=currencies[0],
+            recorded_flows=recorded,
+            opening_balance=opening_balance,
+            balance=None,
+        )
+    if len(currencies) == 1 and opening_balance is not None:
+        balance = opening_balance + recorded
+        shortfall_basis["balance"] = balance
         running = balance
         if balance < 0 and any(o["amount"] < 0 for o in occurrences):
             shortfall = dict(
@@ -377,14 +557,6 @@ def upcoming_cash(store, owner, today, days, balance_start=0.0):
                     balance=running,
                     already=False,
                 )
-        shortfall_basis = dict(
-            currency=currencies[0],
-            recorded_flows=recorded,
-            starting_balance=balance_start,
-            balance=balance,
-        )
-    else:
-        shortfall_basis = None
     return dict(
         occurrences=occurrences,
         shortfall=shortfall,
@@ -405,7 +577,7 @@ def morning_brief(ctx):
     record = selected_portfolio(store, owner)
     if record:
         try:
-            v = valuation(record)
+            v = valued(ctx, record)
         except Unavailable as exc:
             sections.append(f"**Portfolio**\n- {exc}.")
             substance = True
@@ -413,22 +585,24 @@ def morning_brief(ctx):
             substance = True
             held = sorted(v["positions"].items(), key=lambda kv: -kv[1]["value"])
             lines = [
-                f"- {s}: {qty(p['quantity'])} · last recorded trade price {p['price']:,.2f} on {p['price_as_of'][:10]}"
+                f"- {s}: {qty(p['quantity'])} · {p['price']:,.2f} {p['phrase']}"
                 for s, p in held
             ]
             head = f"**{v['name']}** · recorded cash {money(v['cash'], v['currency'])}"
             head += (
                 f"; {len(held)} holding{'s' if len(held) != 1 else ''}"
-                if held
+                if held or v["unvalued"]
                 else "; no holdings"
             )
             body = [head, *capped(lines, ctx.cap)]
-            if held:
+            if held or v["unvalued"]:
                 body.append(
-                    f"Holdings at last recorded trade prices: {money(v['held'], v['currency'])}. Live market prices are not recorded."
+                    f"Holdings valued at {money(v['held'], v['currency'])}. "
+                    + basis_sentence(v)
+                    + " Live market prices are not recorded."
                 )
             sections.append("\n".join(body))
-            sources.append(portfolio_source(v))
+            sources.extend(portfolio_sources(v))
             meta.update(
                 portfolio_id=v["id"],
                 recorded_cash=v["cash"],
@@ -586,7 +760,7 @@ def portfolio_check(ctx):
     record = selected_portfolio(ctx.store, ctx.owner)
     if not record:
         return Outcome(None, "No portfolio is recorded.")
-    v = valuation(record)
+    v = valued(ctx, record)
     limit = ctx.cfg.concentration_limit_percent
     state = ctx.state
     top = max(v["positions"].items(), key=lambda kv: kv[1]["value"], default=None)
@@ -607,9 +781,9 @@ def portfolio_check(ctx):
             status = "No holdings are recorded."
         else:
             status = (
-                f"The largest position, {top[0]}, is {share:.1f}% of the portfolio, within your {limit:g}% limit."
+                f"The largest position, {top[0]}, is {share:.1f}% of the portfolio {top[1]['phrase']}, within your {limit:g}% limit."
                 if not breach
-                else f"{top[0]} is {share:.1f}% of the portfolio, above your {limit:g}% limit; this was already reported."
+                else f"{top[0]} is {share:.1f}% of the portfolio {top[1]['phrase']}, above your {limit:g}% limit; this was already reported."
             )
         return Outcome(
             None,
@@ -620,7 +794,7 @@ def portfolio_check(ctx):
     lines = []
     if new_breach:
         lines.append(
-            f"- {top[0]} is {share:.1f}% of the portfolio, above your {limit:g}% limit."
+            f"- {top[0]} is {share:.1f}% of the portfolio {top[1]['phrase']}, above your {limit:g}% limit."
         )
     if changes:
         lines.append("- Recorded holdings changed since the last check:")
@@ -629,10 +803,10 @@ def portfolio_check(ctx):
         ranked = sorted(v["positions"].items(), key=lambda kv: -kv[1]["value"])[:5]
         lines.append("- Largest positions:")
         lines += [
-            f"  - {s}: {p['value'] / v['total'] * 100:.1f}% ({qty(p['quantity'])} × {p['price']:,.2f})"
+            f"  - {s}: {p['value'] / v['total'] * 100:.1f}% ({qty(p['quantity'])} × {p['price']:,.2f}, {p['short']})"
             for s, p in ranked
         ]
-    basis = f"Value is holdings at their last recorded trade prices (the oldest is dated {v['oldest_price'][:10] if v['oldest_price'] else 'n/a'}) plus recorded cash {money(v['cash'], v['currency'])}; these are not live market prices."
+    basis = basis_sentence(v)
     content = f"Portfolio check · {v['name']}\n\n" + "\n".join(lines) + "\n\n" + basis
     reports = int(state.get("reports", 0))
     fingerprint = stable_key(
@@ -644,12 +818,22 @@ def portfolio_check(ctx):
     )
     new_state.update(reported=snapshot(v), reports=reports + 1)
     meta = ctx.meta(
-        [portfolio_source(v)],
+        portfolio_sources(v),
         portfolio_id=v["id"],
         limit_percent=limit,
-        largest_position={"symbol": top[0], "share_percent": share} if top else None,
+        largest_position=(
+            {
+                "symbol": top[0],
+                "share_percent": share,
+                "price_basis": top[1]["basis"],
+                "price_as_of": top[1]["price_as_of"],
+            }
+            if top
+            else None
+        ),
         breach=bool(new_breach),
         changes=[{k: c[k] for k in ("symbol", "before", "after")} for c in changes],
+        unvalued=v["unvalued"],
     )
     return Outcome(
         Draft("routine:portfolio_check:" + fingerprint, "watch", content, meta),
@@ -683,7 +867,7 @@ def cash_flow(ctx):
     kept = {k: announced.get(k, ctx.at.isoformat()) for k in items}
     if not new:
         message = (
-            f"No recurring payment or shortfall falls within the next {days} day{'s' if days != 1 else ''}."
+            f"No recurring payment{'' if info['basis'] and info['basis']['opening_balance'] is None else ' or shortfall'} falls within the next {days} day{'s' if days != 1 else ''}."
             if not items
             else "Everything due in this window has already been reported."
         )
@@ -705,11 +889,11 @@ def cash_flow(ctx):
         cur = info["currencies"][0]
         if shortfall["already"]:
             lines.append(
-                f"The recorded balance is already below zero ({money(shortfall['balance'], cur)})."
+                f"The projected balance is already below zero ({money(shortfall['balance'], cur)})."
             )
         else:
             lines.append(
-                f"If these recurring items continue on their recorded schedule, the balance would fall below zero on {shortfall['date']} (about {money(shortfall['balance'], cur)})."
+                f"If these recurring items continue on their recorded schedule, the projected balance would fall below zero on {shortfall['date']} (about {money(shortfall['balance'], cur)})."
             )
     if ctx.settings.tone == "detailed":
         income = [o for o in info["occurrences"] if o["amount"] > 0]
@@ -718,9 +902,14 @@ def cash_flow(ctx):
             for o in income
         ]
     basis = info["basis"]
-    if basis:
+    if basis and basis["opening_balance"] is None:
+        lines.append("Add an opening balance in Settings to check for shortfalls.")
         lines.append(
-            f"Basis: {info['count']} recorded transactions through {info['recorded_through'][:10]}, starting balance {money(basis['starting_balance'], basis['currency'])}; only recurring items are projected."
+            f"Basis: {info['count']} recorded transactions through {info['recorded_through'][:10]}; only recurring items are projected."
+        )
+    elif basis:
+        lines.append(
+            f"Basis: {info['count']} recorded transactions through {info['recorded_through'][:10]} and the opening balance you entered ({money(basis['opening_balance'], basis['currency'])}); only recurring items are projected."
         )
     else:
         lines.append(
@@ -753,7 +942,7 @@ def cash_flow(ctx):
             if shortfall
             else None
         ),
-        starting_balance=ctx.cfg.starting_balance,
+        opening_balance=ctx.cfg.starting_balance,
         recorded_through=info["recorded_through"],
     )
     key = "routine:cash_flow:" + stable_key(*new)
@@ -1122,7 +1311,7 @@ ROUTINES = {
         Routine(
             "cash_flow",
             "Cash flow",
-            "Lets you know about recurring payments coming up and any projected shortfall, based on your recorded cash-flow transactions.",
+            "Lets you know about recurring payments coming up and, once you enter an opening balance, any projected shortfall, based on your recorded cash-flow transactions.",
             "condition",
             cash_flow,
             lambda s: (
@@ -1214,8 +1403,23 @@ def manual_key(routine, draft, at):
     )
 
 
-def execute(store, owner, routine, settings, state, at, manual=False, period=None):
-    """Compose and post one routine. Returns the result dict and the posted entry, if any."""
+def execute(
+    store,
+    owner,
+    routine,
+    settings,
+    state,
+    at,
+    manual=False,
+    period=None,
+    key_suffix="",
+):
+    """Compose and post one routine. Returns the result dict and the posted entry, if any.
+
+    A manual run records what it reported exactly as a scheduled run does, so the next
+    scheduled check does not repeat it. It never touches the scheduling fields: the period
+    it used, when the scheduled check last ran (`last_check_at`) or how it last failed.
+    """
     ctx = Context(
         store,
         owner,
@@ -1230,30 +1434,35 @@ def execute(store, owner, routine, settings, state, at, manual=False, period=Non
         outcome = routine.compose(ctx)
     except Unavailable as exc:
         message = str(exc)
-        record(
-            store,
-            owner,
-            routine.id,
-            last_run_at=at.isoformat(),
-            last_result=result("could_not_run", message, at),
-            failed_period=period,
-            failed_at=at.isoformat(),
+        changes = dict(
+            last_run_at=at.isoformat(), last_result=result("could_not_run", message, at)
         )
+        if not manual:
+            changes.update(
+                last_check_at=at.isoformat(),
+                failed_period=period,
+                failed_at=at.isoformat(),
+            )
+        record(store, owner, routine.id, **changes)
         return result("could_not_run", message, at), None
     entry = None
-    changes = {} if manual else dict(outcome.state)
+    changes = dict(outcome.state)
     if outcome.draft:
         draft = outcome.draft
         if manual:
             draft.key = manual_key(routine.id, draft, at)
+        else:
+            draft.key += key_suffix
         entry = post(store, owner, draft, at)
         status, message = "posted", outcome.message
     else:
         status, message = "nothing_to_report", outcome.message
     if not manual:
-        changes.update(failed_period=None, failed_at=None)
+        changes.update(
+            failed_period=None, failed_at=None, last_check_at=at.isoformat()
+        )
         if routine.kind == "scheduled":
-            changes["last_period"] = period
+            changes.update(last_period=period, last_zone=settings.timezone)
     record(
         store,
         owner,
@@ -1281,6 +1490,29 @@ def candidate(routine, settings, day):
     return f"{year}-W{week:02d}", cfg.at_local(day, cfg.clock(review.time), tz)
 
 
+# A deferral by quiet hours can reach into the next day, and the delivery window then runs
+# a day (or six hours) past that, so a due moment can be two local dates behind the tick.
+LOOK_BACK_DAYS = 2
+
+
+def done_already(st, period, settings):
+    """Whether this period was delivered under the current time zone.
+
+    A period is a local date or week, so it means something different in another zone:
+    after the zone changes, a period that was delivered for the old zone is due again.
+    """
+    return period == st.get("last_period") and settings.timezone == st.get(
+        "last_zone", settings.timezone
+    )
+
+
+def zone_key_suffix(st, settings):
+    """A scheduled post's key gets the zone once the zone has changed, so it cannot
+    collide with the post the same period already has under the previous zone."""
+    last = st.get("last_zone")
+    return f":{settings.timezone}" if last and last != settings.timezone else ""
+
+
 def run_scheduled(store, owner, routine, settings, state, at):
     config = getattr(settings.routines, routine.id)
     st = state.get(routine.id, {})
@@ -1294,14 +1526,15 @@ def run_scheduled(store, owner, routine, settings, state, at):
     armed = parse(st["armed_at"])
     tz = cfg.zone(settings.timezone)
     today = at.astimezone(tz).date()
-    for day in (today - timedelta(days=1), today):
-        found = candidate(routine, settings, day)
+    for back in range(LOOK_BACK_DAYS, -1, -1):
+        found = candidate(routine, settings, today - timedelta(days=back))
         if not found:
             continue
         period, due = found
-        if period == st.get("last_period") or due < armed:
+        if done_already(st, period, settings) or due < armed:
             continue
-        if settings.weekdays_only and due.astimezone(tz).weekday() > 4:
+        # The day it is delivered, not the day it was due, decides whether it goes out.
+        if settings.weekdays_only and at.astimezone(tz).weekday() > 4:
             continue
         ready = cfg.quiet_end_after(settings.quiet_hours, due, tz)
         if not (ready <= at <= ready + routine.window) or cfg.in_quiet(
@@ -1309,13 +1542,18 @@ def run_scheduled(store, owner, routine, settings, state, at):
         ):
             continue
         failed = parse(st.get("failed_at"))
-        if (
-            st.get("failed_period") == period
-            and failed
-            and at - failed < RETRY_AFTER_FAILURE
-        ):
-            continue
-        execute(store, owner, routine, settings, state, at, period=period)
+        if failed and at - failed < RETRY_AFTER_FAILURE:
+            return
+        execute(
+            store,
+            owner,
+            routine,
+            settings,
+            state,
+            at,
+            period=period,
+            key_suffix=zone_key_suffix(st, settings),
+        )
         return
 
 
@@ -1329,8 +1567,12 @@ def run_condition(store, owner, routine, settings, state, at):
         or cfg.in_quiet(settings.quiet_hours, local)
     ):
         return
-    last = parse(st.get("last_run_at"))
+    # Only scheduled checks count here: a manual run must not postpone or hasten the next one.
+    last = parse(st.get("last_check_at"))
     if last and at - last < routine.interval:
+        return
+    failed = parse(st.get("failed_at"))
+    if failed and at - failed < RETRY_AFTER_FAILURE:
         return
     if (
         routine.id == "follow_up"
@@ -1344,20 +1586,27 @@ def run_owner(store, owner, at):
     settings = cfg.load(store, owner)
     state = load_state(store, owner)
     for routine in ROUTINES.values():
-        if routine.kind == "market":
-            continue
         try:
+            if routine.kind == "market":
+                # The watch scheduler delivers it; this only notices when it is switched off.
+                note_closing_switch(
+                    store, owner, settings.routines.closing_brief.enabled, at
+                )
+                continue
             (run_scheduled if routine.kind == "scheduled" else run_condition)(
                 store, owner, routine, settings, state, at
             )
         except Exception:
             log.exception("Routine %s failed", routine.id)
             try:
+                # Back off like any other failure: the scheduled check waits out
+                # RETRY_AFTER_FAILURE, and a condition routine waits out its interval.
                 record(
                     store,
                     owner,
                     routine.id,
                     last_run_at=at.isoformat(),
+                    last_check_at=at.isoformat(),
                     last_result=result(
                         "could_not_run",
                         "Something went wrong preparing this routine; the details are in the server log.",
@@ -1381,17 +1630,49 @@ def tick(store, at=None):
 # --- the closing brief (driven by the market scheduler) ------------------------------
 
 
+def note_closing_switch(store, owner, enabled, at):
+    """Follow the closing brief's on/off switch from the ticks that see it.
+
+    Returns when it was last switched back on, or None if it never was seen off. A close
+    that happened while it was off is not delivered after it is switched on again.
+    """
+    st = load_state(store, owner).get("closing_brief", {})
+    if not enabled:
+        if not st.get("off_at"):
+            record(store, owner, "closing_brief", off_at=at.isoformat())
+        return parse(st.get("enabled_since"))
+    if st.get("off_at"):
+        record(
+            store,
+            owner,
+            "closing_brief",
+            off_at=None,
+            enabled_since=at.isoformat(),
+        )
+        return at
+    return parse(st.get("enabled_since"))
+
+
 def closing_allowed(store, owner, closing, at):
     """Whether the closing brief may be delivered now, and the settings to build it with."""
     settings = cfg.load(store, owner)
-    if not settings.routines.closing_brief.enabled:
+    enabled = settings.routines.closing_brief.enabled
+    since = note_closing_switch(store, owner, enabled, at)
+    if not enabled:
         return settings, False
+    if since and closing < since:
+        return settings, False  # the session closed while it was switched off
     if at - closing > CLOSING_LATE:
         return settings, False
     tz = cfg.zone(settings.timezone)
     if cfg.in_quiet(settings.quiet_hours, at.astimezone(tz)):
         return settings, False
     return settings, True
+
+
+def closing_backing_off(store, owner, at):
+    failed = parse(load_state(store, owner).get("closing_brief", {}).get("failed_at"))
+    return bool(failed and at - failed < RETRY_AFTER_FAILURE)
 
 
 def note_closing(store, owner, stamp, at):
@@ -1401,6 +1682,22 @@ def note_closing(store, owner, stamp, at):
         "closing_brief",
         last_run_at=at.isoformat(),
         last_result=result("posted", f"Posted the closing brief for {stamp}.", at),
+        failed_at=None,
+    )
+
+
+def note_closing_failure(store, owner, stamp, at):
+    record(
+        store,
+        owner,
+        "closing_brief",
+        last_run_at=at.isoformat(),
+        last_result=result(
+            "could_not_run",
+            f"Could not prepare the closing brief for {stamp}; the details are in the server log.",
+            at,
+        ),
+        failed_at=at.isoformat(),
     )
 
 
@@ -1410,9 +1707,11 @@ def note_closing(store, owner, stamp, at):
 def run_now(store, owner, routine_id, at=None):
     """Run one routine now, ignoring its schedule, quiet hours and weekday limits.
 
-    A manual run never uses up a scheduled period and never changes what the scheduled run
-    treats as already reported: it posts under its own key (one per minute and content) and
-    reports the current situation in full.
+    A manual run never uses up a scheduled period, never changes when the scheduled check
+    last ran and never clears a scheduled failure. It posts under its own key (one per
+    minute and content) and reports the current situation in full. What it reported is
+    remembered exactly as for a scheduled run, so the next scheduled check does not repeat
+    it.
     """
     at = at or utcnow()
     routine = ROUTINES[routine_id]
@@ -1468,19 +1767,20 @@ def next_due(routine, settings, state, now):
     st = state.get(routine.id, {})
     armed = parse(st.get("armed_at")) or now
     today = now.astimezone(tz).date()
-    for offset in range(-1, 15):
+    for offset in range(-LOOK_BACK_DAYS, 15):
         found = candidate(routine, settings, today + timedelta(days=offset))
         if not found:
             continue
         period, due = found
-        if period == st.get("last_period") or due < armed:
-            continue
-        if settings.weekdays_only and due.astimezone(tz).weekday() > 4:
+        if done_already(st, period, settings) or due < armed:
             continue
         ready = cfg.quiet_end_after(settings.quiet_hours, due, tz)
         if ready + routine.window < now:
             continue
-        return max(ready, now).isoformat()
+        delivery = max(ready, now)
+        if settings.weekdays_only and delivery.astimezone(tz).weekday() > 4:
+            continue
+        return delivery.isoformat()
     return None
 
 

@@ -112,7 +112,8 @@ class Inbox(Schema):
 
 
 class Seen(Schema):
-    entry_id: int = Field(ge=1)
+    # Entry ids are 64-bit integers in the database; anything larger cannot exist.
+    entry_id: int = Field(ge=1, le=2**63 - 1)
 
 
 def install(app, store, jobs, owner):

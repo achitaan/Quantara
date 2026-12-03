@@ -38,8 +38,8 @@ The marmot posts to Today without being asked. Each routine follows rules you se
 | --- | --- |
 | Morning brief | On market days at a time you choose. It covers cash and holdings, watches, work finished since the last brief, and what is scheduled. |
 | Closing brief | After each market close, when you have price watches. |
-| Portfolio check | When a position passes your concentration limit, or your recorded holdings change. |
-| Cash flow | When a recurring payment or a projected shortfall falls within the days you choose. |
+| Portfolio check | When a position passes your concentration limit (valued at the latest close in your recorded market data, with its date, or at the last recorded trade price), or your recorded holdings change. |
+| Cash flow | When a recurring payment falls within the days you choose, and, once you enter an opening balance, when the projected balance would fall below zero. |
 | Weekly review | Once a week, on a day and time you choose. |
 | Follow-ups | At most once a day, for loose ends such as a failed job or a stale paper account. |
 

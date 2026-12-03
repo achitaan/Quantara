@@ -15,6 +15,7 @@ from sqlalchemy import (
     Integer,
     String,
     create_engine,
+    delete,
     inspect,
     select,
     text,
@@ -23,6 +24,8 @@ from sqlalchemy.orm import declarative_base, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 Base = declarative_base()
+# Sessions opened by AUTO_LOGIN, which have no password to prove who asked.
+AUTO_SESSIONS_KEPT = 5
 
 
 class Record(Base):
@@ -178,19 +181,42 @@ class Store:
             raise ValueError("Invalid credentials")
         return self.start_session(username)
 
-    def start_session(self, username):
-        """Open a 24-hour session for an existing account. Callers decide who may ask."""
+    def start_session(self, username, auto=False):
+        """Open a 24-hour session for an existing account. Callers decide who may ask.
+
+        Expired sessions are removed first. Only a token's hash is stored, so an existing
+        session can never be handed out again; `auto` marks sessions opened without a
+        password, and only the newest few of those are kept per account.
+        """
         self.get("user", "user:" + username, "system")
         token = secrets.token_urlsafe(32)
+        stamp = datetime.now(timezone.utc).timestamp()
+        with self.lock, self.sessions.begin() as session:
+            session.execute(
+                delete(Record).where(
+                    Record.kind == "session",
+                    Record.payload["expires"].as_float() < stamp,
+                )
+            )
         self.create(
             "session",
             "system",
-            {
-                "username": username,
-                "expires": datetime.now(timezone.utc).timestamp() + 86400,
-            },
+            {"username": username, "expires": stamp + 86400, "auto": auto},
             "session:" + sha256(token.encode()).hexdigest(),
         )
+        if auto:
+            with self.lock, self.sessions.begin() as session:
+                rows = session.scalars(
+                    select(Record)
+                    .where(
+                        Record.kind == "session",
+                        Record.payload["username"].as_string() == username,
+                        Record.payload["auto"].as_boolean().is_(True),
+                    )
+                    .order_by(Record.created_at.desc(), Record.id)
+                ).all()
+                for old in rows[AUTO_SESSIONS_KEPT:]:
+                    session.delete(old)
         return token
 
     def authenticate(self, token):

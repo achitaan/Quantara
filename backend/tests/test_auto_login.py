@@ -200,3 +200,64 @@ def test_logout_without_auto_login_still_clears_the_cookie(tmp_path):
         response = client.post("/api/v1/auth/logout")
         assert "signed-out" not in response.headers["set-cookie"] and "Max-Age=0" in response.headers["set-cookie"]
         assert client.get(ME).status_code == 401
+
+
+def session_rows(app):
+    return app.state.store.list("session", "system")
+
+
+def test_expired_sessions_are_removed_when_a_new_session_starts(tmp_path):
+    import os
+
+    app = app_for(tmp_path, False)
+    store = app.state.store
+    with browser(app) as client:
+        store.create("session", "system", {"username": "demo", "expires": 1.0}, "session:old1")
+        store.create("session", "system", {"username": "demo", "expires": 2.0, "auto": True}, "session:old2")
+        login = client.post("/api/v1/auth/login", json={"username": "demo", "password": os.environ["TEAM_PASSWORD"]})
+        assert login.status_code == 200
+        ids = {row["id"] for row in session_rows(app)}
+        assert "session:old1" not in ids and "session:old2" not in ids and len(ids) == 1
+        # Sessions that are still valid are never touched, and neither are other kinds of record.
+        again = client.post("/api/v1/auth/login", json={"username": "demo", "password": os.environ["TEAM_PASSWORD"]})
+        assert again.status_code == 200 and len(session_rows(app)) == 2
+        assert len(store.list("user", "system")) == 1
+
+
+def test_repeated_auto_sign_ins_keep_a_bounded_number_of_sessions_and_never_reuse_a_token(tmp_path):
+    from quantara.db import AUTO_SESSIONS_KEPT
+
+    app = app_for(tmp_path, True)
+    tokens = []
+    for _ in range(AUTO_SESSIONS_KEPT + 4):
+        with browser(app) as client:  # a client with no cookie, as a new browser profile or curl
+            assert client.get(ME).status_code == 200
+            tokens.append(client.cookies.get("quantara_session"))
+    assert len(set(tokens)) == len(tokens)  # an existing session's token is never handed out again
+    assert len(session_rows(app)) == AUTO_SESSIONS_KEPT
+    # The newest ones are the ones kept; the oldest have to sign in again.
+    with browser(app, cookies={"quantara_session": tokens[-1]}) as client:
+        assert client.get("/api/v1/portfolios").status_code == 200
+    with browser(app, cookies={"quantara_session": tokens[0]}) as client:
+        assert client.get("/api/v1/portfolios").status_code == 401  # evicted
+        replaced = client.get(ME)  # auto sign-in replaces it
+        assert replaced.status_code == 200
+        assert "quantara_session=" in replaced.headers["set-cookie"]
+        assert tokens[0] not in replaced.headers["set-cookie"]
+
+
+def test_auto_sessions_never_evict_password_sessions(tmp_path):
+    import os
+
+    from quantara.db import AUTO_SESSIONS_KEPT
+
+    app = app_for(tmp_path, True)
+    with browser(app) as client:
+        client.post("/api/v1/auth/login", json={"username": "demo", "password": os.environ["TEAM_PASSWORD"]}).raise_for_status()
+        password_token = client.cookies.get("quantara_session")
+    for _ in range(AUTO_SESSIONS_KEPT + 2):
+        with browser(app) as client:
+            client.get(ME).raise_for_status()
+    with browser(app, cookies={"quantara_session": password_token}) as client:
+        assert client.get("/api/v1/portfolios").status_code == 200
+        assert "quantara_session" not in client.get(ME).cookies  # the same session, no new one

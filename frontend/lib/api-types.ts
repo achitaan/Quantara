@@ -1331,9 +1331,9 @@ export interface components {
             days_ahead: number;
             /**
              * Starting Balance
-             * @default 0
+             * @description The balance before the first recorded cash-flow transaction. Nobody has entered one until it is set, so shortfalls are not projected while it is null. 0 means 'not set' too: earlier versions saved 0 for every account, and a saved 0 cannot be told apart from that default.
              */
-            starting_balance: number;
+            starting_balance?: number | null;
         };
         /** CashFlowUpdate */
         CashFlowUpdate: {
@@ -1342,7 +1342,7 @@ export interface components {
             /** Days Ahead */
             days_ahead?: number;
             /** Starting Balance */
-            starting_balance?: number;
+            starting_balance?: number | null;
         };
         /** CashTransaction */
         CashTransaction: {
