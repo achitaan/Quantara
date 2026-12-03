@@ -2,16 +2,24 @@
 
 [![Quantara checks](https://github.com/achitaan/Quantara/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/achitaan/Quantara/actions/workflows/ci.yml)
 
-Quantara is a local-first financial research workspace. The portfolio overview shows recorded cash, holdings, and your latest simulation. Open **Ask Quantara** to bring the selected portfolio into a continuing conversation with the alpine marmot, local Qwen model, and Python research tools.
+Quantara is a local-first financial research companion. An alpine marmot keeps one ongoing conversation with you and reaches out on its own: a morning brief, price alerts, a closing brief, notices when your portfolio or cash flow needs attention, and a weekly review. Behind it are a local Qwen model and Python research tools, and every figure it reports comes from your recorded data.
 
 ![Quantara portfolio overview with holdings and simulated equity](docs/assets/current-dashboard.png)
 
 I am building it to learn quantitative finance, machine learning, and full-stack engineering. I want to understand how a result was produced: which data a strategy could see, when an order could fill, and whether a trained model holds up against a simple baseline. That has shaped both the research engine and the interface.
 
+## Finding your way around
+
+The sidebar has four places. On a phone they appear as a bar along the bottom.
+
+- **Today** opens with what the marmot has for you: what arrived since your last visit, what it is working on or watching, and suggested next steps. Below that is the conversation. Every answer can show how it was produced: the steps, the tools it ran, the sources it used, and timing.
+- **Portfolio** shows recorded cash, holdings and your latest simulation.
+- **Tools** lists every research tool, grouped and searchable. Typing `/` in an empty message opens the same list from anywhere.
+- **Settings** controls how often the marmot reaches out, along with its routines, market watches, memory and appearance.
+
+The marmot's pose follows what is happening: it listens while you type, researches while a job runs, presents a fresh result, and raises an alert when something new arrives. A status line always says the same thing in words.
+
 ## What you can do
-
-Use the workspace navigation to open a research tool, or open **Tools** in the Assistant composer to search the full collection. Typing `/` in an empty message opens the same picker. Your draft stays available while you work. [View the Assistant](docs/assets/companion-chat.png) · [View the tool picker](docs/assets/research-tools.png).
-
 - Use **View holdings** and **Manage transactions** to inspect accounts, cash, and fractional shares. **Import price history** accepts daily, one-minute, or five-minute history, with exchange-calendar checks, corporate actions, and provenance. Yahoo history and optional Alpaca feeds are supported.
 - Use **Create a strategy** to define rules, then **Run a backtest** to test them. Inspect next-bar execution, market and limit orders, fees, partial fills, chronological partitions, benchmarks, and exported trades. Walk-forward evaluation uses a fixed policy without retraining per fold.
 - Use **Manage paper accounts** to run virtual accounts through historical replay or forward bar polling. Orders and fills persist, with duplicate protection, restart recovery, and stale-feed indicators. Native development uses the Poll action; the container scheduler polls completed provider bars.
@@ -22,10 +30,29 @@ Use the workspace navigation to open a research tool, or open **Tools** in the A
 
 See [implementation status](docs/IMPLEMENTATION.md) for the detailed feature scope and [data conventions](docs/DATA_CONVENTIONS.md) before preparing an import.
 
+## A companion that reaches out
+
+The marmot posts to Today without being asked. Each routine follows rules you set in **Settings**:
+
+| Routine | When it posts |
+| --- | --- |
+| Morning brief | On market days at a time you choose. It covers cash and holdings, watches, work finished since the last brief, and what is scheduled. |
+| Closing brief | After each market close, when you have price watches. |
+| Portfolio check | When a position passes your concentration limit, or your recorded holdings change. |
+| Cash flow | When a recurring payment or a projected shortfall falls within the days you choose. |
+| Weekly review | Once a week, on a day and time you choose. |
+| Follow-ups | At most once a day, for loose ends such as a failed job or a stale paper account. |
+
+- **How often it reaches out.** Choose **Quiet** (threshold alerts only), **Balanced** (adds the briefs and the weekly review, the default) or **Engaged** (adds follow-ups). Changing a single routine makes the level **Custom**.
+- **Tone and timing.** Set the tone to brief or detailed, and set your time zone, quiet hours and weekdays only. A scheduled post that falls in quiet hours arrives when they end. Price alerts keep their own market timing.
+- **Try a routine first.** **Run now** shows what a routine would post before you turn it on.
+- **Unread count.** The sidebar counts what arrived since you last looked at Today.
+- **Grounded in your records.** Routines read only recorded data, never estimate prices they don't have, stay silent when nothing changed, and never call the language model for figures.
+
 ## Working in the conversation
 
-- Ask **“Catch me up”** to see new price alerts, closing briefs, and completed tool runs since your previous recap. Each update links back to its source.
-- Use **Context** to select a portfolio, market history, and document retrieval. Your selections and timeline persist across sessions. Research outputs open inside the conversation with their charts, assumptions, trades, and downloadable records.
+- Ask **"Catch me up"** to see new price alerts, briefs and completed tool runs since your previous recap. Each update links back to its source.
+- Use **Context** in the message bar to select a portfolio, market history, and document retrieval. Your selections and timeline persist across sessions. Research outputs open with their charts, assumptions, trades, and downloadable records.
 - Try “Remember my reporting currency is CAD” or “Watch AMD. If it falls 3% from the previous close, check the news.” **Edit memory** supports inspection, correction, export, and removal. **Set a market watch** lets you edit, pause, or resume a watch. A request like “Let me know if AMD rises 4%” opens a prefilled trigger for review.
 - While the backend is running, watches check completed five-minute bars in regular US equity sessions. A threshold crossing saves a price study and posts an alert. The closing brief combines enabled watches. Alpaca news requires configured credentials. Each observation records its time and identifies unavailable coverage.
 - The lead coordinates evidence retrieval, analytical tools, and review. For complex questions, specialists use the local model in sequence. Research calculations and the action picker also work during a model outage. Portfolio edits, virtual account controls, and model training are user-initiated.
@@ -53,9 +80,9 @@ $env:BACKEND_URL = "http://127.0.0.1:8000"
 npm run dev -- --port 3100
 ```
 
-Open [http://127.0.0.1:3100](http://127.0.0.1:3100). Sign in with `TEAM_USERNAME` and `TEAM_PASSWORD` from the root `.env` file. The generated username defaults to `demo`. Copy the password value without its surrounding quotes; the browser does not prefill it. Setup saves credentials without printing them. Keep this ignored file private.
+Open [http://127.0.0.1:3100](http://127.0.0.1:3100). Sign in with `TEAM_USERNAME` and `TEAM_PASSWORD` from the root `.env` file. The generated username defaults to `demo`. Copy the password value without its surrounding quotes; the browser does not prefill it. Setup saves credentials without printing them. Keep this ignored file private. On a single-user machine you can set `AUTO_LOGIN=true` in `.env` to skip the sign-in screen for requests from that computer; see [local setup](docs/LOCAL_SETUP.md) for when that is safe.
 
-Search Tools for **Load research demo** and select **Load demo data**. Then open **View holdings** or **Run a backtest**. The demo creates labeled synthetic records in the signed-in account. API documentation is at [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs).
+Open **Tools**, search for **Load research demo** and select **Load demo data**. Then open **View holdings** or **Run a backtest**. The demo creates labeled synthetic records in the signed-in account. API documentation is at [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs).
 
 On later runs, start the API and frontend with the same server commands and reuse your credentials. If setup reports `Configuration exists`, continue with the existing root `.env`. See [local setup](docs/LOCAL_SETUP.md) for Linux/macOS commands, login recovery, local AI, optional models, Docker, and team configuration.
 
