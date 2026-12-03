@@ -147,9 +147,8 @@ Status at the time of writing:
   - `fdbfaea`: the model's own reasoning. With `LLM_THINK`, a per-account `show_reasoning` and a `LLM_THINK_TOKENS` budget (default 400) that never eats into the answer's tokens, it is published live as `details.reasoning` and saved as `meta.reasoning`. Specialists do not think, and the measurements are in `docs/VISUALIZATION_AND_ASSISTANT.md`.
   - `f601dbe`: the proxy passes the real `Host` as `x-quantara-client-host`, and auto sign-in refuses non-loopback hosts in both the proxy and the API. `npm start` binds to 127.0.0.1.
   - `751752b`: proactive routine review fixes (optional `starting_balance` for cash-flow shortfalls, holdings valued at latest completed dataset close with date, Run now marking conditions reported without changing scheduled gating, catch-up routine counts, timezone-change delivery, generic-exception backoff, `weekdays_only` delivery day, closing-brief timing, concurrent settings lock, expired/auto session cleanup, `Seen.entry_id` bound, native default origins dropping port 3000, and overlapping-ticks test).
-- **In progress, not yet merged:**
-  - The soft, minimal restyle after cue.im and manus.im (no divider lines, rounded soft surfaces, little text), a texting-style thread, an interactive marmot, and a text cleanup.
-  - Small Settings follow-up once the UI pass lands: make cash-flow `starting_balance` optional (`null` when blank) in `companion-settings.tsx` and `routines.spec.ts`.
+  - Latest commit: soft minimal restyle after Cue and Manus (no divider rules, rounded surfaces, pill controls, DM Serif Text headlines, copy cleanup with >= 13px text and AA contrast), texting-style thread (grouped bubbles, day stamps, typing indicator, inline attachments), interactive marmot (pointer gaze, click reactions, keyboard action menu), and optional cash-flow opening balance in Settings.
+- **In progress, not yet merged:** none — the companion redesign on `companion-redesign` is complete and verified (195 backend tests passed, 10 skipped; 191 frontend e2e tests passed, 1 skipped).
 - **Testing note:** on the owner's machine pytest's default temporary and cache folders can be access-denied, which shows up as dozens of setup errors. Run `pytest -p no:cacheprovider --basetemp <a writable folder>` instead.
 
 Update this section as that work lands.
