@@ -440,6 +440,7 @@ def test_mcp_json_rpc_error_is_reported(monkeypatch):
         "file:///etc/passwd",
         "javascript:alert(1)",
         "http://169.254.169.254/latest/meta-data",
+        "http://[::ffff:169.254.169.254]/latest/meta-data",
         "http://metadata.google.internal/computeMetadata/v1",
         "http://[fe80::1]/mcp",
         "https://user:pass@example.com/mcp",
@@ -450,6 +451,24 @@ def test_mcp_json_rpc_error_is_reported(monkeypatch):
 def test_mcp_urls_are_restricted(url):
     with pytest.raises(ValueError):
         mcp_client.validate_url(url)
+
+
+def test_mcp_hostname_resolving_to_blocked_ip_is_refused(monkeypatch):
+    import socket
+
+    def fake_getaddrinfo(host, *_args, **_kwargs):
+        if host == "rebind.example":
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", 0))]
+        if host == "ali.example":
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("100.100.100.200", 0))]
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
+    with pytest.raises(ValueError, match="Cloud metadata or link-local"):
+        mcp_client.validate_url("https://rebind.example/mcp")
+    with pytest.raises(ValueError, match="Cloud metadata or link-local"):
+        mcp_client.validate_url("https://ali.example/mcp")
+    assert mcp_client.validate_url("https://safe.example/mcp") == "https://safe.example/mcp"
 
 
 def test_mcp_loopback_urls_are_allowed():

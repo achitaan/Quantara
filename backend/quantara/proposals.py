@@ -186,8 +186,8 @@ def _create_watch(store, owner, arguments):
     }
 
 
-def _fetch_market(jobs, owner, arguments):
-    job = jobs.submit("market", arguments, owner)
+def _fetch_market(jobs, owner, arguments, job_id=None):
+    job = jobs.submit("market", arguments, owner, identifier=job_id)
     return {
         "job_id": job["id"],
         "result_summary": (
@@ -198,10 +198,10 @@ def _fetch_market(jobs, owner, arguments):
     }
 
 
-def _run_backtest(store, jobs, owner, arguments):
+def _run_backtest(store, jobs, owner, arguments, job_id=None):
     _owned(store, "dataset", arguments["dataset_id"], owner, "dataset")
     strategy = _owned(store, "strategy", arguments["strategy_id"], owner, "strategy")
-    job = jobs.submit("backtest", arguments, owner)
+    job = jobs.submit("backtest", arguments, owner, identifier=job_id)
     return {
         "job_id": job["id"],
         "result_summary": f"Started a backtest of {strategy['name']}.",
@@ -277,14 +277,14 @@ def _create_paper(store, owner, arguments):
     }
 
 
-def _execute(store, jobs, owner, action_type, arguments):
+def _execute(store, jobs, owner, action_type, arguments, job_id=None):
     try:
         if action_type == "create_watch":
             return _create_watch(store, owner, arguments)
         if action_type == "fetch_market":
-            return _fetch_market(jobs, owner, arguments)
+            return _fetch_market(jobs, owner, arguments, job_id=job_id)
         if action_type == "run_backtest":
-            return _run_backtest(store, jobs, owner, arguments)
+            return _run_backtest(store, jobs, owner, arguments, job_id=job_id)
         return _create_paper(store, owner, arguments)
     except ValidationError as exc:
         raise ValueError(_error(exc)) from None
@@ -322,16 +322,23 @@ def approve_proposal(store, jobs, owner, identifier):
     """
     with store.edit("proposal", identifier, owner) as saved:
         _require_pending(saved, "approved")
-        saved.update(status="approved", resolved_at=now(), error=None)
         action_type, arguments = saved["action_type"], saved["arguments"]
+        job_id = (
+            timeline.stable_key(owner, "proposal", identifier)
+            if action_type in ("fetch_market", "run_backtest")
+            else None
+        )
+        saved.update(status="approved", resolved_at=now(), job_id=job_id, error=None)
     try:
-        outcome = _execute(store, jobs, owner, action_type, arguments)
+        outcome = _execute(store, jobs, owner, action_type, arguments, job_id=job_id)
     except Exception as exc:
         log.warning(
             "Approved proposal %s could not run (%s)", identifier, type(exc).__name__
         )
         with store.edit("proposal", identifier, owner) as saved:
-            saved.update(status="pending", resolved_at=None, error=str(exc)[:300])
+            saved.update(
+                status="pending", resolved_at=None, job_id=None, error=str(exc)[:300]
+            )
         raise
     with store.edit("proposal", identifier, owner) as saved:
         saved.update(outcome)

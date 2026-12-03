@@ -13,6 +13,7 @@ import hashlib
 import ipaddress
 import json
 import re
+import socket
 from time import monotonic
 from urllib.parse import urlparse
 
@@ -30,6 +31,11 @@ BLOCKED_HOSTS = {
     "100.100.100.200",  # Alibaba Cloud metadata
     "fd00:ec2::254",  # AWS IPv6 metadata
 }
+BLOCKED_IPS = {
+    ipaddress.ip_address("169.254.169.254"),
+    ipaddress.ip_address("100.100.100.200"),
+    ipaddress.ip_address("fd00:ec2::254"),
+}
 CLIENT_INFO = {"name": "quantara", "version": "1.0"}
 # Tests replace this with an httpx.MockTransport; production uses the default transport.
 TRANSPORT = None
@@ -37,6 +43,28 @@ TRANSPORT = None
 
 class McpError(ValueError):
     """A connection, protocol or server error, safe to show to the owner."""
+
+
+def _is_blocked_ip(address):
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    return address.is_link_local or address.is_unspecified or address in BLOCKED_IPS
+
+
+def _check_resolved_host(host):
+    """Reject hostnames that resolve to cloud metadata, link-local or unspecified IPs."""
+    try:
+        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except OSError:
+        return
+    for info in infos:
+        raw = info[4][0].split("%", 1)[0]
+        try:
+            addr = ipaddress.ip_address(raw)
+        except ValueError:
+            continue
+        if _is_blocked_ip(addr):
+            raise ValueError("Cloud metadata or link-local addresses cannot be used as an MCP server")
 
 
 def validate_url(url):
@@ -62,8 +90,11 @@ def validate_url(url):
         address = ipaddress.ip_address(host)
     except ValueError:
         address = None
-    if address is not None and (address.is_link_local or address.is_unspecified):
-        raise ValueError("Link-local addresses cannot be used as an MCP server")
+    if address is not None:
+        if _is_blocked_ip(address):
+            raise ValueError("Cloud metadata or link-local addresses cannot be used as an MCP server")
+    else:
+        _check_resolved_host(host)
     return url
 
 
@@ -130,6 +161,11 @@ class Session:
 
     def post(self, payload, expect_id=None):
         """Send one message; return the result of the response with `expect_id`, if one is expected."""
+        if TRANSPORT is None:
+            try:
+                validate_url(self.url)
+            except ValueError as exc:
+                raise McpError(str(exc)) from exc
         deadline = monotonic() + TIMEOUT_SECONDS
         try:
             with _client() as client:

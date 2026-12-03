@@ -354,10 +354,30 @@ def test_a_failed_job_submission_returns_the_proposal_to_pending_for_a_retry(sto
         proposals.approve_proposal(store, Down(), ALICE, saved["id"])
     pending = proposals.get_proposal(store, ALICE, saved["id"])
     assert pending["status"] == "pending" and pending["error"] == "queue unavailable"
+    assert pending["job_id"] is None
     jobs = FakeJobs()
     approved = proposals.approve_proposal(store, jobs, ALICE, saved["id"])
     assert approved["status"] == "approved" and approved["error"] is None
     assert len(jobs.calls) == 1
+
+
+def test_job_backed_proposal_persists_deterministic_job_id_before_submit(store):
+    seen = {}
+
+    class InspectingJobs:
+        def submit(self, operation, arguments, owner, identifier=None):
+            # The proposal already records the deterministic job_id before submit runs,
+            # so a crash right after submit never leaves an approved proposal orphaned.
+            saved_midflight = proposals.get_proposal(store, owner, proposal["id"])
+            seen["midflight_job_id"] = saved_midflight["job_id"]
+            seen["submitted_id"] = identifier
+            return {"id": identifier, "operation": operation, "status": "queued"}
+
+    proposal = proposals.create_proposal(store, ALICE, "fetch_market", "t", "s", fetch_args())
+    approved = proposals.approve_proposal(store, InspectingJobs(), ALICE, proposal["id"])
+    assert seen["submitted_id"] is not None
+    assert seen["midflight_job_id"] == seen["submitted_id"]
+    assert approved["job_id"] == seen["submitted_id"]
 
 
 # --- ownership ----------------------------------------------------------------------------
