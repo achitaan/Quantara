@@ -7,17 +7,65 @@ import {
   type KeyboardEvent,
 } from "react";
 import { MarmotAvatar } from "@/components/marmot-avatar";
-import { record, rows, type Json, type RecordData } from "@/lib/client";
+import type { components } from "@/lib/api-types";
+import { api, record, rows, type Json, type RecordData } from "@/lib/client";
 import { label, number, text } from "@/lib/format";
 import {
   AllocationBar,
   BaselineComparisonChart,
   BotEquityChart,
   type BaselineRow,
-  type ChartEvent,
+  type ChartDecision,
+  type ChartFill,
   type CurvePoint,
+  type MarketBar,
   type Slice,
 } from "./bot-charts";
+
+type DatasetView = components["schemas"]["DatasetView"];
+
+/**
+ * Saved market bars per dataset, shared by every card and re-render so each
+ * history is requested once. A failed request resolves to null (the chart then
+ * draws without prices) and is forgotten, so a later mount can try again.
+ */
+const barCache = new Map<string, Promise<MarketBar[] | null>>();
+function loadBars(key: string, datasetId: string) {
+  let pending = barCache.get(key);
+  if (!pending) {
+    pending = api<DatasetView>("market/" + encodeURIComponent(datasetId))
+      .then((dataset) =>
+        (Array.isArray(dataset?.bars) ? dataset.bars : []).filter(
+          (bar) =>
+            typeof bar.timestamp === "string" &&
+            typeof bar.symbol === "string" &&
+            Number.isFinite(bar.close),
+        ),
+      )
+      .catch(() => {
+        barCache.delete(key);
+        return null;
+      });
+    barCache.set(key, pending);
+  }
+  return pending;
+}
+
+/** The dataset's bars, or null while loading or when unavailable. */
+function useDatasetBars(datasetId: string, key: string) {
+  const [bars, setBars] = useState<MarketBar[] | null>(null);
+  useEffect(() => {
+    if (!datasetId) return;
+    let live = true;
+    void loadBars(key, datasetId).then((loaded) => {
+      if (live && loaded) setBars(loaded);
+    });
+    return () => {
+      live = false;
+    };
+  }, [datasetId, key]);
+  return bars;
+}
 import { useSurfaceFocus } from "./use-surface-focus";
 import { useWorkspace } from "./workspace-provider";
 
@@ -524,17 +572,33 @@ function BotCard({ account }: { account: RecordData }) {
     equity: number(p.equity),
     cash: number(p.cash),
   }));
-  const chartEvents: ChartEvent[] = [
-    ...fillRows.map((f) => ({
-      timestamp: text(f.timestamp),
-      kind: "fill" as const,
-      label: fillText(f),
-    })),
-    ...recordedDecisions.map((d) => ({
-      timestamp: text(d.timestamp),
-      kind: "decision" as const,
-      label: eventName(d) + (text(d.reason) ? ": " + text(d.reason) : ""),
-    })),
+  const chartFills: ChartFill[] = fillRows.map((f) => ({
+    timestamp: text(f.timestamp),
+    symbol: text(f.symbol),
+    side: text(f.side) === "sell" ? "sell" : "buy",
+    quantity: number(f.quantity),
+    price: number(f.price),
+    cost: number(f.commission) + number(f.slippage_cost),
+  }));
+  const chartDecisions: ChartDecision[] = recordedDecisions.map((d) => ({
+    timestamp: text(d.timestamp),
+    action: text(d.action),
+    from: text(d.from),
+    to: text(d.to),
+    label: eventName(d) + (text(d.reason) ? ": " + text(d.reason) : ""),
+    breakerHwm: finite(d.breaker_hwm) ?? undefined,
+  }));
+  // Forward bots add bars to their history, so a new feed bar reloads it.
+  const datasetId = text(config.dataset_id);
+  const bars = useDatasetBars(
+    datasetId,
+    datasetId + (mode === "forward" ? "@" + text(account.last_feed_timestamp) : ""),
+  );
+  const tradedSymbols = [
+    ...new Set([
+      ...(strategy?.symbols ?? Object.keys(record(state.holdings))),
+      ...chartFills.map((f) => f.symbol),
+    ]),
   ];
   const recent = fillRows.slice(-6).reverse();
 
@@ -693,13 +757,23 @@ function BotCard({ account }: { account: RecordData }) {
               className="bot-section"
               aria-labelledby={heading + "-chart"}
             >
-              <h3 id={heading + "-chart"}>Equity and drawdown</h3>
+              <h3 id={heading + "-chart"}>Performance, drawdown and exposure</h3>
               <BotEquityChart
                 curve={chartCurve}
-                events={chartEvents}
+                fills={chartFills}
+                decisions={chartDecisions}
+                breakerNow={hasPolicy ? breaker : null}
                 start={capital}
                 dReduce={hasPolicy ? (finite(policy.d_reduce) ?? 0.05) : null}
                 dHalt={hasPolicy ? (finite(policy.d_halt) ?? 0.1) : null}
+                grossCap={hasPolicy ? (finite(policy.gross_cap) ?? 1) : null}
+                reduceScale={hasPolicy ? (finite(policy.reduce_scale) ?? 0.5) : null}
+                holdings={Object.fromEntries(
+                  holdings.map(([symbol, q]) => [symbol, number(q)]),
+                )}
+                bars={bars}
+                benchmarkSymbol={text(config.benchmark) || "SPY"}
+                tradedSymbols={tradedSymbols}
               />
             </section>
 

@@ -1,5 +1,5 @@
 import { test, expect } from "./fixtures";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 /**
  * The Bot surface against the real API (no mocks): a replay paper bot is
@@ -21,6 +21,24 @@ const metric = (card: ReturnType<Page["locator"]>, name: string) =>
     })
     .locator("dd");
 
+const exact = (s: string) =>
+  new RegExp("^" + s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$");
+/** A fraction as the chart prints it: two decimals, never "-0.00%". */
+const pct = (value: number) => {
+  const p = value * 100;
+  return (Math.abs(p) < 0.005 ? 0 : p).toFixed(2) + "%";
+};
+/** The printed percentage is the recorded fraction, to its two decimals. */
+const expectPercent = (printed: string | null, value: number) => {
+  expect(printed ?? "").toMatch(/^-?\d+\.\d{2}%$/);
+  expect(Math.abs(parseFloat(printed!) - value * 100)).toBeLessThan(0.0051);
+};
+const regimeNames: Record<string, string> = {
+  normal: "Normal",
+  reduce: "Reduced",
+  halt: "Halted",
+};
+
 type Account = {
   id: string;
   name: string;
@@ -30,11 +48,25 @@ type Account = {
   state: {
     cash: number;
     steps: number;
-    fills: { symbol: string; side: string }[];
-    equity: unknown[];
+    fills: {
+      symbol: string;
+      side: string;
+      timestamp: string;
+      quantity: number;
+      price: number;
+      commission: number;
+      slippage_cost: number;
+    }[];
+    equity: { timestamp: string; equity: number; cash: number }[];
     holdings: Record<string, number>;
-    decisions?: unknown[];
-    risk?: { equity?: number; breaker_state?: string };
+    decisions?: {
+      action: string;
+      timestamp: string;
+      from?: string;
+      to?: string;
+      breaker_hwm?: number;
+    }[];
+    risk?: { equity?: number; breaker_state?: string; drawdown?: number };
   };
   supervisor_verdicts?: {
     verdict: string;
@@ -68,8 +100,16 @@ async function account(page: Page, name: string): Promise<Account> {
 test("a replay paper bot runs under its risk gate from the Bot surface", async ({
   page,
 }) => {
+  // Eighty replayed bars and a costed evaluation take a few minutes.
+  test.setTimeout(360000);
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
+  // The chart reads the saved market history through the real API.
+  const marketReads: string[] = [];
+  page.on("response", (r) => {
+    if (r.request().method() === "GET" && /\/api\/market\/[^/?]+$/.test(new URL(r.url()).pathname))
+      marketReads.push(new URL(r.url()).pathname + " " + r.status());
+  });
 
   // Real records: the demo fixture history and a fresh buy-and-hold strategy.
   const demo = await page.request.post("/api/demo", { data: {} });
@@ -194,45 +234,254 @@ test("a replay paper bot runs under its risk gate from the Bot surface", async (
   await expect(metric(card, "Bars processed")).toHaveText("30", {
     timeout: 30000,
   });
-  const live = await account(page, name);
-  expect(live.state.steps).toBe(30);
+  const at30 = await account(page, name);
+  expect(at30.state.steps).toBe(30);
   await expect(metric(card, "Fills")).toHaveText(
-    String(live.state.fills.length),
+    String(at30.state.fills.length),
   );
   const story = card.locator(".bot-story");
   await expect(story).toContainText(
-    "vs " + usd(live.config.capital) + " starting capital.",
+    "vs " + usd(at30.config.capital) + " starting capital.",
   );
   await expect(story).toContainText("Last trade: ");
-  // The curve is the recorded one: the starting point plus one point per bar.
+  // Fifty more bars give the chart more than 60 points to window.
+  for (const total of ["55", "80"]) {
+    await card.getByRole("button", { name: "Step 25 bars", exact: true }).click();
+    await expect(metric(card, "Bars processed")).toHaveText(total, {
+      timeout: 60000,
+    });
+  }
+  const live = await account(page, name);
+  expect(live.state.steps).toBe(80);
+  await expect(metric(card, "Fills")).toHaveText(
+    String(live.state.fills.length),
+  );
+  // The curve is the recorded one: one point per processed bar.
   const points = live.state.equity.length;
-  expect(points).toBeGreaterThanOrEqual(30);
+  expect(points).toBeGreaterThan(60);
+  const chart = card.locator(".bot-chart");
+  const plot = chart.locator(".bot-plot svg");
   const valueChart = new RegExp(
     "^Equity across " + points + " recorded points",
   );
+  // Three synchronized panels at once: equity, breaker drawdown against the
+  // breaker limits, and exposure.
+  await expect(
+    card.getByRole("img", {
+      name: new RegExp(
+        "^Equity across " +
+          points +
+          " recorded points.*breaker drawdown from peak, deepest .*reduce at -5%.*halt at -10%.*lower panel Exposure",
+      ),
+    }),
+  ).toBeVisible();
+  for (const label of [
+    "Breaker drawdown from peak",
+    "Reduce -5%",
+    "Halt -10%",
+    "Exposure (% invested)",
+  ])
+    await expect(plot.locator("text", { hasText: label })).toBeVisible();
+
+  // What the server recorded, re-expressed the way the chart must show it.
+  const equity = live.state.equity.map((p) => p.equity);
+  const barOf = (stamp: string) =>
+    live.state.equity.findIndex((p) => Date.parse(p.timestamp) === Date.parse(stamp));
+  const recorded = live.state.decisions ?? [];
+  expect(
+    recorded.some((d) => d.action === "reset_breaker"),
+    "this bot was never reset, so its breaker peak is the running peak",
+  ).toBe(false);
+  let runningPeak = -Infinity;
+  const breakerDd = equity.map((e) => e / (runningPeak = Math.max(runningPeak, e)) - 1);
+  const deepest = Math.min(...breakerDd);
+
+  // The deepest trough is labelled with its recorded value.
+  await expect(plot.locator(".bot-trough text")).toHaveText("Max " + pct(deepest));
+
+  // Risk-regime bands replay the recorded breaker transitions bar by bar.
+  const transitions = recorded.filter((d) => d.action === "transition");
+  expect(
+    transitions.some((d) => d.to !== "normal"),
+    "the 5% gate trips on the seeded fixture history",
+  ).toBe(true);
+  let regimeNow = transitions[0]?.from ?? "normal";
+  const spans = { reduce: 0, halt: 0 } as Record<string, number>;
+  for (let i = 0, k = 0, prev = "normal"; i < points; i++) {
+    while (k < transitions.length && barOf(transitions[k].timestamp) <= i)
+      regimeNow = transitions[k++].to!;
+    if (regimeNow !== "normal" && regimeNow !== prev) spans[regimeNow] += 1;
+    prev = regimeNow;
+  }
+  // Each span is shaded across all three panels.
+  await expect(plot.locator(".bot-band.reduce")).toHaveCount(spans.reduce * 3);
+  await expect(plot.locator(".bot-band.halt")).toHaveCount(spans.halt * 3);
+  // One risk marker per bar with a recorded risk-gate intervention.
+  const riskBars = new Set(
+    recorded
+      .filter((d) =>
+        [
+          "transition",
+          "flatten",
+          "cancel_buys",
+          "gate_modified",
+          "gate_skip",
+          "stale_block",
+          "reset_breaker",
+        ].includes(d.action),
+      )
+      .map((d) => barOf(d.timestamp)),
+  );
+  expect(riskBars.size, "the gate recorded interventions").toBeGreaterThan(0);
+  expect(riskBars.has(-1), "every intervention sits on a recorded bar").toBe(false);
+  await expect(plot.locator(".bot-mark-risk")).toHaveCount(riskBars.size);
+
+  // The readout shows the recorded figures for the inspected bar.
+  const readout = chart.locator(".bot-readout");
+  const head = readout.locator(".bot-readout-head");
+  const field = (name: string) =>
+    readout
+      .locator("dl > div")
+      .filter({ has: page.locator("dt", { hasText: exact(name) }) })
+      .locator("dd");
+  const lastPoint = live.state.equity.at(-1)!;
+  await expect(head).toContainText(`Bar ${points} of ${points}`);
+  await expect(field("Equity")).toHaveText(usd(lastPoint.equity));
+  await expect(field("Invested / Cash")).toContainText(
+    usd(lastPoint.cash) + " cash",
+  );
+  const costs = live.state.fills.reduce(
+    (sum, f) => sum + f.commission + f.slippage_cost,
+    0,
+  );
+  await expect(field("Cum. costs")).toHaveText(usd(costs));
+  await expect(field("Regime")).toHaveText(
+    regimeNames[live.state.risk?.breaker_state ?? "normal"],
+  );
+  // The plotted breaker drawdown is the server's `risk.drawdown`.
+  expectPercent(await field("Breaker drawdown").textContent(), -live.state.risk!.drawdown!);
+  await expect(field("Lifetime drawdown")).toHaveCount(0);
+  // The benchmark comes from the saved history, read through the real API,
+  // and is named as rescaled so it cannot pass for SPY's share price.
+  await expect(field("SPY (same start)")).toHaveText(/^\$/, { timeout: 15000 });
+  await expect(field("Spread vs SPY")).toHaveText(/%$/);
+  expect(marketReads).toContain("/api/market/" + dataset_id + " 200");
+  const key = chart.getByRole("list", { name: "Chart key" });
+  await expect(key).toContainText("SPY (same start)");
+  await expect(key).toContainText("Peak (HWM)");
+  await expect(key).toContainText("Reduce / Halt band");
+  await expect(plot.locator(".bot-bench-line")).toHaveCount(1);
+  await chart.getByLabel("Benchmark", { exact: true }).uncheck();
+  await expect(plot.locator(".bot-bench-line")).toHaveCount(0);
+  await expect(key).not.toContainText("SPY (same start)");
+  await chart.getByLabel("Benchmark", { exact: true }).check();
+  await expect(plot.locator(".bot-bench-line")).toHaveCount(1);
+
+  // Hovering the plot moves the crosshair readout to an earlier bar.
+  const box = (await plot.boundingBox())!;
+  await plot.hover({ position: { x: box.width * 0.4, y: 60 } });
+  await expect(head).not.toContainText(`Bar ${points} of ${points}`);
+  const hovered = Number(
+    ((await head.textContent()) ?? "").match(/Bar (\d+) of/)?.[1] ?? NaN,
+  );
+  expect(hovered).toBeGreaterThan(1);
+  expect(hovered).toBeLessThan(points);
+  await expect(field("Equity")).toHaveText(usd(equity[hovered - 1]));
+  expectPercent(await field("Breaker drawdown").textContent(), breakerDd[hovered - 1]);
+
+  // Trade markers sit on the bars that filled; the scrubber inspects one.
+  expect(await plot.locator(".bot-mark-buy").count()).toBeGreaterThan(0);
+  await chart.getByLabel("Markers", { exact: true }).uncheck();
+  await expect(plot.locator(".bot-mark-buy")).toHaveCount(0);
+  await expect(plot.locator(".bot-mark-risk")).toHaveCount(0);
+  await chart.getByLabel("Markers", { exact: true }).check();
+  const firstFill = live.state.fills[0];
+  const fillBar = barOf(firstFill.timestamp);
+  expect(fillBar, "the fill sits on a recorded bar").toBeGreaterThanOrEqual(0);
+  await chart.getByRole("slider", { name: "Inspect bar on chart" }).focus();
+  await page.keyboard.press("Home");
+  for (let i = 0; i < fillBar; i++) await page.keyboard.press("ArrowRight");
+  await expect(head).toContainText(`Bar ${fillBar + 1} of ${points}`);
+  const amount = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+  await expect(readout.getByRole("list", { name: "On this bar" })).toContainText(
+    (firstFill.side === "sell" ? "Sold " : "Bought ") +
+      amount.format(firstFill.quantity) +
+      " " +
+      firstFill.symbol +
+      " @ " +
+      usd(firstFill.price),
+  );
+
+  // Scale, cash overlay, window and lower panel all redraw from the record.
+  await chart.getByRole("radio", { name: "Return (%)", exact: true }).click();
+  await expect(
+    card.getByRole("img", {
+      name: new RegExp("^Return vs start across " + points + " recorded points"),
+    }),
+  ).toBeVisible();
+  await expect(chart.getByLabel("Cash", { exact: true })).toBeDisabled();
+  await chart.getByRole("radio", { name: "Dollars ($)", exact: true }).click();
   await expect(card.getByRole("img", { name: valueChart })).toBeVisible();
-  await card.getByLabel("Show cash").check();
+  // Cash starts hidden so the equity curve keeps its zoom.
+  await expect(chart.getByLabel("Cash", { exact: true })).not.toBeChecked();
+  await chart.getByLabel("Cash", { exact: true }).check();
   await expect(
     card.getByRole("img", {
       name: new RegExp("^Equity and cash across " + points + " recorded points"),
     }),
   ).toBeVisible();
-  await card.getByLabel("Show cash").uncheck();
-  await card.getByRole("radio", { name: "Drawdown (%)", exact: true }).click();
+  await chart.getByLabel("Cash", { exact: true }).uncheck();
+  for (const size of [60, 20]) {
+    await chart.getByRole("radio", { name: "Last " + size, exact: true }).click();
+    await expect(
+      card.getByRole("img", {
+        name: new RegExp("^Equity across " + size + " recorded points"),
+      }),
+    ).toBeVisible();
+    await expect(chart.locator(".bot-chart-summary")).toContainText(
+      size + " bars · " + live.state.equity[points - size].timestamp.slice(0, 10),
+    );
+  }
+  await chart.getByRole("radio", { name: "All", exact: true }).click();
+  await expect(card.getByRole("img", { name: valueChart })).toBeVisible();
+  await expect(chart.locator(".bot-chart-summary")).toContainText(points + " bars");
+  await chart.getByRole("radio", { name: "Bar return %", exact: true }).click();
+  await expect(plot.locator("text", { hasText: "Bar return (%)" })).toBeVisible();
+  await expect(
+    card.getByRole("img", { name: /lower panel Bar return \(%\)$/ }),
+  ).toBeVisible();
+  await chart.getByRole("radio", { name: "Costs ($)", exact: true }).click();
+  await expect(
+    plot.locator("text", { hasText: "Cumulative costs ($)" }),
+  ).toBeVisible();
+  await chart.getByRole("radio", { name: "Exposure %", exact: true }).click();
+  await expect(
+    plot.locator("text", { hasText: "Exposure (% invested)" }),
+  ).toBeVisible();
+
+  // A traded symbol's own chart: its saved closes and the recorded fill prices.
+  const scope = chart.getByRole("radiogroup", { name: "Chart scope" });
+  await expect(scope.getByRole("radio")).toHaveText(["Portfolio", "AAPL", "MSFT"]);
+  await scope.getByRole("radio", { name: "AAPL", exact: true }).click();
+  const aapl = live.state.fills.filter((f) => f.symbol === "AAPL");
+  const aaplBuys = aapl.filter((f) => f.side === "buy").length;
+  const aaplSells = aapl.length - aaplBuys;
   await expect(
     card.getByRole("img", {
       name: new RegExp(
-        "^Drawdown from the running peak across " +
-          points +
-          " recorded points.*reduce at -5%.*halt at -10%",
+        `^AAPL close price across \\d+ bars, with ${aaplBuys} buy and ${aaplSells} sell fills at recorded prices`,
       ),
     }),
   ).toBeVisible();
-  await expect(card.locator("svg text", { hasText: "Reduce -5%" })).toBeVisible();
-  await expect(card.locator("svg text", { hasText: "Halt -10%" })).toBeVisible();
-  await card
-    .getByRole("radio", { name: "Portfolio value ($)", exact: true })
-    .click();
+  await expect(plot.locator(".bot-mark-buy")).toHaveCount(aaplBuys);
+  await expect(plot.locator(".bot-mark-sell")).toHaveCount(aaplSells);
+  await expect(plot.locator("text", { hasText: "Volume" })).toBeVisible();
+  await expect(field("Close")).toHaveText(/^\$/);
+  // The average-entry line is drawn exactly when AAPL is still held.
+  await expect(plot.locator(".bot-avg-entry")).toHaveCount(
+    (live.state.holdings.AAPL ?? 0) > 1e-9 ? 1 : 0,
+  );
+  await scope.getByRole("radio", { name: "Portfolio", exact: true }).click();
   await expect(card.getByRole("img", { name: valueChart })).toBeVisible();
   await expect(
     card.getByRole("img", { name: "Current allocation", exact: true }),
@@ -379,8 +628,11 @@ test("the Bot surface stays soft and readable, on a phone too", async ({
     );
     for (const width of [1280, 375]) {
       await page.setViewportSize({ width, height: 860 });
+      // A fresh load each time, so the theme and width really apply.
+      await page.goto("about:blank");
       await page.goto("/#bot");
       await expect(page.getByRole("heading", { level: 1 })).toHaveText("Bot");
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       await page.waitForTimeout(400);
       expect(await softProblems(page), `${theme} at ${width}px`).toEqual([]);
       // Every view of a bot card holds to the same rules.
@@ -393,6 +645,30 @@ test("the Bot surface stays soft and readable, on a phone too", async ({
             await softProblems(page),
             `${view} view, ${theme} at ${width}px`,
           ).toEqual([]);
+        }
+        // The detailed chart's other panels and a symbol's own chart too.
+        const chart = card.locator(".bot-chart");
+        if (await chart.getByRole("radio", { name: "Costs ($)" }).count()) {
+          await chart.getByLabel("Cash", { exact: true }).check();
+          for (const lower of ["Bar return %", "Costs ($)", "Exposure %"]) {
+            await chart.getByRole("radio", { name: lower, exact: true }).click();
+            await page.waitForTimeout(150);
+            expect(
+              await softProblems(page),
+              `${lower} panel, ${theme} at ${width}px`,
+            ).toEqual([]);
+          }
+          await chart.getByLabel("Cash", { exact: true }).uncheck();
+          const scope = chart.getByRole("radiogroup", { name: "Chart scope" });
+          if (await scope.count()) {
+            await scope.getByRole("radio").nth(1).click();
+            await page.waitForTimeout(150);
+            expect(
+              await softProblems(page),
+              `symbol chart, ${theme} at ${width}px`,
+            ).toEqual([]);
+            await scope.getByRole("radio", { name: "Portfolio", exact: true }).click();
+          }
         }
       }
     }
@@ -414,4 +690,265 @@ test("the Bot surface stays soft and readable, on a phone too", async ({
     expect(l.size).toBeGreaterThanOrEqual(13);
     expect(l.right).toBeLessThanOrEqual(375);
   }
+});
+
+/** Visible words inside `scope` below WCAG AA contrast against what is behind them. */
+async function contrastProblems(scope: Locator) {
+  return scope.evaluate((root) => {
+    const parse = (c: string) => {
+      const m = c.match(/rgba?\(([^)]+)\)/);
+      if (!m) return [0, 0, 0, 0];
+      const p = m[1].split(/[ ,/]+/).map(Number);
+      return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1];
+    };
+    const over = (top: number[], under: number[]) => {
+      const a = top[3];
+      return [0, 1, 2].map((i) => top[i] * a + under[i] * (1 - a)).concat(1);
+    };
+    const lum = (c: number[]) => {
+      const f = (v: number) => {
+        const s = v / 255;
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      };
+      return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
+    };
+    const behind = (el: Element) => {
+      const stack: number[][] = [];
+      for (let n: Element | null = el; n; n = n.parentElement) {
+        const bg = parse(getComputedStyle(n).backgroundColor);
+        if (bg[3] > 0) stack.push(bg);
+        if (bg[3] === 1) break;
+      }
+      let out = parse(getComputedStyle(document.body).backgroundColor);
+      if (out[3] === 0) out = [255, 255, 255, 1];
+      for (const layer of stack.reverse()) out = over(layer, out);
+      return out;
+    };
+    const bad: string[] = [];
+    let checked = 0;
+    for (const el of [root, ...Array.from(root.querySelectorAll("*"))]) {
+      if (el.closest(".sr-only, script, style, svg, [disabled], [aria-disabled='true']"))
+        continue;
+      const own = Array.from(el.childNodes).some(
+        (n) => n.nodeType === 3 && (n.textContent ?? "").trim().length > 0,
+      );
+      const rect = el.getBoundingClientRect();
+      if (!own || rect.width === 0 || rect.height === 0) continue;
+      const style = getComputedStyle(el);
+      let opacity = 1;
+      for (let n: Element | null = el; n; n = n.parentElement)
+        opacity *= parseFloat(getComputedStyle(n).opacity);
+      const color = parse(style.color);
+      const back = behind(el);
+      const fore = over([color[0], color[1], color[2], color[3] * opacity], back);
+      const ratio =
+        (Math.max(lum(fore), lum(back)) + 0.05) /
+        (Math.min(lum(fore), lum(back)) + 0.05);
+      const size = parseFloat(style.fontSize);
+      const bold = parseInt(style.fontWeight, 10) >= 700;
+      const need = size >= 24 || (size >= 18.66 && bold) ? 3 : 4.5;
+      checked += 1;
+      if (ratio < need)
+        bad.push(
+          `${el.tagName.toLowerCase()}.${String(el.className).split(" ")[0]} ${ratio.toFixed(2)} "${(el.textContent ?? "").trim().slice(0, 30)}"`,
+        );
+    }
+    return { bad, checked };
+  });
+}
+
+test("every word on a populated bot card has AA contrast, light and dark", async ({
+  page,
+}) => {
+  test.setTimeout(180000);
+  // The bot the first test ran: 80 bars, fills, gate decisions, a baseline
+  // report and a supervisor verdict.
+  const list = (await (
+    await page.request.get("/api/paper-accounts")
+  ).json()) as Account[];
+  const bot = list.find((a) => a.name.startsWith("Risk-gated bot "));
+  expect(bot, "the first test's bot is on the server").toBeTruthy();
+  const barOf = (stamp: string) =>
+    bot!.state.equity.findIndex((p) => Date.parse(p.timestamp) === Date.parse(stamp));
+  const inspect = [
+    barOf(bot!.state.fills.find((f) => f.side === "buy")!.timestamp),
+    barOf(bot!.state.fills.find((f) => f.side === "sell")!.timestamp),
+    barOf((bot!.state.decisions ?? [])[0]!.timestamp),
+  ];
+  expect(inspect.every((i) => i >= 0)).toBe(true);
+
+  for (const theme of ["light", "dark"] as const) {
+    await page.addInitScript(
+      (t) => localStorage.setItem("quantara-theme", t),
+      theme,
+    );
+    await page.setViewportSize({ width: 1280, height: 900 });
+    // A fresh load, so the theme applies and the card opens on its live view.
+    await page.goto("about:blank");
+    await page.goto("/#bot");
+    const card = page
+      .locator("article.bot-card")
+      .filter({ has: page.getByRole("heading", { name: bot!.name, exact: true }) });
+    await expect(card).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    const chart = card.locator(".bot-chart");
+    const readout = chart.locator(".bot-readout");
+    await expect(readout).toContainText("SPY (same start)", { timeout: 15000 });
+    const check = async (what: string) => {
+      // Measure settled colours, not a tab or pill halfway through its transition.
+      await card.evaluate((el) =>
+        Promise.all(
+          el
+            .getAnimations({ subtree: true })
+            .filter((a) => a.effect?.getTiming().iterations !== Infinity)
+            .map((a) => a.finished.catch(() => undefined)),
+        ),
+      );
+      const { bad, checked } = await contrastProblems(card);
+      expect(checked, `${what} has text to check (${theme})`).toBeGreaterThan(20);
+      expect(bad, `${what} (${theme})`).toEqual([]);
+    };
+    await check("live view");
+    // Bars with a buy, a sell and a risk decision colour their event rows.
+    for (const bar of inspect) {
+      await chart.getByRole("slider", { name: "Inspect bar on chart" }).focus();
+      await page.keyboard.press("Home");
+      for (let i = 0; i < bar; i++) await page.keyboard.press("ArrowRight");
+      await expect(readout.locator(".bot-readout-head")).toContainText(
+        `Bar ${bar + 1} of`,
+      );
+      await check(`readout on bar ${bar + 1}`);
+    }
+    await chart.getByLabel("Cash", { exact: true }).check();
+    for (const lower of ["Bar return %", "Costs ($)", "Exposure %"]) {
+      await chart.getByRole("radio", { name: lower, exact: true }).click();
+      await check(`${lower} panel`);
+    }
+    await chart.getByLabel("Cash", { exact: true }).uncheck();
+    await chart.getByRole("radio", { name: "Return (%)", exact: true }).click();
+    await check("return scale");
+    await chart.getByRole("radio", { name: "Dollars ($)", exact: true }).click();
+    await chart
+      .getByRole("radiogroup", { name: "Chart scope" })
+      .getByRole("radio", { name: "AAPL", exact: true })
+      .click();
+    await expect(readout).toContainText("Close");
+    await check("AAPL chart");
+    for (const view of ["Baselines", "Supervisor"]) {
+      await card.getByRole("tab", { name: view, exact: true }).click();
+      await expect(card.getByRole("tabpanel")).toBeVisible();
+      if (view === "Baselines")
+        await expect(card.getByRole("region", { name: "Baseline figures" })).toBeVisible();
+      else await expect(card.locator(".bot-verdicts > li").first()).toBeVisible();
+      await check(`${view} view`);
+    }
+  }
+});
+
+test("a breaker reset rebases the chart's breaker drawdown to the server's", async ({
+  page,
+}) => {
+  test.setTimeout(240000);
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  const demo = await page.request.post("/api/demo", { data: {} });
+  const { dataset_id } = (await demo.json()) as { dataset_id: string };
+  const strategy = (await (
+    await page.request.post("/api/strategies", {
+      data: {
+        name: "Bot e2e reset " + Date.now().toString(36),
+        type: "buy_hold",
+        symbols: ["AAPL", "MSFT"],
+      },
+    })
+  ).json()) as { id: string };
+  // A tight gate: 1% to reduce, 2% to halt, so the seeded history trips it.
+  const policy = { d_reduce: 0.01, d_halt: 0.02, rebalance_band: 0.02 };
+  const name = "Reset bot " + Date.now().toString(36);
+  const created = await page.request.post("/api/paper-accounts", {
+    data: {
+      name,
+      mode: "replay",
+      feed: "yahoo",
+      config: { dataset_id, strategy_id: strategy.id, capital: 100000, risk_policy: policy },
+      risk_policy: policy,
+    },
+  });
+  expect(created.ok()).toBeTruthy();
+  const { id } = (await created.json()) as { id: string };
+  expect(
+    (
+      await page.request.post(`/api/paper-accounts/${id}/control`, {
+        data: { action: "start" },
+      })
+    ).ok(),
+  ).toBeTruthy();
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/#bot");
+  const card = page
+    .locator("article.bot-card")
+    .filter({ has: page.getByRole("heading", { name, exact: true }) });
+  await expect(card).toBeVisible();
+  const pills = card.getByRole("list", { name: "Bot state" });
+  await card.getByRole("button", { name: "Step 25 bars", exact: true }).click();
+  await expect(metric(card, "Bars processed")).toHaveText("25", { timeout: 60000 });
+  const halted = await account(page, name);
+  expect(halted.state.risk?.breaker_state, "a 2% halt trips on the seeded fixture").toBe(
+    "halt",
+  );
+  await expect(pills).toContainText("Breaker: Halted");
+
+  const chart = card.locator(".bot-chart");
+  const plot = chart.locator(".bot-plot svg");
+  const readout = chart.locator(".bot-readout");
+  const field = (label: string) =>
+    readout
+      .locator("dl > div")
+      .filter({ has: page.locator("dt", { hasText: exact(label) }) })
+      .locator("dd");
+  const lifetime = (a: Account) => {
+    const eq = a.state.equity.map((p) => p.equity);
+    return eq.at(-1)! / Math.max(...eq) - 1;
+  };
+  // Halted and never reset: the breaker peak is the lifetime peak.
+  expectPercent(await field("Breaker drawdown").textContent(), -halted.state.risk!.drawdown!);
+  await expect(field("Lifetime drawdown")).toHaveCount(0);
+  await expect(field("Regime")).toHaveText("Halted");
+  expect(await plot.locator(".bot-band.halt").count()).toBeGreaterThan(0);
+
+  await card.getByRole("button", { name: "Reset breaker", exact: true }).click();
+  await expect(pills).toContainText("Breaker: Normal");
+  const reset = await account(page, name);
+  expect(reset.state.risk?.drawdown).toBe(0);
+  expect(reset.state.decisions?.at(-1)?.action).toBe("reset_breaker");
+  // The reset rebased the breaker peak; the lifetime peak stays.
+  await expect(field("Breaker drawdown")).toHaveText("0.00%");
+  await expect(field("Lifetime drawdown")).toHaveText(pct(lifetime(reset)));
+  await expect(field("Regime")).toHaveText("Normal");
+  await expect(readout.getByRole("list", { name: "On this bar" })).toContainText(
+    "Breaker reset",
+  );
+
+  await card.getByRole("button", { name: "Step 5 bars", exact: true }).click();
+  await expect(metric(card, "Bars processed")).toHaveText("30", { timeout: 60000 });
+  const after = await account(page, name);
+  const points = after.state.equity.length;
+  await expect(readout.locator(".bot-readout-head")).toContainText(
+    `Bar ${points} of ${points}`,
+  );
+  // The plotted breaker drawdown keeps matching the server after the reset,
+  // and the halt limit is drawn against it.
+  expectPercent(await field("Breaker drawdown").textContent(), -after.state.risk!.drawdown!);
+  const life = lifetime(after);
+  if (Math.abs(life + after.state.risk!.drawdown!) > 1e-9)
+    await expect(field("Lifetime drawdown")).toHaveText(pct(life));
+  else await expect(field("Lifetime drawdown")).toHaveCount(0);
+  expect(life).toBeLessThan(-after.state.risk!.drawdown! + 1e-12);
+  await expect(field("Regime")).toHaveText(
+    regimeNames[after.state.risk?.breaker_state ?? "normal"],
+  );
+  await expect(plot.locator("text", { hasText: "Breaker drawdown from peak" })).toBeVisible();
+  await expect(plot.locator("text", { hasText: "Halt -2%" })).toBeVisible();
+  expect(errors).toEqual([]);
 });
