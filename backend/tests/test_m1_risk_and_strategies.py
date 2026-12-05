@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 from pydantic import ValidationError
 
-from quantara import market, risk_gate, simulation
+from quantara import market, quant_stats, risk_gate, simulation
 from quantara.schemas import Backtest, Dataset, Optimize, RiskPolicy, Strategy
 
 CAL = market.calendar()
@@ -336,12 +336,17 @@ def test_reset_breaker_rebases_breaker_hwm_and_preserves_reporting_hwm():
     with pytest.raises(ValueError, match="risk policy"):
         risk_gate.reset_breaker({"state": state}, now)
     equity = state["equity"][-1]["equity"]
+    last_bar = state["last_timestamp"]
+    assert last_bar
     audit = risk_gate.reset_breaker(account, now)
     assert audit["breaker_hwm"] == pytest.approx(equity) == pytest.approx(88000)
     assert audit["reporting_hwm"] == pytest.approx(100000)
     assert audit["resets"] == 1 and audit["reset_at"] == now.isoformat()
     assert state["risk"]["breaker_state"] == "normal"
     assert state["decisions"][-1]["action"] == "reset_breaker"
+    # The wall-clock reset is anchored to the last executed bar for charts.
+    assert state["decisions"][-1]["bar_timestamp"] == last_bar == state["last_timestamp"]
+    assert state["decisions"][-1]["timestamp"] == now.isoformat()
     with pytest.raises(ValueError, match="not halted"):
         risk_gate.reset_breaker(account, now)
     # The next bar resumes the strategy's own target from the rebased high-water mark.
@@ -655,9 +660,13 @@ def test_strategy_targets_match_definitions(long_history):
     five = p[-1] / p[-6] - 1
     rev = simulation.targets(frame, Strategy(name="r", type="reversal_5d", symbols=SYMBOLS), state)
     assert {s for s, w in rev.items() if w} == {SYMBOLS[i] for i in np.argsort(five)[:2]}
-    ts = simulation.targets(frame, Strategy(name="t", type="tsmom", symbols=SYMBOLS, target_vol=0.05), state)
-    assert all(0 <= w <= 0.25 + 1e-12 for w in ts.values())
+    tsmom = Strategy(name="t", type="tsmom", symbols=SYMBOLS, target_vol=0.05)
+    ts = simulation.targets(frame, tsmom, state)
+    n = len(SYMBOLS)
+    assert all(0 <= w <= min(1.0, 2.0 / n) + 1e-12 for w in ts.values())
     assert all((ts[s] > 0) == (trend[i] > 0) for i, s in enumerate(SYMBOLS))
+    assert sum(ts.values()) <= 1 + 1e-12
+    assert tsmom_ex_ante_vol(p, ts) <= 0.05 + 1e-6
     hrp = simulation.targets(frame, Strategy(name="h", type="rebalance", method="hrp", symbols=SYMBOLS), state)
     assert sum(hrp.values()) == pytest.approx(1) and all(w > 0 for w in hrp.values())
     rnd = Strategy(name="c", type="random_control", symbols=SYMBOLS, seed=3)
@@ -669,6 +678,147 @@ def test_strategy_targets_match_definitions(long_history):
     assert simulation.targets(short, Strategy(name="t", type="tsmom", symbols=SYMBOLS), state) is None
     state["steps"] = 2
     assert simulation.targets(frame, Strategy(name="r", type="reversal_5d", symbols=SYMBOLS, rebalance_every=5), state) is None
+
+
+def tsmom_ex_ante_vol(prices, weights):
+    """Independent ex-ante volatility: 60-day sample covariance shrunk 80/20 to EWMA variances."""
+    returns = np.diff(prices, axis=0) / prices[:-1]
+    ewma = np.array([quant_stats._ewma_vol(returns[:, i], 20) for i in range(prices.shape[1])])
+    cov = 0.8 * np.cov(returns[-60:].T, ddof=1) * 252.0 + 0.2 * np.diag(ewma**2)
+    w = np.array(list(weights.values()))
+    return float(np.sqrt(max(0.0, w @ cov @ w)))
+
+
+def trending(vols, n=300, seed=5, drift=0.002):
+    """Independent (uncorrelated) up-trending random walks with the given annual volatilities."""
+    rng = np.random.default_rng(seed)
+    return {
+        f"T{i}": 100 * np.exp(np.cumsum(rng.normal(drift, v / np.sqrt(252), n)))
+        for i, v in enumerate(vols)
+    }
+
+
+def test_tsmom_targets_portfolio_volatility_so_diversification_deploys_capital():
+    d = build(trending([0.20] * 4))
+    symbols = sorted({b.symbol for b in d.bars})
+    frame = market.aligned_prices(d, symbols)
+    p = frame.to_numpy()
+    assert (p[-22] / p[-252] - 1 > 0).all()
+    state = simulation.initial_state(1000)
+    state["steps"] = 1
+    weights = simulation.targets(frame, Strategy(name="t", type="tsmom", symbols=symbols, target_vol=0.12), state)
+    returns = np.diff(p, axis=0) / p[:-1]
+    # The old per-sleeve rule: (1/n) * min(1, target_vol / vol_i), about 4 * 0.25 * 0.6 = 0.60.
+    old = sum(0.25 * min(1.0, 0.12 / quant_stats._ewma_vol(returns[:, i], 20)) for i in range(4))
+    total = sum(weights.values())
+    assert 0.45 < old < 0.75
+    assert total > old + 0.2 and total > 0.8 and total <= 1 + 1e-12
+    assert all(0 < w <= 0.5 + 1e-12 for w in weights.values())
+    assert tsmom_ex_ante_vol(p, weights) <= 0.12 + 1e-6
+
+
+def test_tsmom_caps_a_lone_trending_asset_and_holds_cash_without_a_trend():
+    paths = trending([0.05, 0.20, 0.20, 0.20])
+    for symbol in ("T1", "T2", "T3"):
+        paths[symbol] = paths[symbol][::-1].copy()  # falling: negative 12-1 trend
+    d = build(paths)
+    symbols = sorted(paths)
+    frame = market.aligned_prices(d, symbols)
+    state = simulation.initial_state(1000)
+    state["steps"] = 1
+    s = Strategy(name="t", type="tsmom", symbols=symbols, target_vol=0.12)
+    weights = simulation.targets(frame, s, state)
+    # A 5%-vol asset alone would be levered to 100%; the per-asset cap keeps it at 2 / n.
+    assert weights["T0"] == pytest.approx(0.5)
+    assert all(weights[x] == 0.0 for x in ("T1", "T2", "T3"))
+    falling = build({k: v[::-1].copy() if k == "T0" else v for k, v in paths.items()})
+    flat = simulation.targets(market.aligned_prices(falling, symbols), s, state)
+    assert flat == {x: 0.0 for x in symbols}
+
+
+# --------------------------------------------------------------------------- idle-cash yield
+
+
+def flat_dataset(n=12, price=100.0):
+    return build({"AAA": [price] * n})
+
+
+def test_zero_cash_yield_leaves_the_state_byte_identical():
+    d = market.fixture()
+    s = Strategy(name="sma", type="sma", symbols=["AAPL", "MSFT"], fast=3, slow=8)
+    base = Backtest(dataset_id="d", strategy_id="s", commission=0.5)
+    explicit = Backtest(dataset_id="d", strategy_id="s", commission=0.5, cash_yield=0.0)
+    assert base.cash_yield == 0.0
+    a, b = simulation.run(d, s, base), simulation.run(d, s, explicit)
+    assert "cash_interest" not in a["state"] and "cash_interest" not in b["state"]
+    assert json.dumps(a["state"], sort_keys=True) == json.dumps(b["state"], sort_keys=True)
+    with pytest.raises(ValidationError):
+        Backtest(dataset_id="d", strategy_id="s", cash_yield=0.3)
+    with pytest.raises(ValidationError):
+        Backtest(dataset_id="d", strategy_id="s", cash_yield=-0.01)
+
+
+def test_cash_yield_accrues_exact_calendar_interest_on_idle_cash_in_run_and_replay():
+    d = flat_dataset(15)
+    # Momentum needs a year of history, so this account stays entirely in cash.
+    s = Strategy(name="m", type="momentum_12_1", symbols=["AAA"])
+    c = costless("AAA", cash_yield=0.04)
+    result = simulation.run(d, s, c)
+    rows = result["state"]["equity"]
+    assert not result["state"]["fills"]
+    expected, previous = float(c.capital), None
+    for row in rows[1:]:
+        stamp = pd.Timestamp(row["timestamp"])
+        if previous is not None:
+            days = min(30.0, (stamp - previous).total_seconds() / 86400.0)
+            expected += expected * 0.04 * days / 365.0
+        previous = stamp
+        assert row["cash"] == pytest.approx(expected, rel=1e-12)
+        assert row["equity"] == pytest.approx(expected, rel=1e-12)
+    span = (pd.Timestamp(rows[-1]["timestamp"]) - pd.Timestamp(rows[1]["timestamp"])).days
+    assert result["state"]["cash_interest"] == pytest.approx(expected - c.capital, rel=1e-12)
+    assert result["state"]["cash_interest"] > c.capital * 0.04 * span / 365.0 - 1e-6
+    account = dict(
+        status="running",
+        mode="replay",
+        config=c.model_dump(mode="json"),
+        state=simulation.initial_state(c.capital),
+    )
+    for batch in [1, 3, 1000]:
+        account = simulation.replay_step(json.loads(json.dumps(account)), d, s, batch)
+    assert account["replay_complete"] and account["state"] == result["state"]
+    totals = [
+        simulation.run(d, s, costless("AAA", cash_yield=y))["metrics"]["total_return"]
+        for y in (0.0, 0.02, 0.04)
+    ]
+    assert totals[0] == pytest.approx(0.0) and totals[0] < totals[1] < totals[2]
+
+
+def test_cash_yield_is_capped_across_long_data_gaps():
+    d = flat_dataset(3)
+    grouped = simulation.groups(d)
+    state = simulation.initial_state(1000.0)
+    ts, bars = grouped[1]
+    state["last_timestamp"] = (ts - pd.Timedelta(days=100)).isoformat()
+    simulation.execute(state, bars, ts, costless("AAA", cash_yield=0.05))
+    assert state["cash_interest"] == pytest.approx(1000.0 * 0.05 * 30 / 365, rel=1e-12)
+    assert state["cash"] == pytest.approx(1000.0 + state["cash_interest"], rel=1e-12)
+
+
+def test_cash_yield_lifts_a_halted_book_monotonically():
+    d = crash_dataset(20)
+    s = Strategy(name="hold", type="buy_hold", symbols=["AAA"])
+    policy = RiskPolicy(daily_loss_limit=0.5)
+    runs = [
+        simulation.run(d, s, costless("AAA", risk_policy=policy, cash_yield=y))
+        for y in (0.0, 0.03, 0.06)
+    ]
+    assert all(r["halted_in_backtest"] for r in runs)
+    assert all(r["state"]["holdings"]["AAA"] == pytest.approx(0, abs=1e-9) for r in runs)
+    totals = [r["metrics"]["total_return"] for r in runs]
+    assert totals[0] < totals[1] < totals[2]
+    assert "cash_interest" not in runs[0]["state"]
+    assert runs[2]["state"]["cash_interest"] > runs[1]["state"]["cash_interest"] > 0
 
 
 # --------------------------------------------------------------------------- performance

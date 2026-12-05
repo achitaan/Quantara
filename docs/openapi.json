@@ -3765,6 +3765,13 @@
                 "type": "null"
               }
             ]
+          },
+          "cash_yield": {
+            "type": "number",
+            "maximum": 0.25,
+            "minimum": 0.0,
+            "title": "Cash Yield",
+            "default": 0.0
           }
         },
         "additionalProperties": false,
@@ -4024,6 +4031,13 @@
                 "type": "null"
               }
             ]
+          },
+          "cash_yield": {
+            "type": "number",
+            "maximum": 0.25,
+            "minimum": 0.0,
+            "title": "Cash Yield",
+            "default": 0.0
           },
           "include_baselines": {
             "type": "boolean",

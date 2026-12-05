@@ -506,6 +506,7 @@ def reset_breaker(account, timestamp):
         state["cash"]
     )
     stamp = _iso(timestamp)
+    bar_timestamp = state.get("last_timestamp")
     risk.update(
         breaker_state="normal",
         breaker_hwm=equity,
@@ -517,20 +518,21 @@ def reset_breaker(account, timestamp):
         config_hash=config_hash(policy),
         resync=True,
     )
-    _record(
-        state,
-        {
-            "timestamp": stamp,
-            "stage": "reset",
-            "action": "reset_breaker",
-            "from": "halt",
-            "to": "normal",
-            "reason": "Explicit breaker reset",
-            "breaker_hwm": equity,
-            "reporting_hwm": float(risk["reporting_hwm"]),
-            "resets": risk["resets"],
-        },
-    )
+    decision = {
+        "timestamp": stamp,
+        "stage": "reset",
+        "action": "reset_breaker",
+        "from": "halt",
+        "to": "normal",
+        "reason": "Explicit breaker reset",
+        "breaker_hwm": equity,
+        "reporting_hwm": float(risk["reporting_hwm"]),
+        "resets": risk["resets"],
+    }
+    # The last executed bar, so charts place a manual (wall-clock) reset on the replay bar.
+    if bar_timestamp:
+        decision["bar_timestamp"] = bar_timestamp
+    _record(state, decision)
     return {
         "reset_at": stamp,
         "breaker_hwm": equity,

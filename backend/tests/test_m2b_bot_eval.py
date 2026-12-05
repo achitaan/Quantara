@@ -366,9 +366,32 @@ def test_request_schema_defaults_and_limits():
         {"participation": 1.5},
         {"unknown": 1},
         {"start": "2024-01-01T00:00:00"},
+        {"cash_yield": 0.26},
+        {"cash_yield": -0.01},
     ):
         with pytest.raises(ValidationError):
             request(**bad)
+    assert req.cash_yield == 0.0
+
+
+def test_cash_yield_threads_into_every_shared_run_and_the_costs(monkeypatch):
+    data, strategy = dataset(), target_strategy()
+    configs, original = [], simulation.run
+
+    def spy(dataset, strat, config, *args, **kwargs):
+        configs.append(config.model_dump(mode="json"))
+        return original(dataset, strat, config, *args, **kwargs)
+
+    monkeypatch.setattr(simulation, "run", spy)
+    plain = bot_eval.evaluate(data, strategy, request(participation=1))
+    assert plain["costs"]["cash_yield"] == 0.0
+    assert configs and all(c["cash_yield"] == 0.0 for c in configs)
+    configs.clear()
+    paid = bot_eval.evaluate(data, strategy, request(participation=1, cash_yield=0.03))
+    assert paid["costs"]["cash_yield"] == 0.03
+    assert len(configs) > 1 and all(c["cash_yield"] == 0.03 for c in configs)
+    # The yield changes the simulated path (interest on idle cash), not just the label.
+    assert paid["target"]["total_return"] != plain["target"]["total_return"]
 
 
 # --------------------------------------------------------------------------- HTTP and isolation

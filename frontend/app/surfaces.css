@@ -948,6 +948,13 @@
 .bot-risk legend + * {
   clear: both;
 }
+.bot-risk .bot-segment {
+  margin-bottom: 14px;
+}
+.bot-form .bot-yield {
+  margin-top: 14px;
+  max-width: 320px;
+}
 .bot-risk .field input {
   background: var(--tint);
   border-color: transparent;

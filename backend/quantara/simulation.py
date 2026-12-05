@@ -105,6 +105,16 @@ def execute(state, bars, timestamp, config, actions=()):
         raise ValueError(
             "Late corporate action would rewrite executed history; rebuild the account"
         )
+    # Idle cash earns the configured risk-free rate for the calendar time since the last bar,
+    # credited before this bar's actions and fills. Off (and state untouched) by default.
+    cash_yield = getattr(config, "cash_yield", 0.0) or 0.0
+    if cash_yield > 0 and state["last_timestamp"] and state["cash"] > 0:
+        elapsed = (timestamp - pd.Timestamp(state["last_timestamp"])).total_seconds()
+        # Capped so a long gap in the data cannot mint interest the account never saw.
+        days = min(30.0, max(0.0, elapsed / 86400.0))
+        interest = state["cash"] * cash_yield * (days / 365.0)
+        state["cash"] += interest
+        state["cash_interest"] = float(state.get("cash_interest", 0.0) + interest)
     # Actions are applied exactly once before this bar's orders. Stable keys survive restarts.
     for action in sorted(actions, key=lambda a: (a.timestamp, a.type != "split")):
         key = f"{action.timestamp.isoformat()}:{action.symbol}:{action.type}:{action.amount}"
@@ -262,20 +272,57 @@ def _factor_targets(history, strategy, state):
             chosen = [i for i in chosen if trend[i] > 0]
         return {s: (1 / k if i in chosen else 0.0) for i, s in enumerate(symbols)}
     if strategy.type == "tsmom":
-        returns = np.diff(prices, axis=0) / prices[:-1]
-        weights = {}
-        for i, s in enumerate(symbols):
-            vol = _ewma_vol(returns[:, i], 20)
-            weights[s] = (
-                (1.0 / n) * min(1.0, strategy.target_vol / vol)
-                if trend[i] > 0 and math.isfinite(vol) and vol > 1e-8
-                else 0.0
-            )
-        total = sum(weights.values())
-        if total > 1:
-            weights = {s: w / total for s, w in weights.items()}
-        return {s: float(w) for s, w in weights.items()}
+        return _tsmom_weights(prices, trend, strategy, symbols)
     raise ValueError("Unsupported strategy")
+
+
+def _tsmom_weights(prices, trend, strategy, symbols):
+    """Portfolio-level volatility targeting over positive-trend assets (past data only).
+
+    Inverse-volatility weights across assets with a positive 12-1 trend, scaled so the
+    portfolio's ex-ante volatility (trailing 60-day covariance shrunk towards the EWMA
+    variances) meets ``target_vol``. Long-only, gross at most one, and each asset at most
+    ``min(1, 2 / n)`` so a lone trending asset cannot take over a multi-asset book.
+    """
+    n = len(symbols)
+    returns = np.diff(prices, axis=0) / prices[:-1]
+    ewma_vols = np.array([_ewma_vol(returns[:, i], 20) for i in range(n)], dtype=float)
+    active = [
+        i
+        for i in range(n)
+        if trend[i] > 0 and math.isfinite(ewma_vols[i]) and ewma_vols[i] > 1e-8
+    ]
+    if not active:
+        return {s: 0.0 for s in symbols}
+    raw = np.zeros(n)
+    raw[active] = 1.0 / ewma_vols[active]
+    raw /= raw.sum()
+    # Covariance over the qualifying assets only: zero weights elsewhere add nothing.
+    diag = np.diag(ewma_vols[active] ** 2)
+    window = returns[-60:]
+    cov = diag
+    if len(window) >= 5:
+        sample = (np.atleast_2d(np.cov(window.T, ddof=1)) * 252.0)[np.ix_(active, active)]
+        if np.isfinite(sample).all():
+            cov = 0.8 * sample + 0.2 * diag
+
+    def vol(w):
+        variance = float(w[active] @ cov @ w[active])
+        return math.sqrt(variance) if variance > 0 else 0.0
+
+    port_vol = vol(raw)
+    gross = min(1.0, strategy.target_vol / port_vol) if port_vol > 1e-8 else 0.0
+    scaled = raw * gross
+    per_asset_cap = min(1.0, 2.0 / n) if n >= 2 else 1.0
+    scaled = np.minimum(scaled, per_asset_cap)
+    total = float(scaled.sum())
+    if total > 1.0:
+        scaled /= total
+    # Capping can raise risk only through negative correlations; keep the ex-ante target.
+    capped_vol = vol(scaled)
+    if capped_vol > strategy.target_vol:
+        scaled *= strategy.target_vol / capped_vol
+    return {s: float(scaled[i]) for i, s in enumerate(symbols)}
 
 
 def targets(history, strategy, state, news=(), policy=None):

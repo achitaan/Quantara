@@ -256,6 +256,8 @@ class Backtest(Schema):
     validation_fraction: Positive = Field(default=0.2, lt=1)
     evaluation: Literal["full", "test", "walk_forward"] = "full"
     risk_policy: RiskPolicy | None = None
+    # Annual risk-free interest on idle cash, accrued per calendar day between bars. Off by default.
+    cash_yield: Nonnegative = Field(default=0.0, le=0.25)
 
     @model_validator(mode="after")
     def splits(self):
@@ -283,6 +285,7 @@ class BotEvalRequest(Schema):
     start: datetime | None = None
     end: datetime | None = None
     risk_policy: RiskPolicy | None = None
+    cash_yield: Nonnegative = Field(default=0.0, le=0.25)
     include_baselines: bool = True
     # Strategy parameter overrides, e.g. [{"rebalance_every": 10}, {"rebalance_every": 20}].
     parameter_grid: list[dict] | None = Field(default=None, max_length=16)

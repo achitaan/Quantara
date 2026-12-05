@@ -148,17 +148,46 @@ function EmptyBot() {
 
 /** Risk gate inputs, shown as percentages and sent as fractions (`RiskPolicy`). */
 const riskFields = [
-  { key: "max_weight", title: "Max position (% of equity)", value: 50, min: 1, max: 100 },
-  { key: "d_reduce", title: "Drawdown to reduce (%)", value: 5, min: 0.1, max: 99 },
-  { key: "d_halt", title: "Drawdown to halt (%)", value: 10, min: 0.2, max: 99.9 },
-  { key: "daily_loss_limit", title: "Daily loss limit (%)", value: 3, min: 0.1, max: 99 },
-  { key: "rebalance_band", title: "No-trade drift band (%)", value: 2, min: 0, max: 50 },
+  { key: "max_weight", title: "Max position (% of equity)", min: 1, max: 100 },
+  { key: "d_reduce", title: "Drawdown to reduce (%)", min: 0.1, max: 99 },
+  { key: "d_halt", title: "Drawdown to halt (%)", min: 0.2, max: 99.9 },
+  { key: "daily_loss_limit", title: "Daily loss limit (%)", min: 0.1, max: 99 },
+  { key: "rebalance_band", title: "No-trade drift band (%)", min: 0, max: 50 },
+] as const;
+
+/** Ready-made risk gate settings (percent), tested in the backtest studies. */
+const riskPresets = [
+  {
+    id: "balanced",
+    name: "Balanced",
+    values: { max_weight: "50", d_reduce: "10", d_halt: "20", daily_loss_limit: "5", rebalance_band: "2" },
+  },
+  {
+    id: "band",
+    name: "Band only",
+    values: { max_weight: "50", d_reduce: "40", d_halt: "60", daily_loss_limit: "25", rebalance_band: "2" },
+  },
+  {
+    id: "tight",
+    name: "Tight",
+    values: { max_weight: "50", d_reduce: "5", d_halt: "10", daily_loss_limit: "3", rebalance_band: "2" },
+  },
 ] as const;
 
 function NewBotForm() {
   const { datasets, strategies, busy, submit, openTool } = useWorkspace();
   const [mode, setMode] = useState<"replay" | "forward">("replay");
   const [formError, setFormError] = useState<string | null>(null);
+  const [riskValues, setRiskValues] = useState<Record<string, string>>({
+    ...riskPresets[0].values,
+  });
+  const activePreset = riskPresets.find((preset) =>
+    riskFields.every(
+      (field) =>
+        riskValues[field.key].trim() !== "" &&
+        Number(riskValues[field.key]) === Number(preset.values[field.key]),
+    ),
+  );
   const ready = datasets.length > 0 && strategies.length > 0;
 
   function create(event: FormEvent<HTMLFormElement>) {
@@ -168,7 +197,7 @@ function NewBotForm() {
     // A blank risk field is left out, so the server's RiskPolicy default applies.
     const policy: Record<string, number> = {};
     for (const field of riskFields) {
-      const raw = value(field.key);
+      const raw = riskValues[field.key].trim();
       if (raw !== "") policy[field.key] = Number(raw) / 100;
     }
     const reduce = policy.d_reduce ?? 0.05;
@@ -178,16 +207,21 @@ function NewBotForm() {
       return;
     }
     setFormError(null);
+    // Idle cash yield is sent only when set, so plain accounts stay as before.
+    const yieldPercent = Number(value("cash_yield"));
+    const config: Record<string, unknown> = {
+      dataset_id: value("dataset_id"),
+      strategy_id: value("strategy_id"),
+      capital: Number(value("capital")),
+      risk_policy: policy,
+    };
+    if (Number.isFinite(yieldPercent) && yieldPercent > 0)
+      config.cash_yield = yieldPercent / 100;
     void submit("paper-accounts", {
       name: value("name"),
       mode,
       feed: value("feed") || "yahoo",
-      config: {
-        dataset_id: value("dataset_id"),
-        strategy_id: value("strategy_id"),
-        capital: Number(value("capital")),
-        risk_policy: policy,
-      },
+      config,
       risk_policy: policy,
     });
   }
@@ -266,6 +300,19 @@ function NewBotForm() {
       </div>
       <fieldset className="bot-risk">
         <legend>Risk gate</legend>
+        <div className="bot-segment" role="radiogroup" aria-label="Risk gate preset">
+          {riskPresets.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              role="radio"
+              aria-checked={activePreset?.id === preset.id}
+              onClick={() => setRiskValues({ ...preset.values })}
+            >
+              {preset.name}
+            </button>
+          ))}
+        </div>
         <div className="form-grid">
           {riskFields.map((field) => (
             <label className="field" key={field.key}>
@@ -276,12 +323,29 @@ function NewBotForm() {
                 min={field.min}
                 max={field.max}
                 step="any"
-                defaultValue={field.value}
+                value={riskValues[field.key]}
+                onChange={(e) =>
+                  setRiskValues((current) => ({
+                    ...current,
+                    [field.key]: e.target.value,
+                  }))
+                }
               />
             </label>
           ))}
         </div>
       </fieldset>
+      <label className="field bot-yield">
+        <span>Idle cash yield (% / yr)</span>
+        <input
+          name="cash_yield"
+          type="number"
+          min={0}
+          max={25}
+          step="any"
+          defaultValue={0}
+        />
+      </label>
       {formError && (
         <p className="bot-hint" role="alert">
           {formError}
@@ -587,6 +651,7 @@ function BotCard({ account }: { account: RecordData }) {
     to: text(d.to),
     label: eventName(d) + (text(d.reason) ? ": " + text(d.reason) : ""),
     breakerHwm: finite(d.breaker_hwm) ?? undefined,
+    barTimestamp: text(d.bar_timestamp) || undefined,
   }));
   // Forward bots add bars to their history, so a new feed bar reloads it.
   const datasetId = text(config.dataset_id);

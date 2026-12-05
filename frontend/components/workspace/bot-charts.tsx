@@ -39,6 +39,8 @@ export type ChartDecision = {
   label: string;
   /** The breaker high-water mark recorded with the decision, when there is one. */
   breakerHwm?: number;
+  /** The bar a manual reset was applied on, when the record has it. */
+  barTimestamp?: string;
 };
 /** One saved market bar (`GET /api/market/{id}`). */
 export type MarketBar = {
@@ -277,7 +279,15 @@ function placeDecisions(
   const gate = (d: ChartDecision) =>
     RISK_ACTIONS.has(d.action) && d.action !== "reset_breaker";
   const out = decisions.map((d) => {
-    if (d.action === "reset_breaker") return RESET;
+    if (d.action === "reset_breaker") {
+      // A reset recorded with its bar's timestamp sits on that exact bar.
+      const exact = d.barTimestamp ? Date.parse(d.barTimestamp) : NaN;
+      if (Number.isFinite(exact) && exact <= last) {
+        const at = locate(times, exact);
+        if (at >= 0) return at;
+      }
+      return RESET;
+    }
     const time = Date.parse(d.timestamp);
     return Number.isFinite(time) && time <= last ? locate(times, time) : -1;
   });

@@ -44,10 +44,11 @@ type Account = {
   name: string;
   status: string;
   risk_policy?: Record<string, number>;
-  config: { capital: number; risk_policy?: Record<string, number> };
+  config: { capital: number; cash_yield?: number; risk_policy?: Record<string, number> };
   state: {
     cash: number;
     steps: number;
+    last_timestamp?: string | null;
     fills: {
       symbol: string;
       side: string;
@@ -65,6 +66,7 @@ type Account = {
       from?: string;
       to?: string;
       breaker_hwm?: number;
+      bar_timestamp?: string;
     }[];
     risk?: { equity?: number; breaker_state?: string; drawdown?: number };
   };
@@ -164,10 +166,70 @@ test("a replay paper bot runs under its risk gate from the Bot surface", async (
   await expect(
     form.getByRole("combobox", { name: "Feed", exact: true }),
   ).toHaveCount(0);
-  await form.getByLabel("Drawdown to reduce (%)").fill("5");
-  await form.getByLabel("Drawdown to halt (%)").fill("10");
-  await form.getByLabel("No-trade drift band (%)").fill("2");
+  // Balanced is the default risk gate; each preset fills every field.
+  const presets = form.getByRole("radiogroup", { name: "Risk gate preset" });
+  const preset = (n: string) => presets.getByRole("radio", { name: n, exact: true });
+  const risk = async (values: string[]) => {
+    for (const [title, v] of [
+      ["Max position (% of equity)", "50"],
+      ["Drawdown to reduce (%)", values[0]],
+      ["Drawdown to halt (%)", values[1]],
+      ["Daily loss limit (%)", values[2]],
+      ["No-trade drift band (%)", values[3]],
+    ])
+      await expect(form.getByLabel(title, { exact: true })).toHaveValue(v);
+  };
+  await expect(preset("Balanced")).toHaveAttribute("aria-checked", "true");
+  await expect(preset("Band only")).toHaveAttribute("aria-checked", "false");
+  await expect(preset("Tight")).toHaveAttribute("aria-checked", "false");
+  await risk(["10", "20", "5", "2"]);
+  await preset("Band only").click();
+  await expect(preset("Band only")).toHaveAttribute("aria-checked", "true");
+  await expect(preset("Balanced")).toHaveAttribute("aria-checked", "false");
+  await risk(["40", "60", "25", "2"]);
+  await preset("Tight").click();
+  await expect(preset("Tight")).toHaveAttribute("aria-checked", "true");
+  await risk(["5", "10", "3", "2"]);
+  // Typing over any field leaves the presets unselected, and a preset restores it.
+  const noPreset = async () => {
+    for (const n of ["Balanced", "Band only", "Tight"])
+      await expect(preset(n)).toHaveAttribute("aria-checked", "false");
+  };
+  await form.getByLabel("Drawdown to halt (%)").fill("12");
+  await noPreset();
+  await preset("Tight").click();
+  await expect(preset("Tight")).toHaveAttribute("aria-checked", "true");
+  await risk(["5", "10", "3", "2"]);
+  // Idle cash yield is optional and starts at zero.
+  await expect(form.getByLabel("Idle cash yield (% / yr)")).toHaveValue("0");
+
+  // A reduce limit at or above the halt limit is refused before anything is sent.
+  const posts: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST" && new URL(r.url()).pathname === "/api/paper-accounts")
+      posts.push(r.url());
+  });
+  await form.getByLabel("Drawdown to reduce (%)").fill("15");
+  await noPreset();
   await form.getByRole("button", { name: "Create paper bot" }).click();
+  await expect(form.getByRole("alert")).toHaveText(
+    "Drawdown to reduce must be smaller than drawdown to halt.",
+  );
+  expect(posts).toEqual([]);
+  await preset("Tight").click();
+  await risk(["5", "10", "3", "2"]);
+
+  const createRequest = page.waitForRequest(
+    (r) =>
+      r.method() === "POST" && new URL(r.url()).pathname === "/api/paper-accounts",
+  );
+  await form.getByRole("button", { name: "Create paper bot" }).click();
+  // A zero yield is left out of the request, so a plain account is unchanged.
+  const sent = (await createRequest).postDataJSON() as {
+    config: Record<string, unknown>;
+  };
+  expect(sent.config).not.toHaveProperty("cash_yield");
+  expect(sent.config.risk_policy).toMatchObject({ d_reduce: 0.05, d_halt: 0.1 });
 
   const card = page
     .locator("article.bot-card")
@@ -178,8 +240,11 @@ test("a replay paper bot runs under its risk gate from the Bot surface", async (
     d_reduce: 0.05,
     d_halt: 0.1,
     rebalance_band: 0.02,
+    daily_loss_limit: 0.03,
   });
   expect(saved.config.risk_policy).toMatchObject({ d_halt: 0.1 });
+  expect(saved.config.cash_yield ?? 0).toBe(0);
+  await expect(form.getByRole("alert")).toHaveCount(0);
   const pills = card.getByRole("list", { name: "Bot state" });
   await expect(pills).toContainText("Created");
   await expect(pills).toContainText("Breaker: Normal");
@@ -922,6 +987,12 @@ test("a breaker reset rebases the chart's breaker drawdown to the server's", asy
   const reset = await account(page, name);
   expect(reset.state.risk?.drawdown).toBe(0);
   expect(reset.state.decisions?.at(-1)?.action).toBe("reset_breaker");
+  // The reset record names the bar it was applied on: the last one processed.
+  const resetBar = reset.state.decisions!.at(-1)!.bar_timestamp;
+  expect(resetBar).toBeTruthy();
+  expect(resetBar).toBe(reset.state.last_timestamp);
+  expect(reset.state.equity.at(-1)!.timestamp).toBe(resetBar);
+  const barCount = reset.state.equity.length;
   // The reset rebased the breaker peak; the lifetime peak stays.
   await expect(field("Breaker drawdown")).toHaveText("0.00%");
   await expect(field("Lifetime drawdown")).toHaveText(pct(lifetime(reset)));
@@ -929,7 +1000,12 @@ test("a breaker reset rebases the chart's breaker drawdown to the server's", asy
   await expect(readout.getByRole("list", { name: "On this bar" })).toContainText(
     "Breaker reset",
   );
-
+  // The chart puts the reset on that exact bar, and on no other.
+  const printed = new Date(resetBar!).toISOString().slice(0, 16).replace("T", " ") + " UTC";
+  await expect(readout.locator(".bot-readout-head strong")).toHaveText(printed);
+  await expect(readout.locator(".bot-readout-head")).toContainText(
+    `Bar ${barCount} of ${barCount}`,
+  );
   await card.getByRole("button", { name: "Step 5 bars", exact: true }).click();
   await expect(metric(card, "Bars processed")).toHaveText("30", { timeout: 60000 });
   const after = await account(page, name);
@@ -950,5 +1026,81 @@ test("a breaker reset rebases the chart's breaker drawdown to the server's", asy
   );
   await expect(plot.locator("text", { hasText: "Breaker drawdown from peak" })).toBeVisible();
   await expect(plot.locator("text", { hasText: "Halt -2%" })).toBeVisible();
+
+  // Scrubbing back to the recorded bar finds the reset there, and not on its
+  // neighbours: it sits on the exact bar the server stamped.
+  const scrub = chart.getByLabel("Inspect bar on chart").first();
+  const events = readout.getByRole("list", { name: "On this bar" });
+  await scrub.fill(String(barCount - 1));
+  await expect(readout.locator(".bot-readout-head")).toContainText(
+    `Bar ${barCount} of ${points}`,
+  );
+  await expect(readout.locator(".bot-readout-head strong")).toHaveText(printed);
+  await expect(events).toContainText("Breaker reset");
+  for (const neighbour of [barCount - 2, barCount]) {
+    await scrub.fill(String(neighbour));
+    await expect(readout.locator(".bot-readout-head")).toContainText(
+      `Bar ${neighbour + 1} of ${points}`,
+    );
+    await expect(readout.locator(".bot-readout-head strong")).not.toHaveText(printed);
+    await expect(readout).not.toContainText("Breaker reset");
+  }
   expect(errors).toEqual([]);
+});
+
+test("an idle cash yield set on the form is sent and saved as a fraction", async ({
+  page,
+}) => {
+  const demo = await page.request.post("/api/demo", { data: {} });
+  const { dataset_id } = (await demo.json()) as { dataset_id: string };
+  const suffix = Date.now().toString(36);
+  const strategy = (await (
+    await page.request.post("/api/strategies", {
+      data: { name: "Bot e2e yield " + suffix, type: "buy_hold", symbols: ["AAPL", "MSFT"] },
+    })
+  ).json()) as { id: string };
+
+  // An existing bot keeps the form behind its toggle from the first paint.
+  const seeded = await page.request.post("/api/paper-accounts", {
+    data: {
+      name: "Seed bot " + suffix,
+      mode: "replay",
+      feed: "yahoo",
+      config: { dataset_id, strategy_id: strategy.id, capital: 100000, risk_policy: {} },
+      risk_policy: {},
+    },
+  });
+  expect(seeded.ok()).toBeTruthy();
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/#bot");
+  const toggle = page.locator("details.bot-new > summary");
+  await expect(toggle).toBeVisible();
+  await toggle.click();
+  const form = page.locator("form.bot-form");
+  const name = "Yield bot " + suffix;
+  await form.getByLabel("Name", { exact: true }).fill(name);
+  await form
+    .getByRole("combobox", { name: "Strategy", exact: true })
+    .selectOption(strategy.id);
+  await form
+    .getByRole("combobox", { name: "Market history", exact: true })
+    .selectOption(dataset_id);
+  await form.getByLabel("Idle cash yield (% / yr)").fill("4");
+  const createRequest = page.waitForRequest(
+    (r) =>
+      r.method() === "POST" && new URL(r.url()).pathname === "/api/paper-accounts",
+  );
+  await form.getByRole("button", { name: "Create paper bot" }).click();
+  const sent = (await createRequest).postDataJSON() as {
+    config: { cash_yield?: number };
+  };
+  expect(sent.config.cash_yield).toBeCloseTo(0.04, 12);
+  await expect(
+    page.locator("article.bot-card").filter({
+      has: page.getByRole("heading", { name, exact: true }),
+    }),
+  ).toBeVisible();
+  const saved = await account(page, name);
+  expect(saved.config.cash_yield).toBeCloseTo(0.04, 12);
 });

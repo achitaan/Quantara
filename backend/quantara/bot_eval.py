@@ -487,6 +487,7 @@ def evaluate(
         end=request.end,
         evaluation="full",
         risk_policy=request.risk_policy,
+        cash_yield=request.cash_yield,
     )
     symbols = list(strategy.symbols)
     prices = aligned_prices(dataset, symbols)
@@ -614,6 +615,7 @@ def evaluate(
                 "slippage_bps": request.slippage_bps,
                 "spread_bps": request.spread_bps,
                 "participation": request.participation,
+                "cash_yield": request.cash_yield,
                 "risk_policy_applied": request.risk_policy is not None,
             },
             "target": target,
