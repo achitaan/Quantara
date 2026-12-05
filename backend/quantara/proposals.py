@@ -254,8 +254,10 @@ def paper_account(store, owner, body):
             dataset.actions,
             store.list("news", owner),
             None,
+            risk=body.risk_policy,
+            mode="forward",
         )
-    return {
+    record = {
         "name": body.name,
         "config": config.model_dump(mode="json"),
         "mode": body.mode,
@@ -266,6 +268,9 @@ def paper_account(store, owner, body):
         "created_at": now(),
         "last_feed_timestamp": state["last_timestamp"],
     }
+    if body.risk_policy:  # plain paper accounts keep their original record shape
+        record["risk_policy"] = body.risk_policy.model_dump(mode="json")
+    return record
 
 
 def _create_paper(store, owner, arguments):

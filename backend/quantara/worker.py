@@ -30,34 +30,18 @@ def execute(identifier, owner):
 
 @celery_app.task(name="quantara.poll_paper")
 def poll_paper():
+    from . import paper_bots
+
     store = Store(settings.database_url)
+    services = Services(store, settings)
+    jobs = Jobs(store, services.execute, "celery", settings.redis_url)
     try:
         for user in store.list("user", "system"):
-            owner = user["username"]
-            recovery = Jobs(
-                store, Services(store, settings).execute, "celery", settings.redis_url
-            )
-            recovery.recover_stale(owner)
-            recovery.close()
-            for account in store.list("paper", owner):
-                if account["status"] == "running" and account["mode"] == "forward":
-                    # Do not enqueue another poll while one for this account is pending.
-                    busy = any(
-                        j["operation"] == "paper_poll"
-                        and j["arguments"]["paper_id"] == account["id"]
-                        and j["status"] in ("running", "queued")
-                        for j in store.list("job", owner)
-                    )
-                    if not busy:
-                        jobs = Jobs(
-                            store,
-                            Services(store, settings).execute,
-                            "celery",
-                            settings.redis_url,
-                        )
-                        jobs.submit("paper_poll", {"paper_id": account["id"]}, owner)
-                        jobs.close()
+            jobs.recover_stale(user["username"])
+        # The same calendar-gated, stable-key scheduling path as the native loop.
+        paper_bots.tick(store, jobs)
     finally:
+        jobs.close()
         store.engine.dispose()
 
 

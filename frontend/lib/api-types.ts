@@ -1105,6 +1105,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/paper-accounts/{identifier}/reset-breaker": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reset Breaker
+         * @description Explicitly re-arm a halted circuit breaker; the reset is audited on the timeline.
+         */
+        post: operations["reset_breaker_api_v1_paper_accounts__identifier__reset_breaker_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/paper-accounts/{identifier}/poll": {
         parameters: {
             query?: never;
@@ -1624,6 +1644,7 @@ export interface components {
              * @enum {string}
              */
             evaluation: "full" | "test" | "walk_forward";
+            risk_policy?: components["schemas"]["RiskPolicy"] | null;
         };
         /** Balance */
         Balance: {
@@ -2622,6 +2643,7 @@ export interface components {
              * @enum {string}
              */
             feed: "alpaca" | "yahoo";
+            risk_policy?: components["schemas"]["RiskPolicy"] | null;
         };
         /** PaperStep */
         PaperStep: {
@@ -2839,6 +2861,70 @@ export interface components {
             /** Time */
             time?: string;
         };
+        /**
+         * RiskPolicy
+         * @description Pre-trade caps and a drawdown circuit breaker for simulated (virtual) trading.
+         */
+        RiskPolicy: {
+            /**
+             * Max Weight
+             * @default 1
+             */
+            max_weight: number;
+            /**
+             * Gross Cap
+             * @default 1
+             */
+            gross_cap: number;
+            /** Turnover Limit */
+            turnover_limit?: number | null;
+            /**
+             * Rebalance Band
+             * @default 0
+             */
+            rebalance_band: number;
+            /**
+             * D Reduce
+             * @default 0.05
+             */
+            d_reduce: number;
+            /**
+             * D Halt
+             * @default 0.1
+             */
+            d_halt: number;
+            /**
+             * Reduce Scale
+             * @default 0.5
+             */
+            reduce_scale: number;
+            /**
+             * Recover Ratio
+             * @default 0.5
+             */
+            recover_ratio: number;
+            /**
+             * Daily Loss Limit
+             * @default 0.03
+             */
+            daily_loss_limit: number;
+            /**
+             * Flatten On Halt
+             * @default true
+             */
+            flatten_on_halt: boolean;
+            /**
+             * Replay Reset Policy
+             * @default none
+             * @enum {string}
+             */
+            replay_reset_policy: "none" | "cooldown_bars";
+            /**
+             * Cooldown Bars
+             * @default 20
+             */
+            cooldown_bars: number;
+        };
         /** RiskRequest */
         RiskRequest: {
             /** Dataset Id */
@@ -3028,7 +3114,7 @@ export interface components {
              * @default buy_hold
              * @enum {string}
              */
-            type: "buy_hold" | "sma" | "rsi" | "momentum" | "rebalance" | "sentiment" | "rl";
+            type: "buy_hold" | "sma" | "rsi" | "momentum" | "rebalance" | "sentiment" | "rl" | "momentum_12_1" | "reversal_5d" | "tsmom" | "random_control";
             /** Symbols */
             symbols: string[];
             /**
@@ -3061,7 +3147,7 @@ export interface components {
              * @default equal_weight
              * @enum {string}
              */
-            method: "equal_weight" | "mean_variance" | "min_volatility" | "risk_parity" | "black_litterman" | "cvar";
+            method: "equal_weight" | "mean_variance" | "min_volatility" | "risk_parity" | "black_litterman" | "cvar" | "hrp";
             /** Limit Offset Bps */
             limit_offset_bps?: number | null;
             /**
@@ -3071,6 +3157,23 @@ export interface components {
             sentiment_threshold: number;
             /** Model Id */
             model_id?: string | null;
+            /**
+             * Absolute Filter
+             * @default false
+             */
+            absolute_filter: boolean;
+            /** Top K */
+            top_k?: number | null;
+            /**
+             * Target Vol
+             * @default 0.12
+             */
+            target_vol: number;
+            /**
+             * Seed
+             * @default 42
+             */
+            seed: number;
         };
         /** StrategyView */
         StrategyView: {
@@ -3081,7 +3184,7 @@ export interface components {
              * @default buy_hold
              * @enum {string}
              */
-            type: "buy_hold" | "sma" | "rsi" | "momentum" | "rebalance" | "sentiment" | "rl";
+            type: "buy_hold" | "sma" | "rsi" | "momentum" | "rebalance" | "sentiment" | "rl" | "momentum_12_1" | "reversal_5d" | "tsmom" | "random_control";
             /** Symbols */
             symbols: string[];
             /**
@@ -3114,7 +3217,7 @@ export interface components {
              * @default equal_weight
              * @enum {string}
              */
-            method: "equal_weight" | "mean_variance" | "min_volatility" | "risk_parity" | "black_litterman" | "cvar";
+            method: "equal_weight" | "mean_variance" | "min_volatility" | "risk_parity" | "black_litterman" | "cvar" | "hrp";
             /** Limit Offset Bps */
             limit_offset_bps?: number | null;
             /**
@@ -3124,6 +3227,23 @@ export interface components {
             sentiment_threshold: number;
             /** Model Id */
             model_id?: string | null;
+            /**
+             * Absolute Filter
+             * @default false
+             */
+            absolute_filter: boolean;
+            /** Top K */
+            top_k?: number | null;
+            /**
+             * Target Vol
+             * @default 0.12
+             */
+            target_vol: number;
+            /**
+             * Seed
+             * @default 42
+             */
+            seed: number;
             /** Id */
             id: string;
         };
@@ -5678,6 +5798,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reset_breaker_api_v1_paper_accounts__identifier__reset_breaker_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                identifier: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

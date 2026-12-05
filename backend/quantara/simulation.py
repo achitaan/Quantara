@@ -6,9 +6,13 @@ import math
 
 import numpy as np
 import pandas as pd
+from scipy.cluster.hierarchy import leaves_list, linkage
+from scipy.spatial.distance import squareform
 
+from . import risk_gate
 from .analytics import optimize, performance
 from .market import aligned_prices, validate_sessions, version
+from .quant_stats import _ewma_vol, _recursive_bisection
 from .telemetry import publish
 
 ENGINE_VERSION = 2
@@ -192,6 +196,88 @@ def execute(state, bars, timestamp, config, actions=()):
     return True
 
 
+def _daily(history, symbols):
+    """Last complete row per calendar day (``resample("1D").last().dropna()``), as numpy."""
+    frame = history if list(history.columns) == list(symbols) else history[symbols]
+    values = frame.to_numpy(dtype=float)
+    finite = np.isfinite(values).all(axis=1)
+    values, days = values[finite], frame.index[finite].normalize().asi8
+    if not len(values):
+        return values
+    last = np.r_[days[1:] != days[:-1], True]
+    return values[last]
+
+
+def _top_k(strategy):
+    n = len(strategy.symbols)
+    return min(n, strategy.top_k or max(1, n // 2))
+
+
+def _hrp_weights(history, symbols):
+    """Hierarchical risk parity on past daily returns (single linkage, long-only)."""
+    if len(symbols) == 1:
+        return {symbols[0]: 1.0}
+    prices = _daily(history, symbols)
+    returns = prices[1:] / prices[:-1] - 1
+    if len(returns) < 2:
+        return None
+    cov = np.atleast_2d(np.cov(returns.T, ddof=1))
+    variance = np.diag(cov)
+    if not np.isfinite(cov).all() or (variance <= 1e-18).any():
+        return None
+    std = np.sqrt(variance)
+    corr = np.clip(cov / np.outer(std, std), -1.0, 1.0)
+    distance = np.sqrt((1 - corr) / 2)
+    np.fill_diagonal(distance, 0.0)
+    order = leaves_list(linkage(squareform(distance, checks=False), method="single"))
+    weights = _recursive_bisection(cov, [int(i) for i in order])
+    weights = weights / weights.sum()
+    return {s: float(w) for s, w in zip(symbols, weights)}
+
+
+def _factor_targets(history, strategy, state):
+    """Scheduled momentum, reversal, trend and random-control baselines (past data only)."""
+    if (state["steps"] - 1) % strategy.rebalance_every:
+        return None
+    symbols, n = list(strategy.symbols), len(strategy.symbols)
+    if strategy.type == "random_control":
+        rng = np.random.default_rng(strategy.seed + state["steps"])
+        draw = rng.dirichlet(np.ones(n))
+        return {s: float(w) for s, w in zip(symbols, draw / draw.sum())}
+    prices = _daily(history, symbols)
+    k = _top_k(strategy)
+    if strategy.type == "reversal_5d":
+        if len(prices) < 6:
+            return None
+        change = prices[-1] / prices[-6] - 1
+        chosen = sorted(range(n), key=lambda i: (change[i], i))[:k]
+        return {s: (1 / k if i in chosen else 0.0) for i, s in enumerate(symbols)}
+    if len(prices) < 252:
+        return None
+    # 12-1 return: skip the most recent month (21 trading days).
+    trend = prices[-22] / prices[-252] - 1
+    if strategy.type == "momentum_12_1":
+        chosen = sorted(range(n), key=lambda i: (-trend[i], i))[:k]
+        if strategy.absolute_filter:
+            chosen = [i for i in chosen if trend[i] > 0]
+        return {s: (1 / k if i in chosen else 0.0) for i, s in enumerate(symbols)}
+    if strategy.type == "tsmom":
+        returns = np.diff(prices, axis=0) / prices[:-1]
+        weights = {}
+        for i, s in enumerate(symbols):
+            vol = _ewma_vol(returns[:, i], 20)
+            weights[s] = (
+                (1.0 / n) * min(1.0, strategy.target_vol / vol)
+                if trend[i] > 0 and math.isfinite(vol) and vol > 1e-8
+                else 0.0
+            )
+        total = sum(weights.values())
+        if total > 1:
+            weights = {s: w / total for s, w in weights.items()}
+        return {s: float(w) for s, w in weights.items()}
+    raise ValueError("Unsupported strategy")
+
+
 def targets(history, strategy, state, news=(), policy=None):
     n = len(strategy.symbols)
     if strategy.type == "rl":
@@ -200,11 +286,16 @@ def targets(history, strategy, state, news=(), policy=None):
         return policy(history, state)
     if strategy.type == "buy_hold":
         return {s: 1 / n for s in strategy.symbols} if state["steps"] == 1 else None
+    if strategy.type in ("momentum_12_1", "reversal_5d", "tsmom", "random_control"):
+        return _factor_targets(history, strategy, state)
     if strategy.type == "rebalance":
         if (state["steps"] - 1) % strategy.rebalance_every:
             return None
         if strategy.method == "equal_weight":
             return {s: 1 / n for s in strategy.symbols}
+        if strategy.method == "hrp":
+            # Needs at least three daily closes (two returns), like the other optimizers.
+            return _hrp_weights(history, list(strategy.symbols))
         if (
             strategy.method != "equal_weight"
             and len(history.resample("1D").last().dropna()) < 3
@@ -256,16 +347,45 @@ def targets(history, strategy, state, news=(), policy=None):
         if include:
             active.append(symbol)
     weights = {s: 1 / n if s in active else 0 for s in strategy.symbols}
-    return None if weights == state["target"] else weights
+    # Compare with the strategy's own last signal; a risk-gated (scaled) target must not churn.
+    return (
+        None if weights == state.get("signal_target", state["target"]) else weights
+    )
 
 
 def advance(
-    state, timestamp, bars, history, strategy, config, actions=(), news=(), policy=None
+    state,
+    timestamp,
+    bars,
+    history,
+    strategy,
+    config,
+    actions=(),
+    news=(),
+    policy=None,
+    risk=None,
+    stale=False,
+    mode="replay",
 ):
-    if not execute(state, bars, timestamp, config, actions):
+    if risk is None:
+        if not execute(state, bars, timestamp, config, actions):
+            return state
+        weights = targets(
+            history.loc[:timestamp, strategy.symbols], strategy, state, news, policy
+        )
+        if weights is not None:
+            submit_targets(state, bars, weights, strategy, timestamp)
         return state
-    weights = targets(
+    risk = risk_gate.as_policy(risk)
+    if not state["last_timestamp"] or timestamp > pd.Timestamp(state["last_timestamp"]):
+        risk_gate.pre_execute_gate(state, bars, timestamp, risk, stale=stale)
+    if not execute(state, bars, timestamp, config, actions):
+        return False
+    raw = targets(
         history.loc[:timestamp, strategy.symbols], strategy, state, news, policy
+    )
+    weights, _ = risk_gate.post_bar_gate(
+        state, bars, timestamp, raw, risk, mode=mode, stale=stale
     )
     if weights is not None:
         submit_targets(state, bars, weights, strategy, timestamp)
@@ -333,6 +453,8 @@ def run(dataset, strategy, config, progress=lambda *_: None, news=(), policy=Non
             dataset.actions,
             news,
             policy,
+            risk=config.risk_policy,
+            mode="replay",
         )
         if i % max(1, len(grouped) // 100) == 0:
             progress((i + 1) / len(grouped), f"Executed {i + 1}/{len(grouped)} bars")
@@ -371,6 +493,14 @@ def run(dataset, strategy, config, progress=lambda *_: None, news=(), policy=Non
         "engine_version": ENGINE_VERSION,
         "execution_assumptions": EXECUTION_ASSUMPTIONS,
     }
+    if config.risk_policy is not None:
+        risk = deepcopy(state.get("risk") or {})
+        result.update(
+            risk_gate_version=risk_gate.RISK_GATE_VERSION,
+            risk_config_hash=risk_gate.config_hash(config.risk_policy),
+            halted_in_backtest=risk.get("breaker_state") == "halt",
+            risk_summary=risk,
+        )
     result["benchmark_comparison"] = {
         "strategy_return": result["metrics"]["total_return"],
         "benchmark_return": result["benchmark_metrics"]["total_return"],
@@ -405,13 +535,29 @@ def run(dataset, strategy, config, progress=lambda *_: None, news=(), policy=Non
     return result
 
 
-def replay_step(account, dataset, strategy, batch=1, news=(), policy=None):
+def replay_step(
+    account,
+    dataset,
+    strategy,
+    batch=1,
+    news=(),
+    policy=None,
+    risk=None,
+    stale=False,
+    mode=None,
+):
     from .schemas import Backtest
 
     value = deepcopy(account)
     if value["status"] != "running":
         raise ValueError("Paper account is not running")
     config = Backtest.model_validate(value["config"])
+    # The same risk policy a backtest of this config would use, unless one is passed explicitly.
+    if risk is None:
+        risk = value.get("risk_policy") or config.risk_policy
+    if risk is not None:
+        risk = risk_gate.as_policy(risk)
+    mode = mode or value.get("mode", "replay")
     validate_sessions(dataset)
     frame = aligned_prices(dataset, strategy.symbols)
     if value.get("mode", "replay") == "replay":
@@ -445,6 +591,9 @@ def replay_step(account, dataset, strategy, batch=1, news=(), policy=None):
             dataset.actions,
             news,
             policy,
+            risk=risk,
+            stale=stale,
+            mode=mode,
         )
     value["last_feed_timestamp"] = value["state"]["last_timestamp"]
     value["replay_complete"] = len(remaining) <= batch

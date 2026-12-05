@@ -7,7 +7,7 @@ Number = Annotated[float, Field(allow_inf_nan=False)]
 Positive = Annotated[Number, Field(gt=0)]
 Nonnegative = Annotated[Number, Field(ge=0)]
 Symbol = Annotated[str, Field(pattern=r"^[A-Z][A-Z0-9.\-]{0,14}$")]
-Method = Literal[
+OptimizeMethod = Literal[
     "equal_weight",
     "mean_variance",
     "min_volatility",
@@ -15,6 +15,8 @@ Method = Literal[
     "black_litterman",
     "cvar",
 ]
+# Strategies may also rebalance with hierarchical risk parity (computed in simulation.py).
+Method = Literal[OptimizeMethod, "hrp"]
 
 
 class Schema(BaseModel):
@@ -155,7 +157,7 @@ class SettingsInput(Schema):
 
 class Optimize(Schema):
     dataset_id: str
-    method: Method = "equal_weight"
+    method: OptimizeMethod = "equal_weight"
     holdings: dict[Symbol, Nonnegative] = Field(default_factory=dict)
     max_weight: Positive = Field(default=1, le=1)
     rf: Number = 0.02
@@ -168,7 +170,17 @@ class Optimize(Schema):
 class Strategy(Schema):
     name: str = Field(min_length=1, max_length=120)
     type: Literal[
-        "buy_hold", "sma", "rsi", "momentum", "rebalance", "sentiment", "rl"
+        "buy_hold",
+        "sma",
+        "rsi",
+        "momentum",
+        "rebalance",
+        "sentiment",
+        "rl",
+        "momentum_12_1",
+        "reversal_5d",
+        "tsmom",
+        "random_control",
     ] = "buy_hold"
     symbols: list[Symbol] = Field(min_length=1, max_length=30)
     fast: int = Field(default=10, ge=2, le=1000)
@@ -180,6 +192,14 @@ class Strategy(Schema):
     limit_offset_bps: Nonnegative | None = Field(default=None, le=1000)
     sentiment_threshold: Number = Field(default=0.2, ge=-1, le=1)
     model_id: str | None = None
+    # Dual-momentum cash filter for momentum_12_1: hold a top-k name only if its 12-1 return > 0.
+    absolute_filter: bool = False
+    # Names held by cross-sectional strategies; None means max(1, len(symbols) // 2).
+    top_k: int | None = Field(default=None, ge=1, le=30)
+    # Annualized volatility target per sleeve for tsmom.
+    target_vol: Positive = Field(default=0.12, le=2.0)
+    # Seed for the random_control baseline.
+    seed: int = Field(default=42, ge=0, le=2147483647)
 
     @model_validator(mode="after")
     def rules(self):
@@ -193,6 +213,31 @@ class Strategy(Schema):
             )
         if self.type == "rl" and not self.model_id:
             raise ValueError("RL strategies require a model_id")
+        return self
+
+
+class RiskPolicy(Schema):
+    """Pre-trade caps and a drawdown circuit breaker for simulated (virtual) trading."""
+
+    max_weight: Positive = Field(default=1.0, le=1.0)
+    gross_cap: Positive = Field(default=1.0, le=1.0)
+    turnover_limit: Nonnegative | None = Field(default=None, le=2.0)
+    rebalance_band: Nonnegative = Field(default=0.0, le=0.5)
+    d_reduce: Positive = Field(default=0.05, lt=1.0)
+    d_halt: Positive = Field(default=0.10, lt=1.0)
+    reduce_scale: Positive = Field(default=0.50, le=1.0)
+    recover_ratio: Positive = Field(default=0.50, lt=1.0)
+    daily_loss_limit: Positive = Field(default=0.03, lt=1.0)
+    flatten_on_halt: bool = True
+    replay_reset_policy: Literal["none", "cooldown_bars"] = "none"
+    cooldown_bars: int = Field(default=20, ge=1, le=500)
+
+    @model_validator(mode="after")
+    def thresholds(self):
+        if self.d_reduce >= self.d_halt:
+            raise ValueError("d_reduce must be below d_halt")
+        if not (0 < self.max_weight <= 1 and 0 < self.gross_cap <= 1):
+            raise ValueError("max_weight and gross_cap must be in (0, 1]")
         return self
 
 
@@ -210,6 +255,7 @@ class Backtest(Schema):
     train_fraction: Positive = Field(default=0.6, lt=1)
     validation_fraction: Positive = Field(default=0.2, lt=1)
     evaluation: Literal["full", "test", "walk_forward"] = "full"
+    risk_policy: RiskPolicy | None = None
 
     @model_validator(mode="after")
     def splits(self):
@@ -228,6 +274,7 @@ class PaperCreate(Schema):
     config: Backtest
     mode: Literal["replay", "forward"] = "replay"
     feed: Literal["alpaca", "yahoo"] = "alpaca"
+    risk_policy: RiskPolicy | None = None
 
 
 class PaperControl(Schema):

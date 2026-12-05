@@ -1,6 +1,7 @@
 import asyncio
 from collections import defaultdict
 from contextlib import asynccontextmanager
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import io
@@ -27,7 +28,7 @@ import httpx
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from . import accounting, companion, data_sources, market, simulation
+from . import accounting, companion, data_sources, market, risk_gate, simulation, timeline
 from .config import Settings
 from .db import Store, now
 from .jobs import Jobs
@@ -119,7 +120,7 @@ def create_app(settings=None, store=None):
             if settings.task_backend == "local":
                 jobs.recover(user["username"])
         from .watches import start_native
-        stopping = start_native(store) if settings.task_backend == "local" else None
+        stopping = start_native(store, jobs) if settings.task_backend == "local" else None
         try:
             yield
         finally:
@@ -537,22 +538,23 @@ def create_app(settings=None, store=None):
                 d.actions,
                 store.list("news", user),
                 services.policy(s, user),
+                risk=body.risk_policy,
+                mode="forward",
             )
-        return store.create(
-            "paper",
-            user,
-            {
-                "name": body.name,
-                "config": body.config.model_dump(mode="json"),
-                "mode": body.mode,
-                "feed": body.feed,
-                "state": state,
-                "status": "created",
-                "stale": False,
-                "created_at": now(),
-                "last_feed_timestamp": state["last_timestamp"],
-            },
-        )
+        record = {
+            "name": body.name,
+            "config": body.config.model_dump(mode="json"),
+            "mode": body.mode,
+            "feed": body.feed,
+            "state": state,
+            "status": "created",
+            "stale": False,
+            "created_at": now(),
+            "last_feed_timestamp": state["last_timestamp"],
+        }
+        if body.risk_policy:  # plain paper accounts keep their original record shape
+            record["risk_policy"] = body.risk_policy.model_dump(mode="json")
+        return store.create("paper", user, record)
 
     @app.post("/api/v1/paper-accounts/{identifier}/control")
     def control(identifier: str, body: PaperControl, user=Depends(owner)):
@@ -581,6 +583,35 @@ def create_app(settings=None, store=None):
         return jobs.submit(
             "paper_step", {"paper_id": identifier, "bars": body.bars}, user
         )
+
+    @app.post("/api/v1/paper-accounts/{identifier}/reset-breaker")
+    def reset_breaker(identifier: str, user=Depends(owner)):
+        """Explicitly re-arm a halted circuit breaker; the reset is audited on the timeline."""
+        with store.edit("paper", identifier, user, with_session=True) as (saved, session):
+            # Replace the nested state so the in-place reset is always persisted.
+            saved["state"] = deepcopy(saved["state"])
+            audit = risk_gate.reset_breaker(saved, datetime.now(timezone.utc))
+            timeline.append(
+                session,
+                user,
+                f"paper_breaker_reset:{identifier}:{audit['resets']}",
+                "action",
+                (
+                    f"Circuit breaker reset on paper account {saved.get('name', identifier)}. "
+                    f"Breaker high-water mark rebased to {audit['breaker_hwm']}; "
+                    f"lifetime reporting high-water mark stays {audit['reporting_hwm']}. "
+                    "New buys may resume; this is a virtual account."
+                ),
+                {
+                    "operation": "paper_breaker_reset",
+                    "paper_id": identifier,
+                    "reset_at": str(audit["reset_at"]),
+                    "breaker_hwm": audit["breaker_hwm"],
+                    "reporting_hwm": audit["reporting_hwm"],
+                    "resets": audit["resets"],
+                },
+            )
+        return store.get("paper", identifier, user)
 
     @app.post("/api/v1/paper-accounts/{identifier}/poll", response_model=JobView)
     def poll(identifier: str, user=Depends(owner)):

@@ -5,7 +5,7 @@ import logging
 import os
 from threading import Event, Thread
 
-from . import market, monitors, news, quant_stats, routines, timeline
+from . import market, monitors, news, paper_bots, quant_stats, routines, timeline
 from .schemas import DatasetView, MarketFetch
 from .db import Record
 
@@ -391,7 +391,12 @@ def tick(store, at=None):
     routines.tick(store, at)
 
 
-def start_native(store):
+def start_native(store, jobs=None):
+    """The native 60-second loop: watches, and forward paper polls when ``jobs`` is given.
+
+    ``tick`` itself never schedules paper polls: Celery runs ``watches.tick`` and the paper
+    poll as separate beat tasks, so only this loop pairs them.
+    """
     stopped = Event()
 
     def run():
@@ -400,6 +405,11 @@ def start_native(store):
                 tick(store)
             except Exception:
                 log.exception("Watch scheduler tick failed")
+            if jobs is not None:
+                try:
+                    paper_bots.tick(store, jobs)
+                except Exception:
+                    log.exception("Paper poll scheduler tick failed")
 
     thread = Thread(target=run, name="quantara-market-watches", daemon=True)
     thread.start()

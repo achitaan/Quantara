@@ -1,6 +1,7 @@
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 
-from . import analytics, data_sources, forecast, market, news, quant_stats, rl, simulation, tax
+from . import analytics, data_sources, forecast, market, news, paper_bots, quant_stats, risk_gate, rl, simulation, tax
 from .llm import TOOL_TO_OPERATION, LocalAgent, compact_result, model_preview
 from .jobs import current_job, resource_id
 from .retrieval import Retrieval
@@ -148,6 +149,129 @@ class Services:
             return {"report_id": report["id"], **result}
         return result
 
+    def poll_time(self, arguments):
+        """The poll instant: an explicit ISO ``at`` (deterministic tests), else the clock.
+
+        ``as_of`` is only the quantized bucket string that makes ``jobs.submit`` idempotent.
+        """
+        explicit = arguments.get("at")
+        if explicit:
+            value = datetime.fromisoformat(str(explicit))
+            return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+        return datetime.now(timezone.utc)
+
+    @staticmethod
+    def cancel_buys_on_outage(saved, at):
+        """Stale data: drop pending buys (never sells), only for accounts with a risk policy."""
+        if saved.get("risk_policy"):
+            # Replace the nested state so the in-place change is always persisted.
+            saved["state"] = deepcopy(saved["state"])
+            risk_gate.cancel_pending_buys(
+                saved["state"], at, "Feed outage: stale market data"
+            )
+
+    def paper_poll(self, arguments, owner, progress):
+        identifier = arguments["paper_id"]
+        account = self.store.get("paper", identifier, owner)
+        if account["status"] != "running" or account["mode"] != "forward":
+            raise ValueError("Only running forward accounts can poll live bars")
+        dataset_id = account["config"]["dataset_id"]
+        strategy = self.strategy(account["config"]["strategy_id"], owner)
+        old = self.dataset(dataset_id, owner)
+        polled = self.poll_time(arguments)
+        start = (
+            datetime.fromisoformat(account["state"]["last_timestamp"])
+            if account["state"]["last_timestamp"]
+            else polled - timedelta(days=7)
+        )
+        start -= timedelta(
+            days=7
+        )  # Overlap for gap recovery and at least three provider sessions.
+        request = MarketFetch(
+            symbols=list(set(strategy.symbols + [account["config"]["benchmark"]])),
+            start=start,
+            end=polled - timedelta(seconds=60),
+            interval=old.interval,
+            provider=account["feed"],
+        )
+        # Network I/O never runs while the store lock is held.
+        try:
+            incoming = market.fetch_market(request)
+        except Exception:
+            with self.store.edit("paper", identifier, owner) as saved:
+                saved.update(stale=True, polled_at=polled.isoformat())
+                self.cancel_buys_on_outage(saved, polled)
+            raise
+        # Only complete sessions/bars. Historical adjustments must not rewrite execution history.
+        bars = market.completed_bars(incoming.bars, old.interval, polled)
+        last_text = account["state"]["last_timestamp"]
+        last = datetime.fromisoformat(last_text) if last_text else None
+        late = []
+        # Merge into the dataset as it is now, so bars another writer added meanwhile survive.
+        with self.store.edit("dataset", dataset_id, owner) as saved:
+            fresh = Dataset.model_validate(saved)
+            merged = {(b.timestamp, b.symbol): b for b in fresh.bars}
+            arrived = []
+            for b in bars:
+                if (b.timestamp, b.symbol) not in merged:
+                    merged[(b.timestamp, b.symbol)] = b
+                    arrived.append(b)
+            actions = fresh.actions + [
+                a for a in incoming.actions if a not in fresh.actions
+            ]
+            if arrived or len(actions) != len(fresh.actions):
+                data = fresh.model_copy(
+                    update={
+                        "bars": sorted(
+                            merged.values(), key=lambda b: (b.timestamp, b.symbol)
+                        ),
+                        "actions": actions,
+                    }
+                )
+                market.validate_sessions(data)
+                market.aligned_prices(data, strategy.symbols)
+                saved.update(data.model_dump(mode="json"))
+            current = list(merged.values())
+        if last is not None:
+            late = [b for b in arrived if b.timestamp <= last]
+        # A crash between the dataset commit and the account commit leaves bars the account has
+        # not processed, so look at the stored dataset rather than at what the provider just sent.
+        account = self.store.get("paper", identifier, owner)
+        last_text = account["state"]["last_timestamp"]
+        last = datetime.fromisoformat(last_text) if last_text else None
+        unprocessed = [
+            b
+            for b in market.completed_bars(current, old.interval, polled)
+            if last is None or b.timestamp > last
+        ]
+        if unprocessed:
+            self.run(
+                "paper_step", {"paper_id": identifier, "bars": 1000}, owner, progress
+            )
+        with self.store.edit("paper", identifier, owner) as saved:
+            feed_last = saved.get("last_feed_timestamp") or saved["state"]["last_timestamp"]
+            # Calendar-aware stale check, with a small publication grace.
+            stale = market.feed_stale(old.interval, feed_last, polled)
+            saved.update(stale=stale, polled_at=polled.isoformat())
+            if late:
+                # Late bars are kept in the dataset but never filled retroactively.
+                saved["late_bars"] = (
+                    saved.get("late_bars", [])
+                    + [
+                        {
+                            "detected_at": polled.isoformat(),
+                            "count": len(late),
+                            "symbols": sorted({b.symbol for b in late}),
+                            "oldest": min(b.timestamp for b in late).isoformat(),
+                            "newest": max(b.timestamp for b in late).isoformat(),
+                            "note": "Observed after the cursor passed them; no retroactive fills.",
+                        }
+                    ]
+                )[-20:]
+            if stale:
+                self.cancel_buys_on_outage(saved, polled)
+        return self.store.get("paper", identifier, owner)
+
     def run(self, operation, arguments, owner, progress=lambda *_: None):
         if operation == "market":
             data = market.fetch_market(MarketFetch.model_validate(arguments))
@@ -253,6 +377,7 @@ class Services:
                     return {"id": identifier, **account}
                 dataset = self.dataset(account["config"]["dataset_id"], owner)
                 strategy = self.strategy(account["config"]["strategy_id"], owner)
+                mode = account.get("mode", "replay")
                 value = simulation.replay_step(
                     account,
                     dataset,
@@ -260,71 +385,19 @@ class Services:
                     min(1000, arguments.get("bars", 1)),
                     self.store.list("news", owner),
                     self.policy(strategy, owner),
+                    risk=account.get("risk_policy"),
+                    stale=bool(account.get("stale")),
+                    mode=mode,
                 )
                 account.update(value)
+                account["run_mode"] = "forward_observed" if mode == "forward" else "replay"
                 if current_job.get():
-                    account["applied_jobs"] = applied + [current_job.get()]
+                    account["applied_jobs"] = (applied + [current_job.get()])[
+                        -paper_bots.MAX_APPLIED_JOBS :
+                    ]
             return self.store.get("paper", identifier, owner)
         if operation == "paper_poll":
-            account = self.store.get("paper", arguments["paper_id"], owner)
-            if account["status"] != "running" or account["mode"] != "forward":
-                raise ValueError("Only running forward accounts can poll live bars")
-            strategy = self.strategy(account["config"]["strategy_id"], owner)
-            old = self.dataset(account["config"]["dataset_id"], owner)
-            now = datetime.now(timezone.utc)
-            start = (
-                datetime.fromisoformat(account["state"]["last_timestamp"])
-                if account["state"]["last_timestamp"]
-                else now - timedelta(days=7)
-            )
-            start -= timedelta(
-                days=7
-            )  # Overlap for gap recovery and at least three provider sessions.
-            request = MarketFetch(
-                symbols=list(set(strategy.symbols + [account["config"]["benchmark"]])),
-                start=start,
-                end=now - timedelta(seconds=60),
-                interval=old.interval,
-                provider=account["feed"],
-            )
-            try:
-                incoming = market.fetch_market(request)
-            except Exception:
-                with self.store.edit("paper", arguments["paper_id"], owner) as saved:
-                    saved.update(stale=True, polled_at=now.isoformat())
-                raise
-            # Only complete sessions/bars. Historical adjustments must not rewrite execution history.
-            bars = market.completed_bars(incoming.bars, old.interval, now)
-            merged = {(b.timestamp, b.symbol): b for b in old.bars}
-            for b in bars:
-                merged.setdefault((b.timestamp, b.symbol), b)
-            data = old.model_copy(
-                update={
-                    "bars": sorted(
-                        merged.values(), key=lambda b: (b.timestamp, b.symbol)
-                    ),
-                    "actions": old.actions
-                    + [a for a in incoming.actions if a not in old.actions],
-                }
-            )
-            market.validate_sessions(data)
-            market.aligned_prices(data, strategy.symbols)
-            with self.store.edit(
-                "dataset", account["config"]["dataset_id"], owner
-            ) as saved:
-                saved.update(data.model_dump(mode="json"))
-            result = self.run(
-                "paper_step",
-                {"paper_id": arguments["paper_id"], "bars": 1000},
-                owner,
-                progress,
-            )
-            last = result["last_feed_timestamp"]
-            # Calendar-aware stale check, with a small publication grace.
-            stale = market.feed_stale(old.interval, last, now)
-            with self.store.edit("paper", arguments["paper_id"], owner) as saved:
-                saved.update(stale=stale, polled_at=now.isoformat())
-            return self.store.get("paper", arguments["paper_id"], owner)
+            return self.paper_poll(arguments, owner, progress)
         if operation == "cashflow":
             return forecast.forecast(Cashflow.model_validate(arguments), progress)
         if operation == "tax":

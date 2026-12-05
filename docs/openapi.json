@@ -2706,6 +2706,44 @@
         }
       }
     },
+    "/api/v1/paper-accounts/{identifier}/reset-breaker": {
+      "post": {
+        "summary": "Reset Breaker",
+        "description": "Explicitly re-arm a halted circuit breaker; the reset is audited on the timeline.",
+        "operationId": "reset_breaker_api_v1_paper_accounts__identifier__reset_breaker_post",
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Identifier"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/paper-accounts/{identifier}/poll": {
       "post": {
         "summary": "Poll",
@@ -3639,6 +3677,16 @@
             ],
             "title": "Evaluation",
             "default": "full"
+          },
+          "risk_policy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RiskPolicy"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -6120,6 +6168,16 @@
             ],
             "title": "Feed",
             "default": "alpaca"
+          },
+          "risk_policy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RiskPolicy"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -6669,6 +6727,104 @@
         "type": "object",
         "title": "ResearchIdeasUpdate"
       },
+      "RiskPolicy": {
+        "properties": {
+          "max_weight": {
+            "type": "number",
+            "maximum": 1.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Max Weight",
+            "default": 1.0
+          },
+          "gross_cap": {
+            "type": "number",
+            "maximum": 1.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Gross Cap",
+            "default": 1.0
+          },
+          "turnover_limit": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 2.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turnover Limit"
+          },
+          "rebalance_band": {
+            "type": "number",
+            "maximum": 0.5,
+            "minimum": 0.0,
+            "title": "Rebalance Band",
+            "default": 0.0
+          },
+          "d_reduce": {
+            "type": "number",
+            "exclusiveMaximum": 1.0,
+            "exclusiveMinimum": 0.0,
+            "title": "D Reduce",
+            "default": 0.05
+          },
+          "d_halt": {
+            "type": "number",
+            "exclusiveMaximum": 1.0,
+            "exclusiveMinimum": 0.0,
+            "title": "D Halt",
+            "default": 0.1
+          },
+          "reduce_scale": {
+            "type": "number",
+            "maximum": 1.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Reduce Scale",
+            "default": 0.5
+          },
+          "recover_ratio": {
+            "type": "number",
+            "exclusiveMaximum": 1.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Recover Ratio",
+            "default": 0.5
+          },
+          "daily_loss_limit": {
+            "type": "number",
+            "exclusiveMaximum": 1.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Daily Loss Limit",
+            "default": 0.03
+          },
+          "flatten_on_halt": {
+            "type": "boolean",
+            "title": "Flatten On Halt",
+            "default": true
+          },
+          "replay_reset_policy": {
+            "type": "string",
+            "enum": [
+              "none",
+              "cooldown_bars"
+            ],
+            "title": "Replay Reset Policy",
+            "default": "none"
+          },
+          "cooldown_bars": {
+            "type": "integer",
+            "maximum": 500.0,
+            "minimum": 1.0,
+            "title": "Cooldown Bars",
+            "default": 20
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "RiskPolicy",
+        "description": "Pre-trade caps and a drawdown circuit breaker for simulated (virtual) trading."
+      },
       "RiskRequest": {
         "properties": {
           "dataset_id": {
@@ -7176,7 +7332,11 @@
               "momentum",
               "rebalance",
               "sentiment",
-              "rl"
+              "rl",
+              "momentum_12_1",
+              "reversal_5d",
+              "tsmom",
+              "random_control"
             ],
             "title": "Type",
             "default": "buy_hold"
@@ -7234,7 +7394,8 @@
               "min_volatility",
               "risk_parity",
               "black_litterman",
-              "cvar"
+              "cvar",
+              "hrp"
             ],
             "title": "Method",
             "default": "equal_weight"
@@ -7269,6 +7430,38 @@
               }
             ],
             "title": "Model Id"
+          },
+          "absolute_filter": {
+            "type": "boolean",
+            "title": "Absolute Filter",
+            "default": false
+          },
+          "top_k": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 30.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top K"
+          },
+          "target_vol": {
+            "type": "number",
+            "maximum": 2.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Target Vol",
+            "default": 0.12
+          },
+          "seed": {
+            "type": "integer",
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Seed",
+            "default": 42
           }
         },
         "additionalProperties": false,
@@ -7296,7 +7489,11 @@
               "momentum",
               "rebalance",
               "sentiment",
-              "rl"
+              "rl",
+              "momentum_12_1",
+              "reversal_5d",
+              "tsmom",
+              "random_control"
             ],
             "title": "Type",
             "default": "buy_hold"
@@ -7354,7 +7551,8 @@
               "min_volatility",
               "risk_parity",
               "black_litterman",
-              "cvar"
+              "cvar",
+              "hrp"
             ],
             "title": "Method",
             "default": "equal_weight"
@@ -7389,6 +7587,38 @@
               }
             ],
             "title": "Model Id"
+          },
+          "absolute_filter": {
+            "type": "boolean",
+            "title": "Absolute Filter",
+            "default": false
+          },
+          "top_k": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 30.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top K"
+          },
+          "target_vol": {
+            "type": "number",
+            "maximum": 2.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Target Vol",
+            "default": 0.12
+          },
+          "seed": {
+            "type": "integer",
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Seed",
+            "default": 42
           },
           "id": {
             "type": "string",
