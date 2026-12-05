@@ -5,6 +5,37 @@ import { methods } from "./sections";
 import { Field, Panel, Table } from "./shared";
 import { useWorkspace } from "./workspace-provider";
 
+/** Optimize rejects "hrp", so only the strategy form offers it on top of the shared list. */
+const rebalanceMethods = [
+  ...methods.filter((m) => m !== "black_litterman"),
+  "hrp",
+];
+
+/**
+ * Optional quant fields, sent only for the templates that read them, so older
+ * templates keep posting exactly what they did before.
+ */
+function strategyExtras(d: FormData): Record<string, boolean | number> {
+  const type = get(d, "type");
+  const extras: Record<string, boolean | number> = {};
+  if (type === "momentum_12_1" && d.get("absolute_filter") !== null)
+    extras.absolute_filter = true;
+  const topK = get(d, "top_k");
+  if (
+    topK &&
+    ["momentum_12_1", "reversal_5d", "random_control"].includes(type) &&
+    Number.isInteger(Number(topK))
+  )
+    extras.top_k = Number(topK);
+  const vol = num(d, "target_vol");
+  if (type === "tsmom" && Number.isFinite(vol) && vol > 0)
+    extras.target_vol = vol / 100;
+  const seed = num(d, "seed");
+  if (type === "random_control" && Number.isInteger(seed))
+    extras.seed = seed;
+  return extras;
+}
+
 export function StrategyTools() {
   const { section, strategies, models, busy, form, selectSection } =
     useWorkspace();
@@ -52,6 +83,7 @@ export function StrategyTools() {
                   rsi_buy: num(d, "rsi_buy"),
                   rsi_sell: num(d, "rsi_sell"),
                   sentiment_threshold: num(d, "threshold"),
+                  ...strategyExtras(d),
                   ...(get(d, "limit")
                     ? { limit_offset_bps: num(d, "limit") }
                     : {}),
@@ -78,6 +110,10 @@ export function StrategyTools() {
                   "rebalance",
                   "sentiment",
                   "rl",
+                  "momentum_12_1",
+                  "tsmom",
+                  "reversal_5d",
+                  "random_control",
                 ]}
               />
               <Field name="symbols" title="Symbols" value="AAPL,MSFT" />
@@ -105,7 +141,7 @@ export function StrategyTools() {
               <Field
                 name="method"
                 title="Rebalance allocation"
-                options={methods.filter((m) => m !== "black_litterman")}
+                options={rebalanceMethods}
               />
               <Field
                 name="rsi_buy"
@@ -131,6 +167,37 @@ export function StrategyTools() {
                 max={1}
                 step={0.01}
                 value={0.2}
+              />
+              <label className="bot-check">
+                <input type="checkbox" name="absolute_filter" />
+                <span>Absolute momentum cash filter (12-1)</span>
+              </label>
+              <Field
+                name="top_k"
+                title="Top K symbols"
+                type="number"
+                min={1}
+                max={30}
+                step={1}
+                required={false}
+              />
+              <Field
+                name="target_vol"
+                title="Target volatility (% / yr)"
+                type="number"
+                min={0.1}
+                max={200}
+                step="any"
+                value={12}
+              />
+              <Field
+                name="seed"
+                title="Random seed"
+                type="number"
+                min={0}
+                max={2147483647}
+                step={1}
+                value={42}
               />
               <Field
                 name="limit"

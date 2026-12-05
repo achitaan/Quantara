@@ -21,6 +21,7 @@ def execute(identifier, owner):
     store = Store(settings.database_url)
     services = Services(store, settings)
     jobs = Jobs(store, services.execute, "celery", settings.redis_url)
+    services.attach_jobs(jobs)
     try:
         jobs.execute(identifier, owner)
     finally:
@@ -35,6 +36,7 @@ def poll_paper():
     store = Store(settings.database_url)
     services = Services(store, settings)
     jobs = Jobs(store, services.execute, "celery", settings.redis_url)
+    services.attach_jobs(jobs)
     try:
         for user in store.list("user", "system"):
             jobs.recover_stale(user["username"])

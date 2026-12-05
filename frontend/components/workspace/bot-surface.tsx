@@ -80,6 +80,19 @@ export function BotSurface() {
   const { papers } = useWorkspace();
   const title = useSurfaceFocus<HTMLHeadingElement>();
   const empty = papers.length === 0;
+  const [filter, setFilter] = useState<BotFilterId>("all");
+  const active = papers.filter((p) => ACTIVE.includes(text(p.status)));
+  const counts = {
+    all: papers.length,
+    active: active.length,
+    stopped: papers.length - active.length,
+  };
+  const shown =
+    filter === "all"
+      ? papers
+      : papers.filter(
+          (p) => ACTIVE.includes(text(p.status)) === (filter === "active"),
+        );
   return (
     <div className="bot-surface">
       <header className="surface-head">
@@ -99,16 +112,129 @@ export function BotSurface() {
         </>
       ) : (
         <>
+          <BotFilter value={filter} onChange={setFilter} counts={counts} />
           <section className="bot-list" aria-label="Paper bots">
-            {papers.map((account) => (
-              <BotCard key={account.id} account={account} />
+            {shown.map((account) => (
+              <div className="bot-item" key={account.id}>
+                <BotCard account={account} />
+                {text(account.status) !== "running" && (
+                  <RemoveBot account={account} />
+                )}
+              </div>
             ))}
+            {!shown.length && (
+              <p className="bot-callout">No bots match this filter.</p>
+            )}
           </section>
           <details className="bot-block bot-new">
             <summary>New paper bot</summary>
             <NewBotForm />
           </details>
         </>
+      )}
+    </div>
+  );
+}
+
+const ACTIVE = ["created", "running", "paused"];
+type BotFilterId = "all" | "active" | "stopped";
+
+/** Status filter above the bot list; "All" is the default. */
+function BotFilter({
+  value,
+  onChange,
+  counts,
+}: {
+  value: BotFilterId;
+  onChange: (value: BotFilterId) => void;
+  counts: Record<BotFilterId, number>;
+}) {
+  const choices: { id: BotFilterId; title: string }[] = [
+    { id: "all", title: "All" },
+    { id: "active", title: "Active" },
+    { id: "stopped", title: "Stopped" },
+  ];
+  return (
+    <div className="bot-segment bot-filter" role="radiogroup" aria-label="Filter bots">
+      {choices.map((choice) => (
+        <button
+          key={choice.id}
+          type="button"
+          role="radio"
+          aria-checked={value === choice.id}
+          onClick={() => onChange(choice.id)}
+        >
+          {choice.title} ({counts[choice.id]})
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * Removes a bot that is not running, after an inline confirmation. It sits
+ * outside the card, so the card keeps its own lifecycle buttons only.
+ */
+function RemoveBot({ account }: { account: RecordData }) {
+  const { refresh } = useWorkspace();
+  const [confirming, setConfirming] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const name = text(account.name) || "Paper bot";
+
+  useEffect(() => {
+    if (confirming) cancel.current?.focus();
+  }, [confirming]);
+
+  async function remove() {
+    setRemoving(true);
+    setError(null);
+    try {
+      await api("paper-accounts/" + account.id, undefined, "DELETE");
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "The bot could not be removed.");
+      setRemoving(false);
+    }
+  }
+
+  return (
+    <div className="bot-manage">
+      {confirming ? (
+        <div role="group" aria-label={"Remove " + name} className="bot-manage-row">
+          <span>
+            Remove “{name}” and its simulated history? This cannot be undone.
+          </span>
+          <button type="button" disabled={removing} onClick={() => void remove()}>
+            Confirm remove
+          </button>
+          <button
+            type="button"
+            ref={cancel}
+            disabled={removing}
+            onClick={() => {
+              setConfirming(false);
+              setError(null);
+            }}
+          >
+            Cancel
+          </button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          aria-label="Remove bot"
+          title={"Remove " + name}
+          onClick={() => setConfirming(true)}
+        >
+          Remove
+        </button>
+      )}
+      {error && (
+        <p className="bot-hint" role="alert">
+          {error}
+        </p>
       )}
     </div>
   );
@@ -223,6 +349,10 @@ function NewBotForm() {
       feed: value("feed") || "yahoo",
       config,
       risk_policy: policy,
+      // Plain bots omit the supervisor; opting in starts it in shadow mode.
+      ...(data.get("supervisor") !== null
+        ? { supervisor_policy: { enabled: true, mode: "shadow" } }
+        : {}),
     });
   }
 
@@ -254,6 +384,7 @@ function NewBotForm() {
             {datasets.map((d) => (
               <option key={d.id} value={d.id}>
                 {d.name}
+                {mode === "forward" && d.fixture ? " (synthetic — replay only)" : ""}
               </option>
             ))}
           </select>
@@ -297,6 +428,11 @@ function NewBotForm() {
         <button type="button" onClick={() => openTool("market-import")}>
           Import market data
         </button>
+        {mode === "forward" && (
+          <button type="button" onClick={() => openTool("market-fetch")}>
+            Fetch real Yahoo data
+          </button>
+        )}
       </div>
       <fieldset className="bot-risk">
         <legend>Risk gate</legend>
@@ -335,6 +471,10 @@ function NewBotForm() {
           ))}
         </div>
       </fieldset>
+      <label className="bot-check bot-supervisor">
+        <input type="checkbox" name="supervisor" />
+        <span>Enable Qwen supervisor (shadow)</span>
+      </label>
       <label className="field bot-yield">
         <span>Idle cash yield (% / yr)</span>
         <input
@@ -1269,6 +1409,159 @@ function useNow() {
   return now;
 }
 
+/** Metric rows of the shadow comparison: label, recorded key, formatter. */
+const shadowRows: [string, string, (v: number) => string][] = [
+  ["Net return", "net_return", signedPercent],
+  ["Sharpe (per bar)", "sharpe_per_bar", (v) => v.toFixed(3)],
+  ["Turnover", "turnover", (v) => v.toFixed(2) + "×"],
+  ["Max drawdown", "max_drawdown", percent],
+];
+const shadowColumns: [string, string][] = [
+  ["Unsupervised", "baseline"],
+  ["0ms deadband", "deadband"],
+  ["Qwen shadow", "qwen_shadow"],
+];
+
+/**
+ * The comparison endpoint answers with the three paths side by side. It may
+ * wrap them one level down, so look for the object that holds them.
+ */
+function shadowPaths(data: Record<string, Json>): Record<string, Json> | null {
+  if (data.qwen_shadow && typeof data.qwen_shadow === "object") return data;
+  for (const value of Object.values(data)) {
+    const inner = record(value);
+    if (inner.qwen_shadow && typeof inner.qwen_shadow === "object") return inner;
+  }
+  return null;
+}
+
+/** Recorded Qwen verdicts replayed against a rule that vetoes after a drop. */
+function ShadowComparison({ id }: { id: string }) {
+  const [result, setResult] = useState<Record<string, Json> | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  async function compare() {
+    setLoading(true);
+    setError(null);
+    try {
+      setResult(
+        record(await api<Record<string, Json>>("paper-accounts/" + id + "/shadow-eval")),
+      );
+    } catch (e) {
+      setResult(null);
+      setError(e instanceof Error ? e.message : "The comparison could not be loaded.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const paths = result ? shadowPaths(result) : null;
+  const bars = finite(paths?.bars) ?? 0;
+  const used = finite(paths?.verdicts_used) ?? 0;
+  const ignored = finite(paths?.degraded_ignored) ?? 0;
+  const params = record(paths?.deadband_params);
+  const verdict = !paths || bars < 2 || used < 1
+    ? "Need more bars/verdicts"
+    : paths.qwen_beats_deadband === true
+      ? "Beats 0ms deadband"
+      : "Does not beat 0ms deadband yet";
+
+  return (
+    <section className="bot-section" aria-label="Shadow comparison">
+      <div className="bot-section-head">
+        <h3>Shadow vs deadband</h3>
+        <button type="button" disabled={loading} onClick={() => void compare()}>
+          Compare vs 0ms deadband
+        </button>
+      </div>
+      {loading && (
+        <p className="bot-callout" role="status">
+          Comparing recorded verdicts…
+        </p>
+      )}
+      {error && (
+        <p className="bot-hint" role="alert">
+          {error}
+        </p>
+      )}
+      {!result && !error && !loading && (
+        <p className="bot-callout">
+          Replays the recorded Qwen verdicts against a fixed rule that sits out
+          a few bars after a sharp one-bar drop, after simulated costs.
+        </p>
+      )}
+      {result && (
+        <>
+          <p>
+            <span
+              className={
+                "bot-verdict " +
+                (verdict.startsWith("Beats") ? "v-approve" : "v-hold")
+              }
+              role="status"
+            >
+              {verdict}
+            </span>
+          </p>
+          {paths ? (
+            <>
+              <div
+                className="bot-table"
+                role="region"
+                aria-label="Shadow comparison figures"
+                tabIndex={0}
+              >
+                <table>
+                  <thead>
+                    <tr>
+                      <th scope="col">Measure</th>
+                      {shadowColumns.map(([title]) => (
+                        <th scope="col" key={title}>
+                          {title}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {shadowRows.map(([title, key, format]) => (
+                      <tr key={key}>
+                        <th scope="row">{title}</th>
+                        {shadowColumns.map(([column, path]) => {
+                          const value = finite(record(paths[path])[key]);
+                          return (
+                            <td key={column}>
+                              {value === null ? "—" : format(value)}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="bot-note">
+                {bars} bars · {used} {used === 1 ? "verdict" : "verdicts"} used
+                {ignored > 0 ? " · " + ignored + " offline fallbacks ignored" : ""}
+                {finite(params.deadband) !== null
+                  ? " · deadband " + percent(finite(params.deadband)!) +
+                    " drop, " + (finite(params.cooldown_bars) ?? 0) + "-bar pause"
+                  : ""}
+              </p>
+            </>
+          ) : (
+            <p className="bot-callout">
+              {text(result.reason) ||
+                text(result.message) ||
+                "Not enough recorded bars or verdicts to compare yet."}
+            </p>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
 /** M3: the Qwen supervisor's settings, budget and recorded verdicts. */
 function SupervisorView({ account }: { account: RecordData }) {
   const { active, submit, busy } = useWorkspace();
@@ -1377,6 +1670,8 @@ function SupervisorView({ account }: { account: RecordData }) {
           </div>
         </dl>
       </section>
+
+      <ShadowComparison id={id} />
 
       <section className="bot-section" aria-label="Supervisor verdicts">
         <h3>Verdicts</h3>

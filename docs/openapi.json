@@ -2861,6 +2861,82 @@
         }
       }
     },
+    "/api/v1/paper-accounts/{identifier}": {
+      "delete": {
+        "summary": "Paper Delete",
+        "description": "Remove a paper account; a running bot must be paused or stopped first.",
+        "operationId": "paper_delete_api_v1_paper_accounts__identifier__delete",
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Identifier"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/paper-accounts/{identifier}/shadow-eval": {
+      "get": {
+        "summary": "Shadow Eval",
+        "description": "Counterfactual: the logged Qwen shadow verdicts against the 0 ms deadband rule.",
+        "operationId": "shadow_eval_api_v1_paper_accounts__identifier__shadow_eval_get",
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Identifier"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/reports": {
       "get": {
         "summary": "Reports",

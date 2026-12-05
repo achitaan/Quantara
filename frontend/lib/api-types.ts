@@ -1682,6 +1682,11 @@ export interface components {
              */
             evaluation: "full" | "test" | "walk_forward";
             risk_policy?: components["schemas"]["RiskPolicy"] | null;
+            /**
+             * Cash Yield
+             * @default 0
+             */
+            cash_yield: number;
         };
         /** Balance */
         Balance: {
@@ -1796,6 +1801,11 @@ export interface components {
             /** End */
             end?: string | null;
             risk_policy?: components["schemas"]["RiskPolicy"] | null;
+            /**
+             * Cash Yield
+             * @default 0
+             */
+            cash_yield: number;
             /**
              * Include Baselines
              * @default true

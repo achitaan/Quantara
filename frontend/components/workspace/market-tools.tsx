@@ -1,7 +1,105 @@
+import { useState } from "react";
 import { type Json, api, upload } from "@/lib/client";
 import { get, split } from "./form-data";
 import { Field, Panel, Table } from "./shared";
 import { useWorkspace } from "./workspace-provider";
+
+const isoDay = (date: Date) => date.toISOString().slice(0, 10);
+
+/** Quick-fill symbol sets for the fetch form. */
+const symbolPresets = [
+  { name: "Multi-asset ETFs (8)", symbols: "SPY,QQQ,IWM,EFA,TLT,IEF,GLD,DBC" },
+  { name: "US Mega-Cap + SPY", symbols: "AAPL,MSFT,NVDA,AMZN,GOOGL,SPY" },
+] as const;
+
+/**
+ * Live history fetch. The window defaults to the last three years ending today
+ * (UTC), so a fresh Yahoo dataset is current and holds more than 252 daily
+ * bars, enough for the 12-1 momentum and time-series momentum strategies.
+ */
+function MarketFetch() {
+  const { busy, form, selectSection } = useWorkspace();
+  const [symbols, setSymbols] = useState("AAPL,MSFT,SPY");
+  const [{ start, end }] = useState(() => {
+    const now = new Date();
+    return {
+      end: isoDay(now),
+      start: isoDay(
+        new Date(
+          Date.UTC(now.getUTCFullYear() - 3, now.getUTCMonth(), now.getUTCDate()),
+        ),
+      ),
+    };
+  });
+  return (
+    <>
+      <Panel>
+        <form
+          className="form-grid"
+          onSubmit={form((d) =>
+            api("market/fetch", {
+              symbols: split(get(d, "symbols")),
+              start: get(d, "start") + "T00:00:00Z",
+              end: get(d, "end") + "T00:00:00Z",
+              interval: get(d, "interval"),
+              provider: get(d, "provider"),
+            }),
+          )}
+        >
+          <label className="field">
+            <span>Symbols</span>
+            <input
+              name="symbols"
+              value={symbols}
+              onChange={(e) => setSymbols(e.target.value)}
+              required
+            />
+          </label>
+          <div className="bot-links" role="group" aria-label="Symbol presets">
+            {symbolPresets.map((preset) => (
+              <button
+                key={preset.name}
+                type="button"
+                onClick={() => setSymbols(preset.symbols)}
+              >
+                {preset.name}
+              </button>
+            ))}
+          </div>
+          <Field
+            name="provider"
+            title="Provider"
+            options={["yahoo", "alpaca"]}
+          />
+          <Field name="start" title="From" type="date" value={start} />
+          <Field
+            name="end"
+            title="Until (exclusive)"
+            type="date"
+            value={end}
+          />
+          <Field
+            name="interval"
+            title="Bar interval"
+            options={["1d", "1m", "5m"]}
+          />
+          <button className="primary" disabled={busy}>
+            Fetch history
+          </button>
+        </form>
+        <small>
+          Yahoo intraday coverage is limited. Alpaca needs backend credentials
+          and uses IEX coverage.
+        </small>
+      </Panel>
+      <div className="tool-links">
+        <button type="button" onClick={() => selectSection("market-library")}>
+          Browse saved datasets
+        </button>
+      </div>
+    </>
+  );
+}
 
 export function MarketTools() {
   const { section, datasets, busy, preferences, form, selectSection } =
@@ -68,58 +166,7 @@ export function MarketTools() {
           </div>
         </>
       )}
-      {section === "market-fetch" && (
-        <>
-          <Panel>
-            <form
-              className="form-grid"
-              onSubmit={form((d) =>
-                api("market/fetch", {
-                  symbols: split(get(d, "symbols")),
-                  start: get(d, "start") + "T00:00:00Z",
-                  end: get(d, "end") + "T00:00:00Z",
-                  interval: get(d, "interval"),
-                  provider: get(d, "provider"),
-                }),
-              )}
-            >
-              <Field name="symbols" title="Symbols" value="AAPL,MSFT,SPY" />
-              <Field
-                name="provider"
-                title="Provider"
-                options={["yahoo", "alpaca"]}
-              />
-              <Field name="start" title="From" type="date" value="2024-01-01" />
-              <Field
-                name="end"
-                title="Until (exclusive)"
-                type="date"
-                value="2025-01-01"
-              />
-              <Field
-                name="interval"
-                title="Bar interval"
-                options={["1d", "1m", "5m"]}
-              />
-              <button className="primary" disabled={busy}>
-                Fetch history
-              </button>
-            </form>
-            <small>
-              Yahoo intraday coverage is limited. Alpaca needs backend
-              credentials and uses IEX coverage.
-            </small>
-          </Panel>
-          <div className="tool-links">
-            <button
-              type="button"
-              onClick={() => selectSection("market-library")}
-            >
-              Browse saved datasets
-            </button>
-          </div>
-        </>
-      )}
+      {section === "market-fetch" && <MarketFetch />}
       {section === "market-import" && (
         <>
           <Panel>

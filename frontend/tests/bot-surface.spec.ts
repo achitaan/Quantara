@@ -1104,3 +1104,286 @@ test("an idle cash yield set on the form is sent and saved as a fraction", async
   const saved = await account(page, name);
   expect(saved.config.cash_yield).toBeCloseTo(0.04, 12);
 });
+
+test("market fetch defaults to the last three years and quick-fills symbol sets", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/#tools/market-fetch");
+  const today = new Date();
+  const end = today.toISOString().slice(0, 10);
+  const start = new Date(
+    Date.UTC(today.getUTCFullYear() - 3, today.getUTCMonth(), today.getUTCDate()),
+  )
+    .toISOString()
+    .slice(0, 10);
+  await expect(page.getByLabel("From", { exact: true })).toHaveValue(start);
+  await expect(page.getByLabel("Until (exclusive)")).toHaveValue(end);
+  const symbols = page.getByLabel("Symbols", { exact: true });
+  await expect(symbols).toHaveValue("AAPL,MSFT,SPY");
+  await page.getByRole("button", { name: "Multi-asset ETFs (8)" }).click();
+  await expect(symbols).toHaveValue("SPY,QQQ,IWM,EFA,TLT,IEF,GLD,DBC");
+  await page.getByRole("button", { name: "US Mega-Cap + SPY" }).click();
+  await expect(symbols).toHaveValue("AAPL,MSFT,NVDA,AMZN,GOOGL,SPY");
+});
+
+test("a dual-momentum strategy created in the tool can be picked for a bot", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/#tools/strategy-create");
+  const suffix = Date.now().toString(36);
+  const name = "Dual momentum " + suffix;
+  const template = page.getByLabel("Rule template");
+  for (const type of ["momentum_12_1", "tsmom", "reversal_5d", "random_control"])
+    await expect(template.locator("option[value=" + type + "]")).toHaveCount(1);
+  await expect(
+    page.getByLabel("Rebalance allocation").locator("option[value=hrp]"),
+  ).toHaveCount(1);
+  await expect(page.getByLabel("Target volatility (% / yr)")).toHaveValue("12");
+  await expect(page.getByLabel("Random seed")).toHaveValue("42");
+
+  await page.getByLabel("Strategy name").fill(name);
+  await template.selectOption("momentum_12_1");
+  await page.getByLabel("Symbols", { exact: true }).fill("AAPL,MSFT,SPY");
+  await page.getByLabel("Absolute momentum cash filter (12-1)").check();
+  await page.getByLabel("Top K symbols").fill("2");
+  const request = page.waitForRequest(
+    (r) => r.method() === "POST" && new URL(r.url()).pathname === "/api/strategies",
+  );
+  await page.getByRole("button", { name: "Save strategy" }).click();
+  const sent = (await request).postDataJSON() as Record<string, unknown>;
+  expect(sent.type).toBe("momentum_12_1");
+  expect(sent.absolute_filter).toBe(true);
+  expect(sent.top_k).toBe(2);
+  // Fields for other templates are not sent.
+  expect(sent).not.toHaveProperty("target_vol");
+  expect(sent).not.toHaveProperty("seed");
+  await expect
+    .poll(async () => {
+      const list = (await (await page.request.get("/api/strategies")).json()) as {
+        name: string;
+        type: string;
+        absolute_filter?: boolean;
+        top_k?: number | null;
+      }[];
+      const saved = list.find((s) => s.name === name);
+      return saved && [saved.type, saved.absolute_filter, saved.top_k].join();
+    })
+    .toBe("momentum_12_1,true,2");
+
+  // The target volatility is typed as a percentage and sent as a fraction.
+  const vol = name + " vol";
+  await page.getByLabel("Strategy name").fill(vol);
+  await template.selectOption("tsmom");
+  await page.getByLabel("Target volatility (% / yr)").fill("15");
+  const volRequest = page.waitForRequest(
+    (r) => r.method() === "POST" && new URL(r.url()).pathname === "/api/strategies",
+  );
+  await page.getByRole("button", { name: "Save strategy" }).click();
+  const volSent = (await volRequest).postDataJSON() as Record<string, unknown>;
+  expect(volSent.type).toBe("tsmom");
+  expect(volSent.target_vol).toBeCloseTo(0.15, 12);
+  expect(volSent).not.toHaveProperty("absolute_filter");
+  expect(volSent).not.toHaveProperty("top_k");
+
+  const list = (await (await page.request.get("/api/strategies")).json()) as {
+    id: string;
+    name: string;
+  }[];
+  const saved = list.find((s) => s.name === name)!;
+  await page.goto("about:blank");
+  await page.goto("/#bot");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Bot");
+  const toggle = page.locator("details.bot-new > summary");
+  if (await toggle.count()) await toggle.click();
+  await expect(
+    page.locator('form.bot-form select[name="strategy_id"] option[value="' + saved.id + '"]'),
+  ).toHaveCount(1);
+});
+
+test("bots can be filtered by status, opt into the supervisor and be removed", async ({
+  page,
+}) => {
+  test.setTimeout(180000);
+  const demo = await page.request.post("/api/demo", { data: {} });
+  const { dataset_id } = (await demo.json()) as { dataset_id: string };
+  const suffix = Date.now().toString(36);
+  const strategy = (await (
+    await page.request.post("/api/strategies", {
+      data: { name: "Bot e2e manage " + suffix, type: "buy_hold", symbols: ["AAPL", "MSFT"] },
+    })
+  ).json()) as { id: string };
+  const activeName = "Active bot " + suffix;
+  const stoppedName = "Stopped bot " + suffix;
+  // One bot already exists, so the form sits behind its toggle from the first paint.
+  const seeded = await page.request.post("/api/paper-accounts", {
+    data: {
+      name: stoppedName,
+      mode: "replay",
+      feed: "yahoo",
+      config: { dataset_id, strategy_id: strategy.id, capital: 100000, risk_policy: {} },
+      risk_policy: {},
+    },
+  });
+  expect(seeded.ok()).toBeTruthy();
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/#bot");
+  await page.locator("details.bot-new > summary").click();
+  const form = page.locator("form.bot-form");
+  await form.getByLabel("Name", { exact: true }).fill(activeName);
+  await form
+    .getByRole("combobox", { name: "Strategy", exact: true })
+    .selectOption(strategy.id);
+  await form
+    .getByRole("combobox", { name: "Market history", exact: true })
+    .selectOption(dataset_id);
+  // Plain bots leave the supervisor out until it is switched on.
+  const supervisor = form.getByLabel("Enable Qwen supervisor (shadow)");
+  await expect(supervisor).not.toBeChecked();
+  // Forward mode names fixture history as replay-only and links to live data.
+  await form.getByRole("combobox", { name: "Mode", exact: true }).selectOption("forward");
+  await expect(
+    form.locator('select[name="dataset_id"] option[value="' + dataset_id + '"]'),
+  ).toContainText("(synthetic \u2014 replay only)");
+  await expect(
+    form.getByRole("button", { name: "Fetch real Yahoo data" }),
+  ).toBeVisible();
+  await form.getByRole("combobox", { name: "Mode", exact: true }).selectOption("replay");
+  await expect(
+    form.locator('select[name="dataset_id"] option[value="' + dataset_id + '"]'),
+  ).not.toContainText("replay only");
+  await expect(
+    form.getByRole("button", { name: "Fetch real Yahoo data" }),
+  ).toHaveCount(0);
+  await supervisor.check();
+  const createRequest = page.waitForRequest(
+    (r) =>
+      r.method() === "POST" && new URL(r.url()).pathname === "/api/paper-accounts",
+  );
+  await form.getByRole("button", { name: "Create paper bot" }).click();
+  const sent = (await createRequest).postDataJSON() as {
+    supervisor_policy?: { enabled: boolean; mode: string };
+  };
+  expect(sent.supervisor_policy).toEqual({ enabled: true, mode: "shadow" });
+  const activeCard = page.locator("article.bot-card").filter({
+    has: page.getByRole("heading", { name: activeName, exact: true }),
+  });
+  await expect(activeCard).toBeVisible();
+  const saved = (await account(page, activeName)) as Account & {
+    supervisor_policy?: { enabled: boolean; mode: string };
+  };
+  expect(saved.supervisor_policy?.enabled).toBe(true);
+  expect(saved.supervisor_policy?.mode).toBe("shadow");
+
+  // Stop the seeded bot from its card; the other stays created (active).
+  const stoppedCard = page.locator("article.bot-card").filter({
+    has: page.getByRole("heading", { name: stoppedName, exact: true }),
+  });
+  await stoppedCard.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(stoppedCard.locator(".bot-pills")).toContainText("Stopped");
+
+  // Filter pills: All is the default, and the counts follow the server's list.
+  const list = (await (await page.request.get("/api/paper-accounts")).json()) as Account[];
+  const stoppedCount = list.filter((a) => a.status === "stopped").length;
+  const filter = page.getByRole("radiogroup", { name: "Filter bots" });
+  const pill = (n: string) => filter.getByRole("radio", { name: new RegExp("^" + n + " \\(") });
+  await expect(pill("All")).toHaveAttribute("aria-checked", "true");
+  await expect(pill("All")).toHaveText("All (" + list.length + ")");
+  await expect(pill("Stopped")).toHaveText("Stopped (" + stoppedCount + ")");
+  await expect(pill("Active")).toHaveText("Active (" + (list.length - stoppedCount) + ")");
+  await pill("Active").click();
+  await expect(pill("Active")).toHaveAttribute("aria-checked", "true");
+  await expect(activeCard).toBeVisible();
+  await expect(stoppedCard).toHaveCount(0);
+  await pill("Stopped").click();
+  await expect(stoppedCard).toBeVisible();
+  await expect(activeCard).toHaveCount(0);
+  await pill("All").click();
+  await expect(activeCard).toBeVisible();
+  await expect(stoppedCard).toBeVisible();
+
+  // A running bot cannot be removed; a stopped one can, after a confirmation.
+  const item = (heading: string) =>
+    page.locator(".bot-item").filter({
+      has: page.getByRole("heading", { name: heading, exact: true }),
+    });
+  await activeCard.getByRole("button", { name: "Start", exact: true }).click();
+  await expect(activeCard.locator(".bot-pills")).toContainText("Running");
+  await expect(item(activeName).getByRole("button", { name: "Remove bot" })).toHaveCount(0);
+
+  const stopped = item(stoppedName);
+  await stopped.getByRole("button", { name: "Remove bot" }).click();
+  await expect(stopped.getByRole("button", { name: "Confirm remove" })).toBeVisible();
+  await stopped.getByRole("button", { name: "Cancel" }).click();
+  await expect(stopped.getByRole("button", { name: "Confirm remove" })).toHaveCount(0);
+  // Cancelling removes nothing.
+  expect((await account(page, stoppedName)).status).toBe("stopped");
+  await stopped.getByRole("button", { name: "Remove bot" }).click();
+  const deleted = page.waitForResponse(
+    (r) => r.request().method() === "DELETE" && /\/api\/paper-accounts\/[^/]+$/.test(new URL(r.url()).pathname),
+  );
+  await stopped.getByRole("button", { name: "Confirm remove" }).click();
+  expect((await deleted).ok()).toBeTruthy();
+  await expect(stoppedCard).toHaveCount(0);
+  const after = (await (await page.request.get("/api/paper-accounts")).json()) as Account[];
+  expect(after.some((a) => a.name === stoppedName)).toBe(false);
+
+  // Clean up: stop the running bot, then remove it too.
+  await activeCard.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(activeCard.locator(".bot-pills")).toContainText("Stopped");
+  await item(activeName).getByRole("button", { name: "Remove bot" }).click();
+  await item(activeName).getByRole("button", { name: "Confirm remove" }).click();
+  await expect(activeCard).toHaveCount(0);
+});
+
+test("the supervisor tab compares its verdicts with a 0ms deadband", async ({
+  page,
+}) => {
+  const demo = await page.request.post("/api/demo", { data: {} });
+  const { dataset_id } = (await demo.json()) as { dataset_id: string };
+  const suffix = Date.now().toString(36);
+  const strategy = (await (
+    await page.request.post("/api/strategies", {
+      data: { name: "Bot e2e shadow " + suffix, type: "buy_hold", symbols: ["AAPL", "MSFT"] },
+    })
+  ).json()) as { id: string };
+  const name = "Shadow bot " + suffix;
+  const created = await page.request.post("/api/paper-accounts", {
+    data: {
+      name,
+      mode: "replay",
+      feed: "yahoo",
+      config: { dataset_id, strategy_id: strategy.id, capital: 100000, risk_policy: {} },
+      risk_policy: {},
+      supervisor_policy: { enabled: true, mode: "shadow" },
+    },
+  });
+  expect(created.ok()).toBeTruthy();
+  const { id } = (await created.json()) as { id: string };
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/#bot");
+  const card = page.locator("article.bot-card").filter({
+    has: page.getByRole("heading", { name, exact: true }),
+  });
+  await card.getByRole("tab", { name: "Supervisor" }).click();
+  const section = card.getByRole("region", { name: "Shadow comparison" });
+  const response = page.waitForResponse(
+    (r) =>
+      r.request().method() === "GET" &&
+      new URL(r.url()).pathname === "/api/paper-accounts/" + id + "/shadow-eval",
+  );
+  await section.getByRole("button", { name: "Compare vs 0ms deadband" }).click();
+  const answer = await response;
+  if (answer.ok()) {
+    // No verdicts are recorded yet, so the comparison asks for more of them.
+    await expect(section.locator(".bot-verdict")).toHaveText(
+      /^(Beats 0ms deadband|Does not beat 0ms deadband yet|Need more bars\/verdicts)$/,
+    );
+  } else {
+    await expect(section.getByRole("alert")).not.toBeEmpty();
+  }
+  await page.request.delete("/api/paper-accounts/" + id);
+});

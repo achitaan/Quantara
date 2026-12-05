@@ -28,7 +28,7 @@ import httpx
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from . import accounting, companion, data_sources, market, risk_gate, simulation, timeline
+from . import accounting, bot_agent, companion, data_sources, market, risk_gate, simulation, timeline
 from .config import Settings
 from .db import Store, now
 from .jobs import Jobs
@@ -113,6 +113,7 @@ def create_app(settings=None, store=None):
     services = Services(store, settings)
 
     jobs = Jobs(store, services.execute, settings.task_backend, settings.redis_url)
+    services.attach_jobs(jobs)
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -629,6 +630,58 @@ def create_app(settings=None, store=None):
         if review_busy(user, identifier):
             raise HTTPException(409, "A supervisor review is already running; try again shortly")
         return jobs.submit("bot_review", {"paper_id": identifier, "trigger": "manual"}, user)
+
+    @app.delete("/api/v1/paper-accounts/{identifier}")
+    def paper_delete(identifier: str, user=Depends(owner)):
+        """Remove a paper account; a running bot must be paused or stopped first."""
+        account = store.get("paper", identifier, user)
+        if account.get("status") == "running":
+            raise HTTPException(400, "Pause or stop the paper bot before removing it")
+        store.delete("paper", identifier, user)
+        return {"deleted": identifier}
+
+    @app.get("/api/v1/paper-accounts/{identifier}/shadow-eval")
+    def shadow_eval(identifier: str, user=Depends(owner)):
+        """Counterfactual: the logged Qwen shadow verdicts against the 0 ms deadband rule."""
+        account = store.get("paper", identifier, user)
+        logged = list(account.get("supervisor_verdicts") or [])
+        verdicts = [
+            v for v in logged
+            if isinstance(v, dict) and v.get("verdict") in ("approve", "hold", "reduce")
+        ]
+        equity_series = list((account.get("state") or {}).get("equity") or [])
+        policy = risk_gate.policy_for(account) or {}
+        if not isinstance(policy, dict):
+            policy = policy.model_dump(mode="json")
+        deadband = float(policy.get("rebalance_band") or 0.02)
+        # The recorded equity curve gives the bar stamps and the observed net-of-cost returns.
+        points = []
+        for point in equity_series:
+            if not isinstance(point, dict) or not isinstance(point.get("equity"), (int, float)):
+                continue
+            try:
+                datetime.fromisoformat(str(point.get("timestamp")))
+            except ValueError:
+                continue
+            points.append(point)
+        returns = [
+            (float(b["equity"]) / float(a["equity"]) - 1) if float(a["equity"]) > 0 else 0.0
+            for a, b in zip(points, points[1:])
+        ]
+        stamps = [{"timestamp": p["timestamp"]} for p in points] or [
+            {"timestamp": account.get("created_at") or "1970-01-01T00:00:00+00:00"}
+        ]
+        comparison = bot_agent.compare_shadow_vs_deadband(
+            verdicts, stamps, returns, deadband=deadband
+        )
+        return clean(
+            {
+                "paper_id": identifier,
+                "verdicts_total": len(logged),
+                "equity_points": len(points),
+                **comparison,
+            }
+        )
 
     @app.get("/api/v1/reports")
     def reports(user=Depends(owner)):

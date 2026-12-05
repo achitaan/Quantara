@@ -1,8 +1,9 @@
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+import logging
 import threading
 
-from . import analytics, bot_agent, bot_eval, data_sources, forecast, market, news, paper_bots, quant_stats, risk_gate, rl, simulation, tax
+from . import analytics, bot_agent, bot_eval, data_sources, forecast, market, news, paper_bots, quant_stats, risk_gate, rl, simulation, tax, timeline
 from .llm import TOOL_TO_OPERATION, LocalAgent, compact_result, model_preview
 from .jobs import current_job, resource_id
 from .retrieval import Retrieval
@@ -34,6 +35,8 @@ from .schemas import (
     TrainRequest,
 )
 
+log = logging.getLogger(__name__)
+
 
 def payload(record):
     return {k: v for k, v in record.items() if k != "id"}
@@ -58,6 +61,11 @@ class Services:
         self.store, self.settings = store, settings
         self.retrieval = Retrieval(settings.runtime, settings.embedding_model)
         self.agent = LocalAgent(settings, store, self.retrieval, self.tool)
+        self._jobs = None
+
+    def attach_jobs(self, jobs):
+        """The job queue used for follow-up work, such as event-driven supervisor reviews."""
+        self._jobs = jobs
 
     def dataset(self, identifier, owner):
         return Dataset.model_validate(
@@ -227,12 +235,26 @@ class Services:
             provider=account["feed"],
         )
         # Network I/O never runs while the store lock is held.
+        prev_state = deepcopy(account["state"])
+        prev_breaker = (prev_state.get("risk") or {}).get("breaker_state") or "normal"
+        prev_stale = bool(account.get("stale"))
+        prev_steps = int(prev_state.get("steps", 0))
+        # What the supervisor saw before this poll: the observable snapshot trigger detection compares.
+        try:
+            prev_observed = bot_agent.snapshot(account, old)
+        except Exception:
+            prev_observed = None
         try:
             incoming = market.fetch_market(request)
         except Exception:
             with self.store.edit("paper", identifier, owner) as saved:
                 saved.update(stale=True, polled_at=polled.isoformat())
                 self.cancel_buys_on_outage(saved, polled)
+            if not prev_stale:
+                try:
+                    self._stale_alert(owner, identifier, account, polled, outage=True)
+                except Exception:  # the outage itself must surface, not an alert error
+                    log.exception("Paper bot stale alert failed for %s", identifier)
             raise
         # Only complete sessions/bars. Historical adjustments must not rewrite execution history.
         bars = market.completed_bars(incoming.bars, old.interval, polled)
@@ -308,7 +330,130 @@ class Services:
                 )[-20:]
             if stale:
                 self.cancel_buys_on_outage(saved, polled)
+        updated = self.store.get("paper", identifier, owner)
+        self._after_poll(owner, identifier, updated, polled, dataset_id, prev_breaker, prev_stale, prev_steps, prev_observed)
         return self.store.get("paper", identifier, owner)
+
+    # --- Proactive forward-bot alerts and event-driven supervision ---------------------------
+
+    def _post_alert(self, owner, key, content, meta):
+        """One stable-key timeline entry; an alert failure never breaks or masks the poll."""
+        try:
+            with self.store.lock, self.store.sessions.begin() as session:
+                return timeline.append(session, owner, key, "watch", content, meta)
+        except Exception:
+            log.exception("Paper bot alert could not be posted")
+            return False
+
+    def _stale_alert(self, owner, identifier, account, polled, outage=False):
+        name = account.get("name") or identifier
+        gated = bool(risk_gate.policy_for(account))
+        reason = "the market data feed could not be reached" if outage else "no new completed bars have arrived"
+        text = f"Paper bot {name} has a stale feed: {reason}, so it is not acting on new bars."
+        if gated:
+            text += " Its risk gate cancelled any pending buys; pending sells stay in place."
+        text += " This is a virtual account."
+        self._post_alert(
+            owner,
+            timeline.stable_key(owner, "paper_stale", identifier, polled.date().isoformat()),
+            text,
+            {
+                "operation": "paper_stale",
+                "paper_id": identifier,
+                "outage": outage,
+                "buys_cancelled": gated,
+                "polled_at": polled.isoformat(),
+            },
+        )
+
+    def _breaker_alert(self, owner, identifier, updated, polled, prev_breaker, new_breaker):
+        state = updated.get("state") or {}
+        risk = state.get("risk") or {}
+        curve = [p for p in state.get("equity") or [] if isinstance(p, dict)]
+        equity = risk.get("equity", curve[-1].get("equity") if curve else None)
+        drawdown = risk.get("drawdown")
+        labels = {"normal": "Normal", "reduce": "Reduced", "halt": "Halted"}
+        name = updated.get("name") or identifier
+        text = (
+            f"Paper bot {name} circuit breaker: "
+            f"{labels.get(prev_breaker, prev_breaker)} -> {labels.get(new_breaker, new_breaker)}."
+        )
+        if isinstance(equity, (int, float)):
+            text += f" Equity {equity:,.2f}"
+            text += f", drawdown {drawdown * 100:.1f}%." if isinstance(drawdown, (int, float)) else "."
+        policy = risk_gate.policy_for(updated)
+        to_cash = False
+        if new_breaker == "halt":
+            to_cash = bool(policy) and risk_gate.as_policy(policy).flatten_on_halt
+            text += (
+                " New buys are blocked and the bot is moving to cash (exit orders fill on the next bar)."
+                if to_cash
+                else " New buys are blocked; existing holdings are kept."
+            )
+            text += " Re-arm it with Reset breaker once you have reviewed it."
+        else:
+            text += " New exposure is scaled down until the drawdown recovers."
+        text += " This is a virtual account."
+        stamp = state.get("last_timestamp") or polled.date().isoformat()
+        self._post_alert(
+            owner,
+            timeline.stable_key(owner, "paper_breaker", identifier, new_breaker, str(stamp)),
+            text,
+            {
+                "operation": "paper_breaker",
+                "paper_id": identifier,
+                "from": prev_breaker,
+                "to": new_breaker,
+                "equity": equity,
+                "drawdown": drawdown,
+                "moved_to_cash": to_cash,
+                "bar": stamp,
+            },
+        )
+
+    def _review_pending(self, owner, identifier):
+        """A review for this account is already queued or running (possibly on another worker)."""
+        return any(
+            job.get("operation") == "bot_review"
+            and (job.get("arguments") or {}).get("paper_id") == identifier
+            and job.get("status") in ("queued", "running")
+            for job in self.store.list("job", owner)
+        )
+
+    def _after_poll(self, owner, identifier, updated, polled, dataset_id, prev_breaker, prev_stale, prev_steps, prev_observed):
+        """Alerts and the event-driven review; neither may ever fail the poll that just committed."""
+        new_state = updated.get("state") or {}
+        try:
+            new_breaker = (new_state.get("risk") or {}).get("breaker_state") or "normal"
+            if new_breaker != prev_breaker and new_breaker in ("reduce", "halt"):
+                self._breaker_alert(owner, identifier, updated, polled, prev_breaker, new_breaker)
+            if updated.get("stale") and not prev_stale:
+                self._stale_alert(owner, identifier, updated, polled)
+        except Exception:
+            log.exception("Paper bot alerts failed for %s", identifier)
+        if int(new_state.get("steps", 0)) <= prev_steps or self._jobs is None:
+            return
+        try:
+            # Only accounts that opted in; a stored policy defaults to enabled like the schema.
+            if not updated.get("supervisor_policy") or not bot_agent._policy(updated).enabled:
+                return
+            fresh_dataset = self.dataset(dataset_id, owner)
+            triggers = bot_agent.detect_triggers(updated, fresh_dataset, prev_observed, polled)
+            if not triggers:
+                return
+            allowed, _reason = bot_agent.can_invoke(updated, bot_agent._policy(updated), polled)
+            if allowed and not review_busy(owner, identifier) and not self._review_pending(owner, identifier):
+                # Submitting only queues the review; paper_poll never waits for the model.
+                self._jobs.submit(
+                    "bot_review",
+                    {"paper_id": identifier, "trigger": triggers[0]},
+                    owner,
+                    identifier=timeline.stable_key(
+                        owner, "bot_review", identifier, str(new_state.get("steps", 0))
+                    ),
+                )
+        except Exception:
+            log.exception("Event-driven supervisor review was not queued for %s", identifier)
 
     def run(self, operation, arguments, owner, progress=lambda *_: None):
         if operation == "market":
