@@ -26,13 +26,33 @@ type Account = {
   name: string;
   status: string;
   risk_policy?: Record<string, number>;
-  config: { risk_policy?: Record<string, number> };
+  config: { capital: number; risk_policy?: Record<string, number> };
   state: {
     cash: number;
     steps: number;
-    fills: unknown[];
+    fills: { symbol: string; side: string }[];
+    equity: unknown[];
+    holdings: Record<string, number>;
     decisions?: unknown[];
     risk?: { equity?: number; breaker_state?: string };
+  };
+  supervisor_verdicts?: {
+    verdict: string;
+    degraded: boolean;
+    mode: string;
+  }[];
+};
+
+type Report = {
+  name: string;
+  result: {
+    dataset_id: string;
+    strategy_id: string;
+    baselines: Record<string, unknown>;
+    overfitting: {
+      trial_count_used: number;
+      deflated_sharpe: { dsr: number | null };
+    };
   };
 };
 
@@ -160,6 +180,142 @@ test("a replay paper bot runs under its risk gate from the Bot surface", async (
     await expect(trace).toContainText("No risk interventions recorded yet");
   }
 
+  // Twenty-five more bars draw a real curve, plotted from the recorded state.
+  const views = card.getByRole("tablist", { name: "Bot views" });
+  await expect(views.getByRole("tab")).toHaveText([
+    "Live & charts",
+    "Baselines",
+    "Supervisor",
+  ]);
+  await expect(
+    views.getByRole("tab", { name: "Live & charts" }),
+  ).toHaveAttribute("aria-selected", "true");
+  await card.getByRole("button", { name: "Step 25 bars", exact: true }).click();
+  await expect(metric(card, "Bars processed")).toHaveText("30", {
+    timeout: 30000,
+  });
+  const live = await account(page, name);
+  expect(live.state.steps).toBe(30);
+  await expect(metric(card, "Fills")).toHaveText(
+    String(live.state.fills.length),
+  );
+  const story = card.locator(".bot-story");
+  await expect(story).toContainText(
+    "vs " + usd(live.config.capital) + " starting capital.",
+  );
+  await expect(story).toContainText("Last trade: ");
+  // The curve is the recorded one: the starting point plus one point per bar.
+  const points = live.state.equity.length;
+  expect(points).toBeGreaterThanOrEqual(30);
+  const valueChart = new RegExp(
+    "^Equity across " + points + " recorded points",
+  );
+  await expect(card.getByRole("img", { name: valueChart })).toBeVisible();
+  await card.getByLabel("Show cash").check();
+  await expect(
+    card.getByRole("img", {
+      name: new RegExp("^Equity and cash across " + points + " recorded points"),
+    }),
+  ).toBeVisible();
+  await card.getByLabel("Show cash").uncheck();
+  await card.getByRole("radio", { name: "Drawdown (%)", exact: true }).click();
+  await expect(
+    card.getByRole("img", {
+      name: new RegExp(
+        "^Drawdown from the running peak across " +
+          points +
+          " recorded points.*reduce at -5%.*halt at -10%",
+      ),
+    }),
+  ).toBeVisible();
+  await expect(card.locator("svg text", { hasText: "Reduce -5%" })).toBeVisible();
+  await expect(card.locator("svg text", { hasText: "Halt -10%" })).toBeVisible();
+  await card
+    .getByRole("radio", { name: "Portfolio value ($)", exact: true })
+    .click();
+  await expect(card.getByRole("img", { name: valueChart })).toBeVisible();
+  await expect(
+    card.getByRole("img", { name: "Current allocation", exact: true }),
+  ).toBeVisible();
+  const allocation = card.getByRole("list", { name: "Allocation detail" });
+  await expect(allocation).toContainText("Cash");
+  for (const [symbol, shares] of Object.entries(live.state.holdings))
+    if (shares > 1e-9) await expect(allocation).toContainText(symbol);
+  await expect(
+    card.getByRole("heading", { name: "Recent trades", exact: true }),
+  ).toBeVisible();
+  const trades = card.locator(".bot-fills > li");
+  await expect(trades).toHaveCount(Math.min(6, live.state.fills.length));
+  const newest = live.state.fills.at(-1)!;
+  await expect(trades.first()).toContainText(newest.symbol);
+  await expect(trades.first().locator(".bot-side")).toHaveText(
+    newest.side === "sell" ? "Sell" : "Buy",
+  );
+
+  // Baselines: a costed evaluation against the real API, shown as recorded.
+  await views.getByRole("tab", { name: "Baselines" }).click();
+  await card
+    .getByRole("button", { name: "Evaluate vs baselines", exact: true })
+    .click();
+  const comparison = card.getByRole("img", { name: /^Net Sharpe after costs/ });
+  await expect(comparison).toBeVisible({ timeout: 90000 });
+  await expect(
+    comparison.locator("text", { hasText: "Your strategy" }),
+  ).toBeVisible();
+  const reports = (await (
+    await page.request.get("/api/reports")
+  ).json()) as Report[];
+  const evaluation = reports.find(
+    (r) =>
+      r.name === "bot_eval" &&
+      r.result.strategy_id === strategy.id &&
+      r.result.dataset_id === dataset_id,
+  );
+  expect(evaluation, "the evaluation was recorded as a report").toBeTruthy();
+  const score = (label: string) =>
+    card
+      .locator(".bot-score > div")
+      .filter({
+        has: page.locator("dt", { hasText: new RegExp("^" + label + "$") }),
+      })
+      .locator("dd");
+  const { overfitting, baselines } = evaluation!.result;
+  await expect(score("Trials counted")).toHaveText(
+    String(overfitting.trial_count_used),
+  );
+  const dsr = overfitting.deflated_sharpe.dsr;
+  await expect(score("Deflated Sharpe")).toHaveText(
+    dsr === null ? "Insufficient sample" : dsr.toFixed(2),
+  );
+  await expect(
+    card.getByRole("region", { name: "Baseline figures" }).locator("tbody tr"),
+  ).toHaveCount(1 + Object.keys(baselines).length);
+
+  // Supervisor: with the model offline, the deterministic fallback is logged.
+  await views.getByRole("tab", { name: "Supervisor" }).click();
+  await expect(card.locator(".bot-story").last()).toContainText(
+    "Shadow mode — observes and logs verdicts without touching orders.",
+  );
+  await card
+    .getByRole("button", { name: "Ask Qwen supervisor", exact: true })
+    .click();
+  const verdicts = card.locator(".bot-verdicts > li");
+  await expect(verdicts).toHaveCount(1, { timeout: 60000 });
+  const reviewed = await account(page, name);
+  expect(reviewed.supervisor_verdicts).toHaveLength(1);
+  const verdict = reviewed.supervisor_verdicts![0];
+  expect(verdict.degraded).toBe(true);
+  expect(verdict.mode).toBe("shadow");
+  await expect(verdicts.first().locator(".bot-verdict")).toHaveText(
+    { approve: "Approve", hold: "Hold", reduce: "Reduce" }[verdict.verdict]!,
+  );
+  await expect(verdicts.first()).toContainText("Offline fallback");
+  await expect(verdicts.first()).toContainText("Shadow");
+  // One review starts the cooldown, so the button waits instead of skipping.
+  await expect(
+    card.getByRole("button", { name: "Ask Qwen supervisor", exact: true }),
+  ).toBeDisabled();
+  await views.getByRole("tab", { name: "Live & charts" }).click();
   await card.getByRole("button", { name: "Pause", exact: true }).click();
   await expect(pills).toContainText("Paused");
   await expect(
@@ -174,6 +330,45 @@ test("a replay paper bot runs under its risk gate from the Bot surface", async (
   expect(errors).toEqual([]);
 });
 
+/** Rules, small text and horizontal overflow on the page as it is now. */
+async function softProblems(page: Page) {
+  return page.evaluate(() => {
+    const found: string[] = [];
+    const visible = (colour: string) => {
+      const m = colour.match(/rgba?\(([^)]+)\)/);
+      if (!m) return false;
+      const parts = m[1].split(/[ ,/]+/).map(Number);
+      return parts.length < 4 || parts[3] > 0.02;
+    };
+    for (const el of Array.from(document.querySelectorAll("body *"))) {
+      const box = el.getBoundingClientRect();
+      if (box.width === 0 || box.height === 0) continue;
+      if (el.closest(".sr-only, script, style, svg")) continue;
+      const style = getComputedStyle(el);
+      const own = Array.from(el.childNodes).some(
+        (n) => n.nodeType === 3 && (n.textContent ?? "").trim().length > 0,
+      );
+      if (own && parseFloat(style.fontSize) < 13)
+        found.push("small " + el.tagName + " " + style.fontSize);
+      if (box.width < 160 || el.closest("input, select, textarea, button, summary"))
+        continue;
+      if (el.tagName === "HR") found.push("hr");
+      for (const side of ["Top", "Bottom"] as const) {
+        const w = parseFloat(
+          style[("border" + side + "Width") as "borderTopWidth"],
+        );
+        const kind = style[("border" + side + "Style") as "borderTopStyle"];
+        const colour = style[("border" + side + "Color") as "borderTopColor"];
+        if (w > 0 && kind !== "none" && visible(colour))
+          found.push("rule " + el.tagName + "." + el.className + " " + side);
+      }
+    }
+    if (document.documentElement.scrollWidth > window.innerWidth)
+      found.push("horizontal overflow");
+    return found;
+  });
+}
+
 test("the Bot surface stays soft and readable, on a phone too", async ({
   page,
 }) => {
@@ -187,48 +382,19 @@ test("the Bot surface stays soft and readable, on a phone too", async ({
       await page.goto("/#bot");
       await expect(page.getByRole("heading", { level: 1 })).toHaveText("Bot");
       await page.waitForTimeout(400);
-      const problems = await page.evaluate(() => {
-        const found: string[] = [];
-        const visible = (colour: string) => {
-          const m = colour.match(/rgba?\(([^)]+)\)/);
-          if (!m) return false;
-          const parts = m[1].split(/[ ,/]+/).map(Number);
-          return parts.length < 4 || parts[3] > 0.02;
-        };
-        for (const el of Array.from(document.querySelectorAll("body *"))) {
-          const box = el.getBoundingClientRect();
-          if (box.width === 0 || box.height === 0) continue;
-          if (el.closest(".sr-only, script, style, svg")) continue;
-          const style = getComputedStyle(el);
-          const own = Array.from(el.childNodes).some(
-            (n) => n.nodeType === 3 && (n.textContent ?? "").trim().length > 0,
-          );
-          if (own && parseFloat(style.fontSize) < 13)
-            found.push("small " + el.tagName + " " + style.fontSize);
-          if (
-            box.width < 160 ||
-            el.closest("input, select, textarea, button, summary")
-          )
-            continue;
-          if (el.tagName === "HR") found.push("hr");
-          for (const side of ["Top", "Bottom"] as const) {
-            const w = parseFloat(
-              style[("border" + side + "Width") as "borderTopWidth"],
-            );
-            const kind = style[("border" + side + "Style") as "borderTopStyle"];
-            const colour =
-              style[("border" + side + "Color") as "borderTopColor"];
-            if (w > 0 && kind !== "none" && visible(colour))
-              found.push(
-                "rule " + el.tagName + "." + el.className + " " + side,
-              );
-          }
+      expect(await softProblems(page), `${theme} at ${width}px`).toEqual([]);
+      // Every view of a bot card holds to the same rules.
+      const card = page.locator("article.bot-card").first();
+      if (await card.count()) {
+        for (const view of ["Baselines", "Supervisor", "Live & charts"]) {
+          await card.getByRole("tab", { name: view, exact: true }).click();
+          await page.waitForTimeout(300);
+          expect(
+            await softProblems(page),
+            `${view} view, ${theme} at ${width}px`,
+          ).toEqual([]);
         }
-        if (document.documentElement.scrollWidth > window.innerWidth)
-          found.push("horizontal overflow");
-        return found;
-      });
-      expect(problems, `${theme} at ${width}px`).toEqual([]);
+      }
     }
   }
   // The phone's bottom bar holds all five entries without clipping a label.
