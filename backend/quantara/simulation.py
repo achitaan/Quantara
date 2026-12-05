@@ -53,7 +53,7 @@ def equity(state, bars):
     return state["cash"] + sum(q * bars[s].close for s, q in state["holdings"].items())
 
 
-def submit_targets(state, bars, weights, strategy, timestamp):
+def submit_targets(state, bars, weights, strategy, timestamp, *, market_sells=False):
     if (
         any(w < 0 or not math.isfinite(w) for w in weights.values())
         or sum(weights.values()) > 1 + 1e-8
@@ -72,7 +72,7 @@ def submit_targets(state, bars, weights, strategy, timestamp):
             continue
         side = "buy" if change > 0 else "sell"
         limit = None
-        if strategy.limit_offset_bps is not None:
+        if strategy.limit_offset_bps is not None and not (market_sells and side == "sell"):
             limit = bars[symbol].close * (
                 1 + (1 if side == "sell" else -1) * strategy.limit_offset_bps / 10000
             )
@@ -384,11 +384,19 @@ def advance(
     raw = targets(
         history.loc[:timestamp, strategy.symbols], strategy, state, news, policy
     )
-    weights, _ = risk_gate.post_bar_gate(
+    weights, decisions = risk_gate.post_bar_gate(
         state, bars, timestamp, raw, risk, mode=mode, stale=stale
     )
     if weights is not None:
-        submit_targets(state, bars, weights, strategy, timestamp)
+        # Halt flattens and breaker de-risking exits execute at market, never passive above-market limits.
+        breaker_now = (state.get("risk") or {}).get("breaker_state")
+        market_sells = breaker_now == "halt" or any(
+            d.get("action") == "transition" and d.get("to") == "reduce"
+            for d in decisions
+        )
+        submit_targets(
+            state, bars, weights, strategy, timestamp, market_sells=market_sells
+        )
     return state
 
 

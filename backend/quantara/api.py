@@ -35,6 +35,7 @@ from .jobs import Jobs
 from .schemas import (
     ArxivPapersRequest,
     Backtest,
+    BotEvalRequest,
     Cashflow,
     Chat,
     CointegrationRequest,
@@ -73,7 +74,7 @@ from .schemas import (
     CashTransaction,
     PlaidExchange,
 )
-from .service import Services, payload
+from .service import Services, payload, review_busy
 from .serialization import clean
 
 SIGNED_OUT = "signed-out"
@@ -452,6 +453,7 @@ def create_app(settings=None, store=None):
         ("quant/regime", "regime", RegimeRequest),
         ("quant/monte-carlo", "monte_carlo", MonteCarloRequest),
         ("quant/hrp", "hrp", HrpRequest),
+        ("bot/evaluate", "bot_eval", BotEvalRequest),
         ("sources/sec", "sec_filings", SecFilingsRequest),
         ("sources/fred", "fred_series", FredSeriesRequest),
         ("sources/arxiv", "arxiv_papers", ArxivPapersRequest),
@@ -538,7 +540,7 @@ def create_app(settings=None, store=None):
                 d.actions,
                 store.list("news", user),
                 services.policy(s, user),
-                risk=body.risk_policy,
+                risk=risk_gate.policy_for(body),
                 mode="forward",
             )
         record = {
@@ -554,6 +556,8 @@ def create_app(settings=None, store=None):
         }
         if body.risk_policy:  # plain paper accounts keep their original record shape
             record["risk_policy"] = body.risk_policy.model_dump(mode="json")
+        if body.supervisor_policy:  # likewise only when the owner opted in
+            record["supervisor_policy"] = body.supervisor_policy.model_dump(mode="json")
         return store.create("paper", user, record)
 
     @app.post("/api/v1/paper-accounts/{identifier}/control")
@@ -617,6 +621,14 @@ def create_app(settings=None, store=None):
     def poll(identifier: str, user=Depends(owner)):
         store.get("paper", identifier, user)
         return jobs.submit("paper_poll", {"paper_id": identifier}, user)
+
+    @app.post("/api/v1/paper-accounts/{identifier}/review", response_model=JobView)
+    def review(identifier: str, user=Depends(owner)):
+        """Queue one Qwen supervisor review (shadow unless the account opted into enforce)."""
+        store.get("paper", identifier, user)
+        if review_busy(user, identifier):
+            raise HTTPException(409, "A supervisor review is already running; try again shortly")
+        return jobs.submit("bot_review", {"paper_id": identifier, "trigger": "manual"}, user)
 
     @app.get("/api/v1/reports")
     def reports(user=Depends(owner)):

@@ -15,6 +15,15 @@ const icons: Record<Surface, ReactNode> = {
       <path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6 18 18M6 18l1.4-1.4M16.6 7.4 18 6" />
     </>
   ),
+  bot: (
+    <>
+      <rect x="4.5" y="8" width="15" height="11.5" rx="3.5" />
+      <path d="M12 8V5.4M10 16.3h4M2.5 12.5v3M21.5 12.5v3" />
+      <circle cx="12" cy="4.2" r="1.2" />
+      <circle cx="9.4" cy="12.6" r="1.1" />
+      <circle cx="14.6" cy="12.6" r="1.1" />
+    </>
+  ),
   portfolio: (
     <>
       <path d="M12 3.5a8.5 8.5 0 1 0 8.5 8.5H12Z" />

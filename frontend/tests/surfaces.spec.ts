@@ -17,6 +17,7 @@ test("each surface has its own address and reads back from it", () => {
   }
   expect(surfaces.map((s) => s.id)).toEqual([
     "today",
+    "bot",
     "portfolio",
     "tools",
     "settings",

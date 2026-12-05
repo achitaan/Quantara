@@ -254,7 +254,7 @@ def paper_account(store, owner, body):
             dataset.actions,
             store.list("news", owner),
             None,
-            risk=body.risk_policy,
+            risk=body.risk_policy or config.risk_policy,
             mode="forward",
         )
     record = {
@@ -270,6 +270,8 @@ def paper_account(store, owner, body):
     }
     if body.risk_policy:  # plain paper accounts keep their original record shape
         record["risk_policy"] = body.risk_policy.model_dump(mode="json")
+    if body.supervisor_policy:
+        record["supervisor_policy"] = body.supervisor_policy.model_dump(mode="json")
     return record
 
 

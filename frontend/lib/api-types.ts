@@ -934,6 +934,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/bot/evaluate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Endpoint */
+        post: operations["endpoint_api_v1_bot_evaluate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sources/sec": {
         parameters: {
             query?: never;
@@ -1136,6 +1153,26 @@ export interface paths {
         put?: never;
         /** Poll */
         post: operations["poll_api_v1_paper_accounts__identifier__poll_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/paper-accounts/{identifier}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Review
+         * @description Queue one Qwen supervisor review (shadow unless the account opted into enforce).
+         */
+        post: operations["review_api_v1_paper_accounts__identifier__review_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1714,6 +1751,75 @@ export interface components {
         Body_transaction_csv_api_v1_portfolios__identifier__csv_post: {
             /** File */
             file: string;
+        };
+        /**
+         * BotEvalRequest
+         * @description Read-only costed baseline and walk-forward evaluation of one saved strategy.
+         */
+        BotEvalRequest: {
+            /** Dataset Id */
+            dataset_id: string;
+            /** Strategy Id */
+            strategy_id: string;
+            /**
+             * Capital
+             * @default 100000
+             */
+            capital: number;
+            /**
+             * Commission
+             * @default 0
+             */
+            commission: number;
+            /**
+             * Slippage Bps
+             * @default 5
+             */
+            slippage_bps: number;
+            /**
+             * Spread Bps
+             * @default 0
+             */
+            spread_bps: number;
+            /**
+             * Participation
+             * @default 0.01
+             */
+            participation: number;
+            /**
+             * Benchmark
+             * @default SPY
+             */
+            benchmark: string;
+            /** Start */
+            start?: string | null;
+            /** End */
+            end?: string | null;
+            risk_policy?: components["schemas"]["RiskPolicy"] | null;
+            /**
+             * Include Baselines
+             * @default true
+             */
+            include_baselines: boolean;
+            /** Parameter Grid */
+            parameter_grid?: {
+                [key: string]: unknown;
+            }[] | null;
+            /**
+             * Purge Bars
+             * @default 5
+             */
+            purge_bars: number;
+            /**
+             * Embargo Bars
+             * @default 5
+             */
+            embargo_bars: number;
+            /**
+             * Seed
+             * @default 42
+             */
+            seed: number;
         };
         /** BuiltInSource */
         BuiltInSource: {
@@ -2644,6 +2750,7 @@ export interface components {
              */
             feed: "alpaca" | "yahoo";
             risk_policy?: components["schemas"]["RiskPolicy"] | null;
+            supervisor_policy?: components["schemas"]["SupervisorPolicy"] | null;
         };
         /** PaperStep */
         PaperStep: {
@@ -3246,6 +3353,54 @@ export interface components {
             seed: number;
             /** Id */
             id: string;
+        };
+        /**
+         * SupervisorPolicy
+         * @description Opt-in Qwen supervisor settings; shadow mode logs verdicts and never touches orders.
+         */
+        SupervisorPolicy: {
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Mode
+             * @default shadow
+             * @enum {string}
+             */
+            mode: "shadow" | "enforce";
+            /**
+             * Timeout Seconds
+             * @default 10
+             */
+            timeout_seconds: number;
+            /**
+             * Fallback
+             * @default pass
+             * @enum {string}
+             */
+            fallback: "pass" | "hold";
+            /**
+             * Cooldown Minutes
+             * @default 60
+             */
+            cooldown_minutes: number;
+            /**
+             * Daily Budget
+             * @default 12
+             */
+            daily_budget: number;
+            /**
+             * Verdict Ttl Minutes
+             * @default 1440
+             */
+            verdict_ttl_minutes: number;
+            /**
+             * Disagreement Threshold
+             * @default 0.25
+             */
+            disagreement_threshold: number;
         };
         /** TaxRequest */
         TaxRequest: {
@@ -5474,6 +5629,39 @@ export interface operations {
             };
         };
     };
+    endpoint_api_v1_bot_evaluate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BotEvalRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     endpoint_api_v1_sources_sec_post: {
         parameters: {
             query?: never;
@@ -5843,6 +6031,37 @@ export interface operations {
         };
     };
     poll_api_v1_paper_accounts__identifier__poll_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                identifier: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    review_api_v1_paper_accounts__identifier__review_post: {
         parameters: {
             query?: never;
             header?: never;

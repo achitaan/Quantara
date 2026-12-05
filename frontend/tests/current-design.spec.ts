@@ -115,9 +115,9 @@ test("Current uses the active portfolio currency and fractional holdings", async
       (el) => getComputedStyle(el, "::before").backgroundImage,
     ),
   ).toBe("none");
-  // One navigation landmark with four entries replaces the two rows of tabs.
+  // One navigation landmark with five entries replaces the two rows of tabs.
   const nav = page.getByRole("navigation", { name: "Workspace", exact: true });
-  await expect(nav.getByRole("link")).toHaveCount(4);
+  await expect(nav.getByRole("link")).toHaveCount(5);
   await expect(nav.getByRole("link", { name: "Portfolio" })).toHaveAttribute(
     "aria-current",
     "page",

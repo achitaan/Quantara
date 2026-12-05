@@ -144,6 +144,15 @@ def tick(store, jobs, at=None) -> int:
                     continue
                 bucket = _as_of(account, interval, at)
                 job_id = stable_key(owner, "paper_poll", account["id"], bucket)
+                try:
+                    existing = store.get("job", job_id, owner)
+                except KeyError:
+                    existing = None
+                if existing and existing.get("status") == "failed":
+                    retry_bucket = poll_bucket(_pace(interval), at)
+                    if retry_bucket != bucket:
+                        bucket = retry_bucket
+                        job_id = stable_key(owner, "paper_poll", account["id"], bucket)
                 jobs.submit(
                     "paper_poll",
                     {"paper_id": account["id"], "as_of": bucket},

@@ -1,7 +1,8 @@
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+import threading
 
-from . import analytics, data_sources, forecast, market, news, paper_bots, quant_stats, risk_gate, rl, simulation, tax
+from . import analytics, bot_agent, bot_eval, data_sources, forecast, market, news, paper_bots, quant_stats, risk_gate, rl, simulation, tax
 from .llm import TOOL_TO_OPERATION, LocalAgent, compact_result, model_preview
 from .jobs import current_job, resource_id
 from .retrieval import Retrieval
@@ -10,6 +11,7 @@ from .db import now
 from .schemas import (
     ArxivPapersRequest,
     Backtest,
+    BotEvalRequest,
     Cashflow,
     Chat,
     CointegrationRequest,
@@ -41,7 +43,15 @@ def payload(record):
 QUANT_OPERATIONS = ("covariance", "distribution", "cointegration", "regime", "monte_carlo", "hrp")
 # Public-data connectors: results carry `sources` (title, url, snippet, provider) for citation.
 SOURCE_OPERATIONS = ("sec_filings", "fred_series", "arxiv_papers", "fundamentals")
+REVIEW_TRIGGERS = ("manual", "signal_flip", "disagreement", "regime_change", "breaker_transition", "scheduled_review")
+# At most one supervisor review is in flight in this process, and never two for one account.
+_REVIEWS_LOCK = threading.Lock()
+_ACTIVE_REVIEWS = set()
 
+
+def review_busy(owner, paper_id):
+    with _REVIEWS_LOCK:
+        return (owner, paper_id) in _ACTIVE_REVIEWS or bool(_ACTIVE_REVIEWS)
 
 class Services:
     def __init__(self, store, settings):
@@ -130,7 +140,7 @@ class Services:
 
     def execute(self, operation, arguments, owner, progress=lambda *_: None):
         """Identical persisted, JSON-safe results for local jobs and Celery."""
-        is_report = operation in ("risk", "optimize", "cashflow", "tax", "news_impact", *QUANT_OPERATIONS)
+        is_report = operation in ("risk", "optimize", "cashflow", "tax", "news_impact", "bot_eval", *QUANT_OPERATIONS)
         identifier = resource_id("report", {"operation": operation, **arguments})
         if is_report and identifier:
             try:
@@ -163,12 +173,34 @@ class Services:
     @staticmethod
     def cancel_buys_on_outage(saved, at):
         """Stale data: drop pending buys (never sells), only for accounts with a risk policy."""
-        if saved.get("risk_policy"):
+        if risk_gate.policy_for(saved):
             # Replace the nested state so the in-place change is always persisted.
             saved["state"] = deepcopy(saved["state"])
             risk_gate.cancel_pending_buys(
                 saved["state"], at, "Feed outage: stale market data"
             )
+
+    def bot_review(self, arguments, owner):
+        """One supervisor review; a busy slot skips instead of queueing behind another review."""
+        identifier = arguments["paper_id"]
+        trigger = arguments.get("trigger", "manual")
+        if trigger not in REVIEW_TRIGGERS:
+            raise ValueError("Unknown review trigger")
+        at = self.poll_time(arguments)
+        self.store.get("paper", identifier, owner)  # owner-scoped: 404/KeyError for others
+        key = (owner, identifier)
+        with _REVIEWS_LOCK:
+            if _ACTIVE_REVIEWS:
+                reason = "account_busy" if key in _ACTIVE_REVIEWS else "review_in_flight"
+                return {"skipped": True, "reason": reason, "paper_id": identifier}
+            _ACTIVE_REVIEWS.add(key)
+        try:
+            return bot_agent.run_review(
+                self.store, owner, identifier, self.settings, at=at, trigger=trigger
+            )
+        finally:
+            with _REVIEWS_LOCK:
+                _ACTIVE_REVIEWS.discard(key)
 
     def paper_poll(self, arguments, owner, progress):
         identifier = arguments["paper_id"]
@@ -239,14 +271,20 @@ class Services:
         account = self.store.get("paper", identifier, owner)
         last_text = account["state"]["last_timestamp"]
         last = datetime.fromisoformat(last_text) if last_text else None
-        unprocessed = [
-            b
-            for b in market.completed_bars(current, old.interval, polled)
-            if last is None or b.timestamp > last
-        ]
+        completed = market.completed_bars(current, old.interval, polled)
+        unprocessed = [b for b in completed if last is None or b.timestamp > last]
+        latest_bar = max((b.timestamp for b in completed), default=last)
+        # Compute staleness against the freshly merged dataset BEFORE stepping, so the
+        # first fresh bar after an outage is not processed under the previous poll's stale flag.
+        fresh_stale = market.feed_stale(
+            old.interval, latest_bar.isoformat() if latest_bar else None, polled
+        )
         if unprocessed:
             self.run(
-                "paper_step", {"paper_id": identifier, "bars": 1000}, owner, progress
+                "paper_step",
+                {"paper_id": identifier, "bars": 1000, "stale": fresh_stale},
+                owner,
+                progress,
             )
         with self.store.edit("paper", identifier, owner) as saved:
             feed_last = saved.get("last_feed_timestamp") or saved["state"]["last_timestamp"]
@@ -356,6 +394,18 @@ class Services:
             )
         if operation in QUANT_OPERATIONS:
             return self.quant(operation, arguments, owner)
+        if operation == "bot_eval":
+            req = BotEvalRequest.model_validate(arguments)
+            strategy = self.strategy(req.strategy_id, owner)
+            return bot_eval.evaluate(
+                self.dataset(req.dataset_id, owner),
+                strategy,
+                req,
+                news=self.store.list("news", owner),
+                policy=self.policy(strategy, owner),
+                prior_trials=len(self.store.list("backtest", owner)),
+                progress=progress,
+            )
         if operation == "sec_filings":
             req = SecFilingsRequest.model_validate(arguments)
             return data_sources.sec_filings(req.symbol, req.forms, req.limit)
@@ -378,6 +428,11 @@ class Services:
                 dataset = self.dataset(account["config"]["dataset_id"], owner)
                 strategy = self.strategy(account["config"]["strategy_id"], owner)
                 mode = account.get("mode", "replay")
+                stale = (
+                    bool(arguments["stale"])
+                    if "stale" in arguments and arguments["stale"] is not None
+                    else bool(account.get("stale"))
+                )
                 value = simulation.replay_step(
                     account,
                     dataset,
@@ -385,8 +440,8 @@ class Services:
                     min(1000, arguments.get("bars", 1)),
                     self.store.list("news", owner),
                     self.policy(strategy, owner),
-                    risk=account.get("risk_policy"),
-                    stale=bool(account.get("stale")),
+                    risk=risk_gate.policy_for(account),
+                    stale=stale,
                     mode=mode,
                 )
                 account.update(value)
@@ -398,6 +453,8 @@ class Services:
             return self.store.get("paper", identifier, owner)
         if operation == "paper_poll":
             return self.paper_poll(arguments, owner, progress)
+        if operation == "bot_review":
+            return self.bot_review(arguments, owner)
         if operation == "cashflow":
             return forecast.forecast(Cashflow.model_validate(arguments), progress)
         if operation == "tax":

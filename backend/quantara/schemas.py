@@ -269,12 +269,57 @@ class Backtest(Schema):
         return self
 
 
+class BotEvalRequest(Schema):
+    """Read-only costed baseline and walk-forward evaluation of one saved strategy."""
+
+    dataset_id: str
+    strategy_id: str
+    capital: Positive = 100000
+    commission: Nonnegative = 0
+    slippage_bps: Nonnegative = Field(default=5, le=1000)
+    spread_bps: Nonnegative = Field(default=0, le=1000)
+    participation: Positive = Field(default=0.01, le=1)
+    benchmark: Symbol = "SPY"
+    start: datetime | None = None
+    end: datetime | None = None
+    risk_policy: RiskPolicy | None = None
+    include_baselines: bool = True
+    # Strategy parameter overrides, e.g. [{"rebalance_every": 10}, {"rebalance_every": 20}].
+    parameter_grid: list[dict] | None = Field(default=None, max_length=16)
+    purge_bars: int = Field(default=5, ge=0, le=60)
+    embargo_bars: int = Field(default=5, ge=0, le=60)
+    seed: int = Field(default=42, ge=0, le=2147483647)
+
+    @model_validator(mode="after")
+    def window(self):
+        if self.start and self.end and self.start >= self.end:
+            raise ValueError("start must precede end")
+        for value in (self.start, self.end):
+            if value and value.tzinfo is None:
+                raise ValueError("Date boundaries need timezones")
+        return self
+
+
+class SupervisorPolicy(Schema):
+    """Opt-in Qwen supervisor settings; shadow mode logs verdicts and never touches orders."""
+
+    enabled: bool = True
+    mode: Literal["shadow", "enforce"] = "shadow"
+    timeout_seconds: Positive = Field(default=10.0, le=60.0)
+    fallback: Literal["pass", "hold"] = "pass"
+    cooldown_minutes: int = Field(default=60, ge=0, le=1440)
+    daily_budget: int = Field(default=12, ge=1, le=200)
+    verdict_ttl_minutes: int = Field(default=1440, ge=5, le=10080)
+    disagreement_threshold: Positive = Field(default=0.25, le=2.0)
+
+
 class PaperCreate(Schema):
     name: str = Field(min_length=1, max_length=120)
     config: Backtest
     mode: Literal["replay", "forward"] = "replay"
     feed: Literal["alpaca", "yahoo"] = "alpaca"
     risk_policy: RiskPolicy | None = None
+    supervisor_policy: SupervisorPolicy | None = None
 
 
 class PaperControl(Schema):

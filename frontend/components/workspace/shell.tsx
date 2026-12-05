@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import type { Surface } from "@/lib/surfaces";
 import { ArrivalNotice } from "./arrival-notice";
 import { AskBar } from "./ask-bar";
+import { BotSurface } from "./bot-surface";
 import { MarmotAvatar } from "@/components/marmot-avatar";
 import { MascotProvider } from "./mascot-context";
 import { PortfolioSurface } from "./portfolio-surface";
@@ -17,6 +18,7 @@ import { useWorkspace } from "./workspace-provider";
 /** One component per surface in `lib/surfaces.ts`. */
 const views: Record<Surface, () => ReactNode> = {
   today: () => <Today />,
+  bot: () => <BotSurface />,
   portfolio: () => <PortfolioSurface />,
   tools: () => <ToolsHome />,
   settings: () => <SettingsSurface />,

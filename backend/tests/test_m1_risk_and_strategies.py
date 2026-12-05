@@ -692,3 +692,40 @@ def test_one_year_ten_symbol_gated_replay_is_fast():
     assert result["replay_complete"] and result["state"]["steps"] == 252
     assert result["state"]["fills"]
     assert elapsed < 1.5, f"replay took {elapsed:.2f}s"
+
+
+def test_halt_flatten_uses_market_sells_even_when_strategy_sets_limit_offset():
+    # Steadily falling series after entry: a passive above-market limit sell would never fill,
+    # so mandatory halt exits must submit market sells (limit=None) and flatten on the next bar.
+    closes = [100.0, 100.0, 100.0, 96.0, 91.0, 88.0, 85.0, 82.0]
+    d = build({"AAA": closes, "SPY": closes})
+    s = Strategy(name="bh-lim", type="buy_hold", symbols=["AAA"], limit_offset_bps=50.0)
+    policy = RiskPolicy(d_reduce=0.03, d_halt=0.08, daily_loss_limit=0.07, flatten_on_halt=True)
+    result = simulation.run(d, s, Backtest(dataset_id="d", strategy_id="s", risk_policy=policy))
+    assert result["halted_in_backtest"] is True
+    # Entry filled, then halt flatten filled immediately at market (no remaining position).
+    sells = [o for o in result["state"]["orders"] if o["side"] == "sell"]
+    assert sells and all(o["limit"] is None for o in sells)
+    assert result["state"]["holdings"].get("AAA", 0.0) == pytest.approx(0.0, abs=1e-6)
+
+
+def test_turnover_limit_never_throttles_mandatory_cap_trim_sells():
+    # Holding drifted to 0.70 while max_weight is 0.50; turnover_limit=0.05 must NOT block the
+    # mandatory -0.20 sell back down to 0.50, while throttling discretionary moves beyond the cap.
+    d = build({"AAA": [100.0, 100.0, 100.0], "BBB": [100.0, 100.0, 100.0], "SPY": [100.0, 100.0, 100.0]})
+    grouped = simulation.groups(d)
+    ts, bars = grouped[1]
+    state = simulation.initial_state(100000.0)
+    state["cash"] = 30000.0
+    state["holdings"] = {"AAA": 700.0, "BBB": 0.0}  # 70% AAA, 30% cash
+    state["equity"] = [{"timestamp": grouped[0][0].isoformat(), "equity": 100000.0}]
+    policy = RiskPolicy(max_weight=0.50, gross_cap=1.0, turnover_limit=0.05)
+    gated, _ = risk_gate.post_bar_gate(
+        state, bars, ts, {"AAA": 0.30, "BBB": 0.50}, policy, mode="replay"
+    )
+    assert gated is not None
+    # Mandatory trim down to 0.50 completed in full (never stuck above max_weight).
+    assert gated["AAA"] <= 0.50 + 1e-9
+    # Discretionary move beyond the mandatory trim is capped to remaining turnover budget (0).
+    assert gated["AAA"] == pytest.approx(0.50, abs=1e-6)
+    assert gated["BBB"] == pytest.approx(0.0, abs=1e-6)

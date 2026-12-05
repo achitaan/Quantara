@@ -455,3 +455,54 @@ def test_paper_bots_risk_gate_and_simulation_import_without_plaid_or_brokers():
         [sys.executable, "-c", code], capture_output=True, text=True, env=env, timeout=120
     )
     assert done.returncode == 0, done.stderr
+
+
+def test_first_fresh_poll_after_outage_steps_without_stale_lag(client, monkeypatch):
+    identifier, _dataset, fixture = make_account(client, risk=True)
+    store = store_of(client)
+    # Mark account stale from a prior outage, then supply fresh Jan 5 bars.
+    with store.edit("paper", identifier, OWNER) as saved:
+        saved["stale"] = True
+    incoming = fixture.model_copy(update={"bars": fixture.bars[:12]})
+    provider(monkeypatch, lambda: incoming)
+    after = poll(client, identifier, at="2024-01-05T22:00:00+00:00")
+    assert after["stale"] is False
+    # No spurious stale_block should be recorded when the merged bars are fresh.
+    assert not any(
+        d.get("action") == "stale_block" for d in after["state"].get("decisions", [])
+    )
+
+
+def test_failed_daily_poll_job_advances_to_retry_bucket_on_next_tick(client):
+    identifier, _dataset, _fixture = make_account(client, risk=False)
+    store = store_of(client)
+    at = utc(2024, 1, 5, 22, 10)
+    canonical = paper_bots.poll_bucket("1d", at)
+    canonical_id = paper_bots.stable_key(OWNER, "paper_poll", identifier, canonical)
+    # Simulate a failed canonical-day job where polled_at was never stamped.
+    store.create_once(
+        "job",
+        OWNER,
+        {
+            "operation": "paper_poll",
+            "arguments": {"paper_id": identifier, "as_of": canonical},
+            "status": "failed",
+            "progress": 0,
+            "message": "Simulated crash",
+            "result": None,
+            "error": "crash",
+        },
+        canonical_id,
+    )
+    submitted = []
+
+    class FakeJobs:
+        def submit(self, operation, arguments, owner, identifier=None):
+            submitted.append((operation, arguments, owner, identifier))
+            return {"id": identifier, "status": "queued"}
+
+    count = paper_bots.tick(store, FakeJobs(), at=at)
+    assert count == 1 and len(submitted) == 1
+    _op, args, _owner, job_id = submitted[0]
+    assert job_id != canonical_id
+    assert args["as_of"] == paper_bots.poll_bucket("5m", at)

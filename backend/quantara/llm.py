@@ -570,7 +570,21 @@ class LocalAgent:
             value = response.json()
             if value.get("done_reason") == "length":
                 raise ValueError("The model exhausted its explanation token limit")
-            return value["message"]
+            message = value["message"]
+            if isinstance(message, dict):
+                # Same telemetry shape as stream_request, so warm vs cold prompt-cache hits are visible.
+                message["_timing"] = {
+                    "load_seconds": (value.get("load_duration") or 0) / 1e9,
+                    "prompt_seconds": (value.get("prompt_eval_duration") or 0) / 1e9,
+                    "generation_seconds": (value.get("eval_duration") or 0) / 1e9,
+                    "prompt_tokens": value.get("prompt_eval_count") or 0,
+                    "output_tokens": value.get("eval_count") or 0,
+                    "prompt_eval_duration": value.get("prompt_eval_duration") or 0,
+                    "eval_duration": value.get("eval_duration") or 0,
+                    "prompt_eval_count": value.get("prompt_eval_count") or 0,
+                    "eval_count": value.get("eval_count") or 0,
+                }
+            return message
         if self.settings.llm_provider == "hosted":
             url, key = os.getenv("HOSTED_LLM_URL", ""), os.getenv("HOSTED_LLM_KEY", "")
             if not url.startswith("https://") or not key:

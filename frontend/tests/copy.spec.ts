@@ -39,6 +39,7 @@ const sample = () => [
 
 const surfaces = [
   ["today", "/#today"],
+  ["bot", "/#bot"],
   ["tools", "/#tools"],
   ["settings", "/#settings"],
   ["portfolio", "/#portfolio"],
@@ -82,6 +83,8 @@ test("headings are short and plain", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tools");
   await page.goto("/#settings");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings");
+  await page.goto("/#bot");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Bot");
   await page.goto("/#today");
   const headline = await page.getByRole("heading", { level: 1 }).textContent();
   expect(headline!.length).toBeLessThanOrEqual(32);

@@ -114,7 +114,7 @@ class Jobs:
                     meta = {k: v for k, v in result.items() if k not in ("role", "content")}
                     meta.update(job_id=identifier, reply_to="ask:" + job["arguments"]["turn_id"])
                     append(session, owner, "reply:" + identifier, "assistant", result["content"], meta)
-                elif op not in ("chat", "paper_poll"):
+                elif op not in ("chat", "paper_poll", "bot_review"):
                     append(session, owner, "result:" + identifier, "action", op.replace("_", " ").capitalize() + " completed.",
                            {"job_id": identifier, "operation": op, "artifact_id": result.get("id") or result.get("report_id")})
                 saved.update(

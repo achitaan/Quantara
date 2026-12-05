@@ -2316,6 +2316,44 @@
         }
       }
     },
+    "/api/v1/bot/evaluate": {
+      "post": {
+        "summary": "Endpoint",
+        "operationId": "endpoint_api_v1_bot_evaluate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BotEvalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/sources/sec": {
       "post": {
         "summary": "Endpoint",
@@ -2748,6 +2786,46 @@
       "post": {
         "summary": "Poll",
         "operationId": "poll_api_v1_paper_accounts__identifier__poll_post",
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Identifier"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/paper-accounts/{identifier}/review": {
+      "post": {
+        "summary": "Review",
+        "description": "Queue one Qwen supervisor review (shadow unless the account opted into enforce).",
+        "operationId": "review_api_v1_paper_accounts__identifier__review_post",
         "parameters": [
           {
             "name": "identifier",
@@ -3863,6 +3941,141 @@
           "file"
         ],
         "title": "Body_transaction_csv_api_v1_portfolios__identifier__csv_post"
+      },
+      "BotEvalRequest": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id"
+          },
+          "strategy_id": {
+            "type": "string",
+            "title": "Strategy Id"
+          },
+          "capital": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Capital",
+            "default": 100000
+          },
+          "commission": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Commission",
+            "default": 0
+          },
+          "slippage_bps": {
+            "type": "number",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "Slippage Bps",
+            "default": 5
+          },
+          "spread_bps": {
+            "type": "number",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "Spread Bps",
+            "default": 0
+          },
+          "participation": {
+            "type": "number",
+            "maximum": 1.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Participation",
+            "default": 0.01
+          },
+          "benchmark": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9.\\-]{0,14}$",
+            "title": "Benchmark",
+            "default": "SPY"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start"
+          },
+          "end": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End"
+          },
+          "risk_policy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RiskPolicy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "include_baselines": {
+            "type": "boolean",
+            "title": "Include Baselines",
+            "default": true
+          },
+          "parameter_grid": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array",
+                "maxItems": 16
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parameter Grid"
+          },
+          "purge_bars": {
+            "type": "integer",
+            "maximum": 60.0,
+            "minimum": 0.0,
+            "title": "Purge Bars",
+            "default": 5
+          },
+          "embargo_bars": {
+            "type": "integer",
+            "maximum": 60.0,
+            "minimum": 0.0,
+            "title": "Embargo Bars",
+            "default": 5
+          },
+          "seed": {
+            "type": "integer",
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Seed",
+            "default": 42
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "dataset_id",
+          "strategy_id"
+        ],
+        "title": "BotEvalRequest",
+        "description": "Read-only costed baseline and walk-forward evaluation of one saved strategy."
       },
       "BuiltInSource": {
         "properties": {
@@ -6178,6 +6391,16 @@
                 "type": "null"
               }
             ]
+          },
+          "supervisor_policy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SupervisorPolicy"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -7633,6 +7856,72 @@
           "id"
         ],
         "title": "StrategyView"
+      },
+      "SupervisorPolicy": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": true
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "shadow",
+              "enforce"
+            ],
+            "title": "Mode",
+            "default": "shadow"
+          },
+          "timeout_seconds": {
+            "type": "number",
+            "maximum": 60.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Timeout Seconds",
+            "default": 10.0
+          },
+          "fallback": {
+            "type": "string",
+            "enum": [
+              "pass",
+              "hold"
+            ],
+            "title": "Fallback",
+            "default": "pass"
+          },
+          "cooldown_minutes": {
+            "type": "integer",
+            "maximum": 1440.0,
+            "minimum": 0.0,
+            "title": "Cooldown Minutes",
+            "default": 60
+          },
+          "daily_budget": {
+            "type": "integer",
+            "maximum": 200.0,
+            "minimum": 1.0,
+            "title": "Daily Budget",
+            "default": 12
+          },
+          "verdict_ttl_minutes": {
+            "type": "integer",
+            "maximum": 10080.0,
+            "minimum": 5.0,
+            "title": "Verdict Ttl Minutes",
+            "default": 1440
+          },
+          "disagreement_threshold": {
+            "type": "number",
+            "maximum": 2.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Disagreement Threshold",
+            "default": 0.25
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "SupervisorPolicy",
+        "description": "Opt-in Qwen supervisor settings; shadow mode logs verdicts and never touches orders."
       },
       "TaxRequest": {
         "properties": {

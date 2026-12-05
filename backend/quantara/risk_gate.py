@@ -29,6 +29,17 @@ _RANK = {"normal": 0, "reduce": 1, "halt": 2}
 _TOL = 1e-6
 
 
+def policy_for(account_or_body):
+    """Resolve the risk policy from either the top level or the nested config."""
+    if isinstance(account_or_body, dict):
+        return account_or_body.get("risk_policy") or (
+            account_or_body.get("config") or {}
+        ).get("risk_policy")
+    return getattr(account_or_body, "risk_policy", None) or getattr(
+        getattr(account_or_body, "config", None), "risk_policy", None
+    )
+
+
 def as_policy(policy):
     return policy if isinstance(policy, RiskPolicy) else RiskPolicy.model_validate(policy)
 
@@ -269,14 +280,39 @@ def _gate(state, bars, base, policy, new, prev, eq, transitioned, raw_targets):
         notes.append(f"rebalance_band {band:g}")
     de_risking = transitioned and _RANK[new] > _RANK[prev]
     if policy.turnover_limit is not None and not de_risking:
-        l1 = sum(abs(weights[s] - current[s]) for s in universe)
-        if l1 > policy.turnover_limit + 1e-12:
-            factor = policy.turnover_limit / l1
+        # Never throttle mandatory sells that trim drifted positions back under their caps.
+        mandatory = {}
+        post_trim = {}
+        for s in universe:
+            if current[s] > max_weight + 1e-12 and weights[s] < current[s]:
+                target_trim = max(weights[s], max_weight)
+                mandatory[s] = target_trim - current[s]
+                post_trim[s] = target_trim
+            else:
+                mandatory[s] = 0.0
+                post_trim[s] = current[s]
+        gross_after_trim = sum(post_trim.values())
+        if gross_after_trim > gross_cap + 1e-12:
+            shrink = gross_cap / gross_after_trim
+            for s in universe:
+                scaled = post_trim[s] * shrink
+                if weights[s] < post_trim[s]:
+                    target_trim = max(weights[s], scaled)
+                    mandatory[s] = target_trim - current[s]
+                    post_trim[s] = target_trim
+        discretionary = {s: (weights[s] - current[s]) - mandatory[s] for s in universe}
+        mand_l1 = sum(abs(v) for v in mandatory.values())
+        disc_l1 = sum(abs(v) for v in discretionary.values())
+        rem = max(0.0, policy.turnover_limit - mand_l1)
+        if disc_l1 > rem + 1e-12:
+            factor = rem / disc_l1
             weights = {
-                s: max(0.0, current[s] + (weights[s] - current[s]) * factor)
+                s: max(0.0, current[s] + mandatory[s] + discretionary[s] * factor)
                 for s in universe
             }
-            notes.append(f"turnover_limit {policy.turnover_limit:g} (L1 {l1:.4f})")
+            notes.append(
+                f"turnover_limit {policy.turnover_limit:g} (L1 {mand_l1 + disc_l1:.4f})"
+            )
     total = sum(weights.values())
     if total > 1:
         weights = {s: w / total for s, w in weights.items()}
@@ -455,9 +491,7 @@ def post_bar_gate(
 
 def reset_breaker(account, timestamp):
     """Explicitly re-arm a halted breaker. Raises ValueError when a reset is unsafe."""
-    policy = account.get("risk_policy") or (account.get("config") or {}).get(
-        "risk_policy"
-    )
+    policy = policy_for(account)
     if not policy:
         raise ValueError("This paper account has no risk policy")
     state = account["state"]

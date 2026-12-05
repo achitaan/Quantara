@@ -849,3 +849,330 @@
     flex-wrap: wrap;
   }
 }
+
+/* Bot: paper bots as soft cards, pills for state, no rules between parts. */
+.bot-surface {
+  padding-bottom: 64px;
+}
+.bot-virtual {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: var(--r-pill);
+  background: var(--tint);
+  color: var(--muted);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.bot-surface > section,
+.bot-surface > details {
+  width: min(calc(100% - 2 * var(--gutter)), 880px);
+  margin: 14px auto 0;
+}
+.bot-block {
+  display: grid;
+  gap: 16px;
+  padding: 24px 28px;
+  background: var(--tint);
+  border-radius: var(--r-card);
+}
+.bot-block h2 {
+  font-size: 18px;
+  font-weight: 600;
+}
+.bot-empty {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 20px;
+}
+.bot-empty p {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 14.5px;
+  line-height: 1.55;
+  max-width: 62ch;
+}
+.bot-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+.bot-links button {
+  min-height: 44px;
+  padding: 8px 16px;
+  background: var(--control);
+  font-size: 14px;
+}
+.bot-links button:hover {
+  background: var(--control-hover);
+}
+.bot-form {
+  display: grid;
+  gap: 4px;
+}
+.bot-form .form-grid {
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+}
+.bot-form .field input,
+.bot-form .field select {
+  min-height: 44px;
+  font-size: 15px;
+}
+.bot-form .bot-links {
+  margin: 0 0 14px;
+}
+.bot-form > .primary {
+  justify-self: start;
+  min-height: 46px;
+  padding: 10px 22px;
+  margin-top: 4px;
+}
+.bot-risk {
+  border: 0;
+  margin: 0;
+  padding: 18px 20px 4px;
+  min-width: 0;
+  background: var(--control);
+  border-radius: var(--r-md);
+}
+.bot-risk legend {
+  float: left;
+  width: 100%;
+  margin-bottom: 12px;
+  padding: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.bot-risk legend + * {
+  clear: both;
+}
+.bot-risk .field input {
+  background: var(--tint);
+  border-color: transparent;
+}
+.bot-hint {
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+.bot-new > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  font-size: 17px;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+.bot-new > summary::-webkit-details-marker {
+  display: none;
+}
+.bot-new > summary::before {
+  content: "+";
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--control);
+  font-size: 18px;
+  font-weight: 500;
+}
+.bot-new[open] > summary::before {
+  content: "−";
+}
+.bot-new:not([open]) {
+  gap: 0;
+}
+.bot-list {
+  display: grid;
+  gap: 14px;
+}
+.bot-card {
+  display: grid;
+  gap: 16px;
+  padding: 24px 28px;
+  background: var(--tint);
+  border-radius: var(--r-card);
+  min-width: 0;
+}
+.bot-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px 20px;
+}
+.bot-card-head h2 {
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+.bot-sub {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.bot-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bot-pill {
+  display: inline-flex;
+  align-items: center;
+  min-height: 30px;
+  padding: 4px 12px;
+  border-radius: var(--r-pill);
+  background: var(--control);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.bot-pill.status-running {
+  color: var(--accent);
+}
+.bot-pill.breaker-reduce,
+.bot-pill.stale {
+  background: var(--notice-bg);
+  color: var(--notice-text);
+}
+.bot-pill.breaker-halt {
+  background: var(--error-bg);
+  color: var(--error-text);
+}
+.bot-pill.breaker-none {
+  color: var(--muted);
+}
+.bot-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+.bot-metrics > div {
+  padding: 12px 16px;
+  background: var(--control);
+  border-radius: var(--r-md);
+  min-width: 0;
+}
+.bot-metrics dt {
+  color: var(--muted);
+  font-size: 13px;
+}
+.bot-metrics dd {
+  margin: 2px 0 0;
+  font-size: 17px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.bot-last {
+  color: var(--muted);
+  font-size: 13.5px;
+}
+.bot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.bot-actions button {
+  min-height: 44px;
+  padding: 8px 18px;
+  font-size: 14px;
+}
+.bot-actions button:not(.primary) {
+  background: var(--control);
+}
+.bot-actions button:not(.primary):hover:not(:disabled) {
+  background: var(--control-hover);
+}
+.bot-trace {
+  border-radius: var(--r-md);
+  background: var(--control);
+  padding: 4px 16px;
+}
+.bot-trace > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  font-size: 14.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.bot-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 26px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--r-pill);
+  background: var(--tint);
+  font-size: 13px;
+  font-weight: 600;
+}
+.bot-trace-list {
+  display: grid;
+  gap: 6px;
+  margin: 4px 0 12px;
+  padding: 0;
+  list-style: none;
+  max-height: 420px;
+  overflow-y: auto;
+}
+.bot-trace-list li {
+  display: grid;
+  gap: 2px;
+  padding: 10px 14px;
+  border-radius: var(--r-md);
+  background: var(--tint);
+}
+.bot-trace-top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  font-size: 14px;
+}
+.bot-trace-top time,
+.bot-trace-list p {
+  color: var(--muted);
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+.bot-trace-empty {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 13.5px;
+}
+@media (max-width: 760px) {
+  .bot-surface > section,
+  .bot-surface > details {
+    width: auto;
+    margin-inline: 12px;
+  }
+  .bot-block,
+  .bot-card {
+    padding: 20px;
+  }
+  .bot-empty {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .bot-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .bot-form .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

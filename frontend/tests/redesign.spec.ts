@@ -24,7 +24,7 @@ const settledTimeline = () => [
 ];
 
 test.describe("sidebar and addresses", () => {
-  test("four entries, the current one marked, each at its own address", async ({
+  test("five entries, the current one marked, each at its own address", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -33,6 +33,7 @@ test.describe("sidebar and addresses", () => {
     const nav = navigation(page);
     await expect(nav.getByRole("link")).toHaveText([
       /^Today/,
+      /^Bot/,
       /^Portfolio/,
       /^Tools/,
       /^Settings/,
@@ -43,6 +44,12 @@ test.describe("sidebar and addresses", () => {
     await expect(link("Today")).toHaveAttribute("aria-current", "page");
     await expect(page).toHaveURL(/#assistant$/);
     await expect(page.getByLabel("Message Quantara")).toBeVisible();
+
+    await link("Bot").click();
+    await expect(page).toHaveURL(/#bot$/);
+    await expect(link("Bot")).toHaveAttribute("aria-current", "page");
+    await expect(link("Today")).not.toHaveAttribute("aria-current", "page");
+    await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
 
     await link("Portfolio").click();
     await expect(page).toHaveURL(/#portfolio$/);
@@ -64,9 +71,11 @@ test.describe("sidebar and addresses", () => {
     await page.goBack();
     await expect(link("Portfolio")).toHaveAttribute("aria-current", "page");
     await page.goBack();
+    await expect(link("Bot")).toHaveAttribute("aria-current", "page");
+    await page.goBack();
     await expect(link("Today")).toHaveAttribute("aria-current", "page");
     await page.goForward();
-    await expect(link("Portfolio")).toHaveAttribute("aria-current", "page");
+    await expect(link("Bot")).toHaveAttribute("aria-current", "page");
   });
 
   test("addresses typed or followed from elsewhere open the right place", async ({
@@ -105,7 +114,7 @@ test.describe("sidebar and addresses", () => {
     await page.keyboard.press("Enter");
     await expect(page.locator("main#workspace-content")).toBeFocused();
     const nav = navigation(page);
-    for (const name of ["Today", "Portfolio", "Tools", "Settings"]) {
+    for (const name of ["Today", "Bot", "Portfolio", "Tools", "Settings"]) {
       const link = nav.getByRole("link", { name: new RegExp("^" + name) });
       await link.focus();
       await expect(link).toBeFocused();

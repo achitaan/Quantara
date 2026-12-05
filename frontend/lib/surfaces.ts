@@ -13,6 +13,11 @@ export const surfaces = [
     description: "What the marmot has for you",
   },
   {
+    id: "bot",
+    label: "Bot",
+    description: "Paper-trading bot, risk limits and decision trace",
+  },
+  {
     id: "portfolio",
     label: "Portfolio",
     description: "Holdings, cash and the latest simulation",
