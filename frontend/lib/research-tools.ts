@@ -233,6 +233,36 @@ export const tools = [
     group: "Data sources",
     description: "Valuation, margins and 52-week range.",
   },
+  {
+    id: "experiment-journal",
+    name: "Experiment journal",
+    group: "Research lab",
+    description: "Frozen holdout, walk-forward, DSR and PIT audit.",
+  },
+  {
+    id: "regime-diagnostics",
+    name: "Regime diagnostics",
+    group: "Research lab",
+    description: "Causal vol, trend, Markov states and CUSUM breaks.",
+  },
+  {
+    id: "forecast-compare",
+    name: "Forecast comparison",
+    group: "Research lab",
+    description: "Walk-forward CRPS, calibration, DM test and Qwen.",
+  },
+  {
+    id: "portfolio-attribution",
+    name: "P&L & factor attribution",
+    group: "Research lab",
+    description: "Cost drag, Brinson-Fachler and HAC factor betas.",
+  },
+  {
+    id: "anomaly-scan",
+    name: "Anomaly scanner (FDR)",
+    group: "Research lab",
+    description: "Benjamini-Hochberg causal market anomaly scan.",
+  },
 ] as const;
 
 export type ResearchTool = (typeof tools)[number];

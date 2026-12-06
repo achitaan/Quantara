@@ -934,6 +934,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/quant/regime-diagnostics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Endpoint */
+        post: operations["endpoint_api_v1_quant_regime_diagnostics_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/bot/evaluate": {
         parameters: {
             query?: never;
@@ -945,6 +962,57 @@ export interface paths {
         put?: never;
         /** Endpoint */
         post: operations["endpoint_api_v1_bot_evaluate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/research/forecast-compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Endpoint */
+        post: operations["endpoint_api_v1_research_forecast_compare_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/research/attribution": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Endpoint */
+        post: operations["endpoint_api_v1_research_attribution_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/research/anomalies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Endpoint */
+        post: operations["endpoint_api_v1_research_anomalies_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1030,6 +1098,93 @@ export interface paths {
         get: operations["source_presets_api_v1_sources_presets_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/research/pit-audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Research Pit Audit */
+        post: operations["research_pit_audit_api_v1_research_pit_audit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/research/holdouts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Research Holdouts */
+        get: operations["research_holdouts_api_v1_research_holdouts_get"];
+        put?: never;
+        /** Research Holdout Create */
+        post: operations["research_holdout_create_api_v1_research_holdouts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/research/experiments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Research Experiments */
+        get: operations["research_experiments_api_v1_research_experiments_get"];
+        put?: never;
+        /** Research Experiment Run */
+        post: operations["research_experiment_run_api_v1_research_experiments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/research/experiments/{identifier}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Research Experiment Get */
+        get: operations["research_experiment_get_api_v1_research_experiments__identifier__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/research/experiments/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Research Experiment Compare */
+        post: operations["research_experiment_compare_api_v1_research_experiments_compare_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1173,6 +1328,46 @@ export interface paths {
          * @description Queue one Qwen supervisor review (shadow unless the account opted into enforce).
          */
         post: operations["review_api_v1_paper_accounts__identifier__review_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/paper-accounts/{identifier}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Paper Delete
+         * @description Remove a paper account; a running bot must be paused or stopped first.
+         */
+        delete: operations["paper_delete_api_v1_paper_accounts__identifier__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/paper-accounts/{identifier}/shadow-eval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Shadow Eval
+         * @description Counterfactual: the logged Qwen shadow verdicts against the 0 ms deadband rule.
+         */
+        get: operations["shadow_eval_api_v1_paper_accounts__identifier__shadow_eval_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1610,6 +1805,26 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AnomalyScanRequest
+         * @description Read-only anomaly scan of a saved dataset's latest bar with Benjamini-Hochberg FDR control.
+         */
+        AnomalyScanRequest: {
+            /** Dataset Id */
+            dataset_id: string;
+            /** Symbols */
+            symbols?: string[] | null;
+            /**
+             * Fdr Q
+             * @default 0.1
+             */
+            fdr_q: number;
+            /**
+             * Lookback
+             * @default 60
+             */
+            lookback: number;
+        };
         /** ArxivPapersRequest */
         ArxivPapersRequest: {
             /** Query */
@@ -1624,6 +1839,25 @@ export interface components {
              * @default 5
              */
             limit: number;
+        };
+        /**
+         * AttributionRequest
+         * @description P&L, cost drag, Brinson-Fachler and Newey-West factor attribution of one saved record.
+         */
+        AttributionRequest: {
+            /** Backtest Id */
+            backtest_id?: string | null;
+            /** Paper Id */
+            paper_id?: string | null;
+            /** Benchmark Weights */
+            benchmark_weights?: {
+                [key: string]: number;
+            } | null;
+            /**
+             * Risk Free Rate
+             * @default 0.02
+             */
+            risk_free_rate: number;
         };
         /** Backtest */
         Backtest: {
@@ -1680,7 +1914,7 @@ export interface components {
              * @default full
              * @enum {string}
              */
-            evaluation: "full" | "test" | "walk_forward";
+            evaluation: "full" | "train" | "validation" | "test" | "walk_forward";
             risk_policy?: components["schemas"]["RiskPolicy"] | null;
             /**
              * Cash Yield
@@ -2160,6 +2394,100 @@ export interface components {
              */
             page: number;
         };
+        /** ExperimentCompareRequest */
+        ExperimentCompareRequest: {
+            /** Experiment Ids */
+            experiment_ids: string[];
+        };
+        /**
+         * ExperimentRequest
+         * @description One journaled, reproducible research experiment (paper-only, never a live order).
+         */
+        ExperimentRequest: {
+            /** Name */
+            name: string;
+            /** Hypothesis */
+            hypothesis: string;
+            /** Dataset Id */
+            dataset_id: string;
+            /** Strategy Id */
+            strategy_id: string;
+            /** Holdout Id */
+            holdout_id?: string | null;
+            /**
+             * Split Mode
+             * @default dev
+             * @enum {string}
+             */
+            split_mode: "dev" | "holdout" | "full";
+            /**
+             * Confirm Unseal
+             * @default false
+             */
+            confirm_unseal: boolean;
+            /**
+             * Allow Repeek
+             * @default false
+             */
+            allow_repeek: boolean;
+            /**
+             * Capital
+             * @default 100000
+             */
+            capital: number;
+            /**
+             * Commission
+             * @default 0
+             */
+            commission: number;
+            /**
+             * Slippage Bps
+             * @default 5
+             */
+            slippage_bps: number;
+            /**
+             * Spread Bps
+             * @default 2
+             */
+            spread_bps: number;
+            /**
+             * Participation
+             * @default 0.01
+             */
+            participation: number;
+            /**
+             * Cash Yield
+             * @default 0
+             */
+            cash_yield: number;
+            /**
+             * Benchmark
+             * @default SPY
+             */
+            benchmark: string;
+            risk_policy?: components["schemas"]["RiskPolicy"] | null;
+            /** Parameter Grid */
+            parameter_grid?: {
+                [key: string]: unknown;
+            }[] | null;
+            /**
+             * Purge Bars
+             * @default 5
+             */
+            purge_bars: number;
+            /**
+             * Embargo Bars
+             * @default 5
+             */
+            embargo_bars: number;
+            /** Cost Sweep Bps */
+            cost_sweep_bps?: number[] | null;
+            /**
+             * Seed
+             * @default 42
+             */
+            seed: number;
+        };
         /** FollowUp */
         FollowUp: {
             /**
@@ -2179,6 +2507,56 @@ export interface components {
             enabled?: boolean;
             /** After Days */
             after_days?: number;
+        };
+        /**
+         * ForecastCompareRequest
+         * @description Walk-forward forecast comparison and calibration of one symbol's h-bar forward return.
+         */
+        ForecastCompareRequest: {
+            /** Dataset Id */
+            dataset_id: string;
+            /** Symbol */
+            symbol: string;
+            /**
+             * Horizon
+             * @default 1
+             */
+            horizon: number;
+            /**
+             * Min Train
+             * @default 60
+             */
+            min_train: number;
+            /**
+             * Step
+             * @default 1
+             */
+            step: number;
+            /**
+             * Nominal Coverage
+             * @default 0.9
+             */
+            nominal_coverage: number;
+            /**
+             * Include Kronos
+             * @default false
+             */
+            include_kronos: boolean;
+            /**
+             * Include Qwen
+             * @default false
+             */
+            include_qwen: boolean;
+            /**
+             * Qwen Max Origins
+             * @default 10
+             */
+            qwen_max_origins: number;
+            /**
+             * Seed
+             * @default 42
+             */
+            seed: number;
         };
         /** FredSeriesRequest */
         FredSeriesRequest: {
@@ -2206,6 +2584,36 @@ export interface components {
             entries: components["schemas"]["Message"][];
             /** Before */
             before: number | null;
+        };
+        /**
+         * HoldoutCreate
+         * @description Seal the tail of a saved dataset as a frozen holdout for later one-shot evaluation.
+         */
+        HoldoutCreate: {
+            /** Name */
+            name: string;
+            /** Dataset Id */
+            dataset_id: string;
+            /**
+             * Holdout Start
+             * Format: date-time
+             */
+            holdout_start: string;
+            /**
+             * Purge Bars
+             * @default 5
+             */
+            purge_bars: number;
+            /**
+             * Embargo Bars
+             * @default 5
+             */
+            embargo_bars: number;
+            /**
+             * Notes
+             * @default
+             */
+            notes: string;
         };
         /** HrpRequest */
         HrpRequest: {
@@ -2427,7 +2835,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "correlation_threshold" | "volatility_regime" | "cointegration_zscore" | "dataset_freshness" | "portfolio_concentration" | "job_watcher";
+            kind: "correlation_threshold" | "volatility_regime" | "cointegration_zscore" | "dataset_freshness" | "portfolio_concentration" | "job_watcher" | "anomaly_summary";
             /** Dataset Id */
             dataset_id?: string | null;
             /** Portfolio Id */
@@ -2505,7 +2913,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "correlation_threshold" | "volatility_regime" | "cointegration_zscore" | "dataset_freshness" | "portfolio_concentration" | "job_watcher";
+            kind: "correlation_threshold" | "volatility_regime" | "cointegration_zscore" | "dataset_freshness" | "portfolio_concentration" | "job_watcher" | "anomaly_summary";
             /** Dataset Id */
             dataset_id?: string | null;
             /** Portfolio Id */
@@ -2770,6 +3178,11 @@ export interface components {
              */
             bars: number;
         };
+        /** PitAuditRequest */
+        PitAuditRequest: {
+            /** Dataset Id */
+            dataset_id: string;
+        };
         /** PlaidExchange */
         PlaidExchange: {
             /** Public Token */
@@ -2931,6 +3344,34 @@ export interface components {
             start?: string;
             /** End */
             end?: string;
+        };
+        /**
+         * RegimeDiagnosticsRequest
+         * @description Causal regime diagnostics; optionally conditions one saved backtest or paper account.
+         */
+        RegimeDiagnosticsRequest: {
+            /** Dataset Id */
+            dataset_id: string;
+            /** Symbols */
+            symbols?: string[] | null;
+            /** Weights */
+            weights?: {
+                [key: string]: number;
+            } | null;
+            /**
+             * Window
+             * @default 20
+             */
+            window: number;
+            /**
+             * Trend Window
+             * @default 60
+             */
+            trend_window: number;
+            /** Backtest Id */
+            backtest_id?: string | null;
+            /** Paper Id */
+            paper_id?: string | null;
         };
         /** RegimeRequest */
         RegimeRequest: {
@@ -5639,6 +6080,39 @@ export interface operations {
             };
         };
     };
+    endpoint_api_v1_quant_regime_diagnostics_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegimeDiagnosticsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     endpoint_api_v1_bot_evaluate_post: {
         parameters: {
             query?: never;
@@ -5649,6 +6123,105 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["BotEvalRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    endpoint_api_v1_research_forecast_compare_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ForecastCompareRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    endpoint_api_v1_research_attribution_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttributionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    endpoint_api_v1_research_anomalies_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnomalyScanRequest"];
             };
         };
         responses: {
@@ -5820,6 +6393,209 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SourcePresets"];
+                };
+            };
+        };
+    };
+    research_pit_audit_api_v1_research_pit_audit_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PitAuditRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    research_holdouts_api_v1_research_holdouts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    research_holdout_create_api_v1_research_holdouts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HoldoutCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    research_experiments_api_v1_research_experiments_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    research_experiment_run_api_v1_research_experiments_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExperimentRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    research_experiment_get_api_v1_research_experiments__identifier__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                identifier: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    research_experiment_compare_api_v1_research_experiments_compare_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExperimentCompareRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -6089,6 +6865,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    paper_delete_api_v1_paper_accounts__identifier__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                identifier: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    shadow_eval_api_v1_paper_accounts__identifier__shadow_eval_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                identifier: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

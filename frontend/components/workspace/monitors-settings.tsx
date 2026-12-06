@@ -17,6 +17,8 @@ const kinds: {
   start: string;
   help: string;
   needsDataset?: boolean;
+  /** The dataset is a scope that may be left out (the newest saved history is used). */
+  optionalDataset?: boolean;
   needsPortfolio?: boolean;
   hasSymbols?: boolean;
   defaultSchedule: number;
@@ -77,6 +79,16 @@ const kinds: {
     help: "Watches failed or finished backtests, simulations and stale histories.",
     defaultSchedule: 60,
   },
+  {
+    id: "anomaly_summary",
+    name: "Anomaly summary",
+    threshold: "False discovery rate (q)",
+    start: "0.10",
+    help: "Above 0 and up to 0.5. A read-only Benjamini-Hochberg scan of the latest bar.",
+    optionalDataset: true,
+    hasSymbols: true,
+    defaultSchedule: 60,
+  },
 ];
 
 const scheduleOptions = [
@@ -99,6 +111,8 @@ function rule(m: Monitor) {
     return `Alert when data is ${m.threshold}d+ old`;
   if (m.kind === "portfolio_concentration")
     return `Alert at ${m.threshold}%+ in one holding`;
+  if (m.kind === "anomaly_summary")
+    return `Alert when findings survive FDR q = ${m.threshold}`;
   return `Watch jobs & ${m.threshold}d+ stale data`;
 }
 
@@ -189,10 +203,12 @@ function MonitorCard({
   const portfolio = portfolios.find((p) => p.id === monitor.portfolio_id);
   const scopeLabel =
     monitor.kind === "portfolio_concentration"
-      ? portfolio?.name ?? "Portfolio"
+      ? (portfolio?.name ?? "Portfolio")
       : monitor.kind === "job_watcher"
-        ? dataset?.name ?? "All jobs & histories"
-        : dataset?.name ?? "Unknown history";
+        ? (dataset?.name ?? "All jobs & histories")
+        : monitor.kind === "anomaly_summary"
+          ? (dataset?.name ?? "Newest saved history")
+          : (dataset?.name ?? "Unknown history");
   const trace = monitor.trace ?? [];
 
   async function run<T>(
@@ -379,11 +395,7 @@ function MonitorCard({
             Respect quiet hours
           </label>
           <div className="button-row">
-            <button
-              className="primary"
-              type="submit"
-              disabled={working !== ""}
-            >
+            <button className="primary" type="submit" disabled={working !== ""}>
               {working === "save" ? "Saving…" : "Save"}
             </button>
             <button type="button" onClick={() => setEditing(false)}>
@@ -495,6 +507,7 @@ function AddMonitor({ onAdded }: { onAdded: (monitor: Monitor) => void }) {
   const [problem, setProblem] = useState("");
   const [done, setDone] = useState("");
   const info = kinds.find((k) => k.id === kind)!;
+  const optionalScope = kind === "job_watcher" || Boolean(info.optionalDataset);
   const chosenDataset = datasetId || selectedDataset || datasets[0]?.id || "";
   const chosenPortfolio =
     portfolioId || selectedPortfolio || portfolios[0]?.id || "";
@@ -530,7 +543,7 @@ function AddMonitor({ onAdded }: { onAdded: (monitor: Monitor) => void }) {
       if (schedule !== info.defaultSchedule) body.schedule_minutes = schedule;
       if (notifyMode !== "timeline") body.notify_mode = notifyMode;
       if (info.needsDataset) body.dataset_id = chosenDataset;
-      else if (kind === "job_watcher" && datasetId) body.dataset_id = datasetId;
+      else if (optionalScope && datasetId) body.dataset_id = datasetId;
       if (info.needsPortfolio) body.portfolio_id = chosenPortfolio;
       if (info.hasSymbols && list.length) body.symbols = list;
       const added = await api<Monitor>("companion/monitors", body);
@@ -575,20 +588,24 @@ function AddMonitor({ onAdded }: { onAdded: (monitor: Monitor) => void }) {
             Create a portfolio first, or switch to another watch.
           </p>
         )}
-        {(info.needsDataset || kind === "job_watcher") && (
+        {(info.needsDataset || optionalScope) && (
           <div className="field">
             <label htmlFor={id + "-dataset"}>
-              {kind === "job_watcher"
+              {optionalScope
                 ? "Price history scope (optional)"
                 : "Price history"}
             </label>
             <select
               id={id + "-dataset"}
-              value={kind === "job_watcher" ? datasetId : chosenDataset}
+              value={optionalScope ? datasetId : chosenDataset}
               onChange={(e) => setDatasetId(e.target.value)}
             >
-              {kind === "job_watcher" && (
-                <option value="">All price histories</option>
+              {optionalScope && (
+                <option value="">
+                  {kind === "job_watcher"
+                    ? "All price histories"
+                    : "Newest saved history"}
+                </option>
               )}
               {datasets.map((d) => (
                 <option key={d.id} value={d.id}>
@@ -714,7 +731,9 @@ export function MonitorsSettings() {
     <section className="settings-block" aria-labelledby="settings-monitors">
       <div className="settings-label">
         <h2 id="settings-monitors">Statistical monitors</h2>
-        <p>I check these in the background and tell you when something changes.</p>
+        <p>
+          I check these in the background and tell you when something changes.
+        </p>
       </div>
       <div className="settings-body">
         {!monitors ? (

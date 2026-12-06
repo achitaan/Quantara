@@ -2316,6 +2316,44 @@
         }
       }
     },
+    "/api/v1/quant/regime-diagnostics": {
+      "post": {
+        "summary": "Endpoint",
+        "operationId": "endpoint_api_v1_quant_regime_diagnostics_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegimeDiagnosticsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/bot/evaluate": {
       "post": {
         "summary": "Endpoint",
@@ -2325,6 +2363,120 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/BotEvalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/research/forecast-compare": {
+      "post": {
+        "summary": "Endpoint",
+        "operationId": "endpoint_api_v1_research_forecast_compare_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForecastCompareRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/research/attribution": {
+      "post": {
+        "summary": "Endpoint",
+        "operationId": "endpoint_api_v1_research_attribution_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttributionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/research/anomalies": {
+      "post": {
+        "summary": "Endpoint",
+        "operationId": "endpoint_api_v1_research_anomalies_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnomalyScanRequest"
               }
             }
           },
@@ -2517,6 +2669,217 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SourcePresets"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/research/pit-audit": {
+      "post": {
+        "summary": "Research Pit Audit",
+        "operationId": "research_pit_audit_api_v1_research_pit_audit_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PitAuditRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/research/holdouts": {
+      "get": {
+        "summary": "Research Holdouts",
+        "operationId": "research_holdouts_api_v1_research_holdouts_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Research Holdout Create",
+        "operationId": "research_holdout_create_api_v1_research_holdouts_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HoldoutCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/research/experiments": {
+      "get": {
+        "summary": "Research Experiments",
+        "operationId": "research_experiments_api_v1_research_experiments_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Research Experiment Run",
+        "operationId": "research_experiment_run_api_v1_research_experiments_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExperimentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/research/experiments/{identifier}": {
+      "get": {
+        "summary": "Research Experiment Get",
+        "operationId": "research_experiment_get_api_v1_research_experiments__identifier__get",
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Identifier"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/research/experiments/compare": {
+      "post": {
+        "summary": "Research Experiment Compare",
+        "operationId": "research_experiment_compare_api_v1_research_experiments_compare_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExperimentCompareRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -3705,6 +4068,52 @@
   },
   "components": {
     "schemas": {
+      "AnomalyScanRequest": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id"
+          },
+          "symbols": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Z][A-Z0-9.\\-]{0,14}$"
+                },
+                "type": "array",
+                "maxItems": 30,
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbols"
+          },
+          "fdr_q": {
+            "type": "number",
+            "maximum": 0.5,
+            "exclusiveMinimum": 0.0,
+            "title": "Fdr Q",
+            "default": 0.1
+          },
+          "lookback": {
+            "type": "integer",
+            "maximum": 252.0,
+            "minimum": 20.0,
+            "title": "Lookback",
+            "default": 60
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "dataset_id"
+        ],
+        "title": "AnomalyScanRequest",
+        "description": "Read-only anomaly scan of a saved dataset's latest bar with Benjamini-Hochberg FDR control."
+      },
       "ArxivPapersRequest": {
         "properties": {
           "query": {
@@ -3734,6 +4143,61 @@
           "query"
         ],
         "title": "ArxivPapersRequest"
+      },
+      "AttributionRequest": {
+        "properties": {
+          "backtest_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backtest Id"
+          },
+          "paper_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paper Id"
+          },
+          "benchmark_weights": {
+            "anyOf": [
+              {
+                "patternProperties": {
+                  "^[A-Z][A-Z0-9.\\-]{0,14}$": {
+                    "type": "number",
+                    "minimum": 0.0
+                  }
+                },
+                "type": "object",
+                "maxProperties": 30
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark Weights"
+          },
+          "risk_free_rate": {
+            "type": "number",
+            "maximum": 0.25,
+            "minimum": 0.0,
+            "title": "Risk Free Rate",
+            "default": 0.02
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "AttributionRequest",
+        "description": "P&L, cost drag, Brinson-Fachler and Newey-West factor attribution of one saved record."
       },
       "Backtest": {
         "properties": {
@@ -3826,6 +4290,8 @@
             "type": "string",
             "enum": [
               "full",
+              "train",
+              "validation",
               "test",
               "walk_forward"
             ],
@@ -4883,6 +5349,200 @@
         ],
         "title": "DocumentInput"
       },
+      "ExperimentCompareRequest": {
+        "properties": {
+          "experiment_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 10,
+            "minItems": 2,
+            "title": "Experiment Ids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "experiment_ids"
+        ],
+        "title": "ExperimentCompareRequest"
+      },
+      "ExperimentRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 140,
+            "minLength": 2,
+            "title": "Name"
+          },
+          "hypothesis": {
+            "type": "string",
+            "maxLength": 600,
+            "minLength": 5,
+            "title": "Hypothesis"
+          },
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id"
+          },
+          "strategy_id": {
+            "type": "string",
+            "title": "Strategy Id"
+          },
+          "holdout_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holdout Id"
+          },
+          "split_mode": {
+            "type": "string",
+            "enum": [
+              "dev",
+              "holdout",
+              "full"
+            ],
+            "title": "Split Mode",
+            "default": "dev"
+          },
+          "confirm_unseal": {
+            "type": "boolean",
+            "title": "Confirm Unseal",
+            "default": false
+          },
+          "allow_repeek": {
+            "type": "boolean",
+            "title": "Allow Repeek",
+            "default": false
+          },
+          "capital": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Capital",
+            "default": 100000
+          },
+          "commission": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Commission",
+            "default": 0
+          },
+          "slippage_bps": {
+            "type": "number",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "Slippage Bps",
+            "default": 5
+          },
+          "spread_bps": {
+            "type": "number",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "Spread Bps",
+            "default": 2
+          },
+          "participation": {
+            "type": "number",
+            "maximum": 1.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Participation",
+            "default": 0.01
+          },
+          "cash_yield": {
+            "type": "number",
+            "maximum": 0.25,
+            "minimum": 0.0,
+            "title": "Cash Yield",
+            "default": 0.0
+          },
+          "benchmark": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9.\\-]{0,14}$",
+            "title": "Benchmark",
+            "default": "SPY"
+          },
+          "risk_policy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RiskPolicy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parameter_grid": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array",
+                "maxItems": 16
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parameter Grid"
+          },
+          "purge_bars": {
+            "type": "integer",
+            "maximum": 60.0,
+            "minimum": 0.0,
+            "title": "Purge Bars",
+            "default": 5
+          },
+          "embargo_bars": {
+            "type": "integer",
+            "maximum": 60.0,
+            "minimum": 0.0,
+            "title": "Embargo Bars",
+            "default": 5
+          },
+          "cost_sweep_bps": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number",
+                  "maximum": 500.0,
+                  "minimum": 0.0
+                },
+                "type": "array",
+                "maxItems": 6
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Sweep Bps"
+          },
+          "seed": {
+            "type": "integer",
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Seed",
+            "default": 42
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "hypothesis",
+          "dataset_id",
+          "strategy_id"
+        ],
+        "title": "ExperimentRequest",
+        "description": "One journaled, reproducible research experiment (paper-only, never a live order)."
+      },
       "FollowUp": {
         "properties": {
           "enabled": {
@@ -4918,6 +5578,79 @@
         "additionalProperties": false,
         "type": "object",
         "title": "FollowUpUpdate"
+      },
+      "ForecastCompareRequest": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id"
+          },
+          "symbol": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9.\\-]{0,14}$",
+            "title": "Symbol"
+          },
+          "horizon": {
+            "type": "integer",
+            "maximum": 20.0,
+            "minimum": 1.0,
+            "title": "Horizon",
+            "default": 1
+          },
+          "min_train": {
+            "type": "integer",
+            "maximum": 500.0,
+            "minimum": 20.0,
+            "title": "Min Train",
+            "default": 60
+          },
+          "step": {
+            "type": "integer",
+            "maximum": 20.0,
+            "minimum": 1.0,
+            "title": "Step",
+            "default": 1
+          },
+          "nominal_coverage": {
+            "type": "number",
+            "maximum": 0.99,
+            "minimum": 0.5,
+            "title": "Nominal Coverage",
+            "default": 0.9
+          },
+          "include_kronos": {
+            "type": "boolean",
+            "title": "Include Kronos",
+            "default": false
+          },
+          "include_qwen": {
+            "type": "boolean",
+            "title": "Include Qwen",
+            "default": false
+          },
+          "qwen_max_origins": {
+            "type": "integer",
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Qwen Max Origins",
+            "default": 10
+          },
+          "seed": {
+            "type": "integer",
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Seed",
+            "default": 42
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "dataset_id",
+          "symbol"
+        ],
+        "title": "ForecastCompareRequest",
+        "description": "Walk-forward forecast comparison and calibration of one symbol's h-bar forward return."
       },
       "FredSeriesRequest": {
         "properties": {
@@ -4999,6 +5732,54 @@
           "before"
         ],
         "title": "History"
+      },
+      "HoldoutCreate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 2,
+            "title": "Name"
+          },
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id"
+          },
+          "holdout_start": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Holdout Start"
+          },
+          "purge_bars": {
+            "type": "integer",
+            "maximum": 60.0,
+            "minimum": 0.0,
+            "title": "Purge Bars",
+            "default": 5
+          },
+          "embargo_bars": {
+            "type": "integer",
+            "maximum": 60.0,
+            "minimum": 0.0,
+            "title": "Embargo Bars",
+            "default": 5
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 600,
+            "title": "Notes",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "dataset_id",
+          "holdout_start"
+        ],
+        "title": "HoldoutCreate",
+        "description": "Seal the tail of a saved dataset as a frozen holdout for later one-shot evaluation."
       },
       "HrpRequest": {
         "properties": {
@@ -5598,7 +6379,8 @@
               "cointegration_zscore",
               "dataset_freshness",
               "portfolio_concentration",
-              "job_watcher"
+              "job_watcher",
+              "anomaly_summary"
             ],
             "title": "Kind"
           },
@@ -5909,7 +6691,8 @@
               "cointegration_zscore",
               "dataset_freshness",
               "portfolio_concentration",
-              "job_watcher"
+              "job_watcher",
+              "anomaly_summary"
             ],
             "title": "Kind"
           },
@@ -6515,6 +7298,20 @@
         "type": "object",
         "title": "PaperStep"
       },
+      "PitAuditRequest": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "dataset_id"
+        ],
+        "title": "PitAuditRequest"
+      },
       "PlaidExchange": {
         "properties": {
           "public_token": {
@@ -6897,6 +7694,93 @@
         "additionalProperties": false,
         "type": "object",
         "title": "QuietHoursUpdate"
+      },
+      "RegimeDiagnosticsRequest": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id"
+          },
+          "symbols": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Z][A-Z0-9.\\-]{0,14}$"
+                },
+                "type": "array",
+                "maxItems": 30,
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbols"
+          },
+          "weights": {
+            "anyOf": [
+              {
+                "patternProperties": {
+                  "^[A-Z][A-Z0-9.\\-]{0,14}$": {
+                    "type": "number",
+                    "minimum": 0.0
+                  }
+                },
+                "type": "object",
+                "maxProperties": 30,
+                "minProperties": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weights"
+          },
+          "window": {
+            "type": "integer",
+            "maximum": 252.0,
+            "minimum": 5.0,
+            "title": "Window",
+            "default": 20
+          },
+          "trend_window": {
+            "type": "integer",
+            "maximum": 252.0,
+            "minimum": 10.0,
+            "title": "Trend Window",
+            "default": 60
+          },
+          "backtest_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backtest Id"
+          },
+          "paper_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paper Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "dataset_id"
+        ],
+        "title": "RegimeDiagnosticsRequest",
+        "description": "Causal regime diagnostics; optionally conditions one saved backtest or paper account."
       },
       "RegimeRequest": {
         "properties": {

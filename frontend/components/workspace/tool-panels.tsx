@@ -1,5 +1,7 @@
+"use client";
 import { AssistantTools } from "./assistant-tools";
 import { CashflowTools } from "./cashflow-tools";
+import { isLabTool, LabTools } from "./lab-tools";
 import { MarketTools } from "./market-tools";
 import { ModelTools } from "./model-tools";
 import { PaperTools } from "./paper-tools";
@@ -11,9 +13,11 @@ import { SimulationTools } from "./simulation-tools";
 import { StrategyTools } from "./strategy-tools";
 import { TaxTools } from "./tax-tools";
 import { ToolJobs } from "./tool-jobs";
+import { useWorkspace } from "./workspace-provider";
 
 /** The active tool's body, rendered inside the conversation's tool area. */
 export function ToolPanels() {
+  const { section } = useWorkspace();
   return (
     <>
       <ToolJobs />
@@ -27,8 +31,9 @@ export function ToolPanels() {
       <TaxTools />
       <ModelTools />
       <QuantTools />
+      <LabTools />
       <AssistantTools />
-      <RecordedResult />
+      {!isLabTool(section) && <RecordedResult />}
     </>
   );
 }
