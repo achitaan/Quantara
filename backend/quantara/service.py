@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import logging
 import threading
 
-from . import analytics, bot_agent, bot_eval, data_sources, forecast, market, news, paper_bots, quant_stats, research_lab, risk_gate, rl, simulation, tax, timeline
+from . import analytics, bot_agent, bot_eval, data_sources, forecast, forecast_lab, market, news, paper_bots, quant_stats, research_lab, risk_gate, rl, simulation, tax, timeline
 from .llm import TOOL_TO_OPERATION, LocalAgent, compact_result, model_preview
 from .jobs import current_job, resource_id
 from .retrieval import Retrieval
@@ -20,6 +20,7 @@ from .schemas import (
     Dataset,
     DistributionRequest,
     ExperimentRequest,
+    ForecastCompareRequest,
     FredSeriesRequest,
     FundamentalsRequest,
     HrpRequest,
@@ -183,7 +184,9 @@ class Services:
 
     def execute(self, operation, arguments, owner, progress=lambda *_: None):
         """Identical persisted, JSON-safe results for local jobs and Celery."""
-        is_report = operation in ("risk", "optimize", "cashflow", "tax", "news_impact", "bot_eval", *QUANT_OPERATIONS)
+        is_report = operation in (
+            "risk", "optimize", "cashflow", "tax", "news_impact", "bot_eval", "forecast_compare", *QUANT_OPERATIONS
+        )
         identifier = resource_id("report", {"operation": operation, **arguments})
         if is_report and identifier:
             try:
@@ -585,6 +588,11 @@ class Services:
                 policy=self.policy(strategy, owner),
                 prior_trials=research_lab.count_prior_trials(self.store, owner),
                 progress=progress,
+            )
+        if operation == "forecast_compare":
+            req = ForecastCompareRequest.model_validate(arguments)
+            return forecast_lab.compare_forecasts(
+                self.dataset(req.dataset_id, owner), req, settings=self.settings, progress=progress
             )
         if operation in ("experiment_run", "holdout_evaluate"):
             # The lab journals its own immutable experiment record; no duplicate report is saved.
