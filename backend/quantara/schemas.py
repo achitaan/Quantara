@@ -254,7 +254,7 @@ class Backtest(Schema):
     end: datetime | None = None
     train_fraction: Positive = Field(default=0.6, lt=1)
     validation_fraction: Positive = Field(default=0.2, lt=1)
-    evaluation: Literal["full", "test", "walk_forward"] = "full"
+    evaluation: Literal["full", "train", "validation", "test", "walk_forward"] = "full"
     risk_policy: RiskPolicy | None = None
     # Annual risk-free interest on idle cash, accrued per calendar day between bars. Off by default.
     cash_yield: Nonnegative = Field(default=0.0, le=0.25)
@@ -301,6 +301,62 @@ class BotEvalRequest(Schema):
             if value and value.tzinfo is None:
                 raise ValueError("Date boundaries need timezones")
         return self
+
+
+class HoldoutCreate(Schema):
+    """Seal the tail of a saved dataset as a frozen holdout for later one-shot evaluation."""
+
+    name: str = Field(min_length=2, max_length=120)
+    dataset_id: str
+    holdout_start: datetime
+    purge_bars: int = Field(default=5, ge=0, le=60)
+    embargo_bars: int = Field(default=5, ge=0, le=60)
+    notes: str = Field(default="", max_length=600)
+
+    @field_validator("holdout_start")
+    @classmethod
+    def aware(cls, value):
+        if value.tzinfo is None:
+            raise ValueError("holdout_start must include a timezone")
+        return value.astimezone(timezone.utc)
+
+
+CostLevel = Annotated[float, Field(ge=0, le=500, allow_inf_nan=False)]
+
+
+class ExperimentRequest(Schema):
+    """One journaled, reproducible research experiment (paper-only, never a live order)."""
+
+    name: str = Field(min_length=2, max_length=140)
+    hypothesis: str = Field(min_length=5, max_length=600)
+    dataset_id: str
+    strategy_id: str
+    holdout_id: str | None = None
+    split_mode: Literal["dev", "holdout", "full"] = "dev"
+    confirm_unseal: bool = False
+    allow_repeek: bool = False
+    capital: Positive = 100000
+    commission: Nonnegative = 0
+    slippage_bps: Nonnegative = Field(default=5, le=1000)
+    spread_bps: Nonnegative = Field(default=2, le=1000)
+    participation: Positive = Field(default=0.01, le=1)
+    cash_yield: Nonnegative = Field(default=0.0, le=0.25)
+    benchmark: Symbol = "SPY"
+    risk_policy: RiskPolicy | None = None
+    parameter_grid: list[dict] | None = Field(default=None, max_length=16)
+    purge_bars: int = Field(default=5, ge=0, le=60)
+    embargo_bars: int = Field(default=5, ge=0, le=60)
+    # One-way cost levels (bps of traded notional) for the sensitivity sweep.
+    cost_sweep_bps: list[CostLevel] | None = Field(default=None, max_length=6)
+    seed: int = Field(default=42, ge=0, le=2147483647)
+
+
+class ExperimentCompareRequest(Schema):
+    experiment_ids: list[str] = Field(min_length=2, max_length=10)
+
+
+class PitAuditRequest(Schema):
+    dataset_id: str
 
 
 class SupervisorPolicy(Schema):

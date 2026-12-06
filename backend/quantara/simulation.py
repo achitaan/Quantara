@@ -475,6 +475,14 @@ def execution_groups(dataset, config):
     test_start = dates[val_end]
     if config.evaluation in ("test", "walk_forward"):
         grouped = [(ts, bars) for ts, bars in grouped if ts.date() >= test_start]
+    elif config.evaluation == "train":
+        grouped = [(ts, bars) for ts, bars in grouped if ts.date() < dates[train_end]]
+    elif config.evaluation == "validation":
+        grouped = [
+            (ts, bars)
+            for ts, bars in grouped
+            if dates[train_end] <= ts.date() < test_start
+        ]
     return grouped, {
         "train_end": str(dates[train_end - 1]),
         "validation_end": str(dates[val_end - 1]),

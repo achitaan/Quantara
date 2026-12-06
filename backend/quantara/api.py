@@ -28,7 +28,7 @@ import httpx
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from . import accounting, bot_agent, companion, data_sources, market, risk_gate, simulation, timeline
+from . import accounting, bot_agent, companion, data_sources, market, research_lab, risk_gate, simulation, timeline
 from .config import Settings
 from .db import Store, now
 from .jobs import Jobs
@@ -44,8 +44,11 @@ from .schemas import (
     DatasetView,
     DistributionRequest,
     DocumentInput,
+    ExperimentCompareRequest,
+    ExperimentRequest,
     FredSeriesRequest,
     FundamentalsRequest,
+    HoldoutCreate,
     HrpRequest,
     JobView,
     Login,
@@ -59,6 +62,7 @@ from .schemas import (
     PaperControl,
     PaperCreate,
     PaperStep,
+    PitAuditRequest,
     Portfolio,
     PortfolioView,
     RegimeRequest,
@@ -465,6 +469,37 @@ def create_app(settings=None, store=None):
     @app.get("/api/v1/sources/presets", response_model=SourcePresets)
     def source_presets(user=Depends(owner)):
         return {"fred": data_sources.FRED_PRESETS, "built_in": BUILT_IN_SOURCES}
+
+    # --- Research lab: frozen holdouts, journaled experiments, point-in-time audits (paper only)
+
+    @app.post("/api/v1/research/pit-audit")
+    def research_pit_audit(body: PitAuditRequest, user=Depends(owner)):
+        dataset = services.dataset(body.dataset_id, user)
+        return research_lab.pit_audit(dataset, store.list("news", user))
+
+    @app.get("/api/v1/research/holdouts")
+    def research_holdouts(user=Depends(owner)):
+        return clean(store.list("holdout", user))
+
+    @app.post("/api/v1/research/holdouts")
+    def research_holdout_create(body: HoldoutCreate, user=Depends(owner)):
+        return clean(research_lab.create_holdout(store, user, body))
+
+    @app.get("/api/v1/research/experiments")
+    def research_experiments(user=Depends(owner)):
+        return clean(store.list("experiment", user))
+
+    @app.get("/api/v1/research/experiments/{identifier}")
+    def research_experiment_get(identifier: str, user=Depends(owner)):
+        return clean(store.get("experiment", identifier, user))
+
+    @app.post("/api/v1/research/experiments", response_model=JobView)
+    def research_experiment_run(body: ExperimentRequest, user=Depends(owner)):
+        return jobs.submit("experiment_run", body.model_dump(mode="json"), user)
+
+    @app.post("/api/v1/research/experiments/compare")
+    def research_experiment_compare(body: ExperimentCompareRequest, user=Depends(owner)):
+        return research_lab.compare_experiments(store, user, body.experiment_ids)
 
     @app.get("/api/v1/backtests")
     def backtests(user=Depends(owner)):

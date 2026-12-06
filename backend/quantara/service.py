@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import logging
 import threading
 
-from . import analytics, bot_agent, bot_eval, data_sources, forecast, market, news, paper_bots, quant_stats, risk_gate, rl, simulation, tax, timeline
+from . import analytics, bot_agent, bot_eval, data_sources, forecast, market, news, paper_bots, quant_stats, research_lab, risk_gate, rl, simulation, tax, timeline
 from .llm import TOOL_TO_OPERATION, LocalAgent, compact_result, model_preview
 from .jobs import current_job, resource_id
 from .retrieval import Retrieval
@@ -19,6 +19,7 @@ from .schemas import (
     CovarianceRequest,
     Dataset,
     DistributionRequest,
+    ExperimentRequest,
     FredSeriesRequest,
     FundamentalsRequest,
     HrpRequest,
@@ -548,8 +549,29 @@ class Services:
                 req,
                 news=self.store.list("news", owner),
                 policy=self.policy(strategy, owner),
-                prior_trials=len(self.store.list("backtest", owner)),
+                prior_trials=research_lab.count_prior_trials(self.store, owner),
                 progress=progress,
+            )
+        if operation in ("experiment_run", "holdout_evaluate"):
+            # The lab journals its own immutable experiment record; no duplicate report is saved.
+            req = ExperimentRequest.model_validate(arguments)
+            if operation == "holdout_evaluate" and req.split_mode != "holdout":
+                raise ValueError("holdout_evaluate requires split_mode='holdout'")
+            ident = resource_id("experiment", arguments)
+            if ident:
+                try:
+                    return self.store.get("experiment", ident, owner)
+                except KeyError:
+                    pass
+            strategy = self.strategy(req.strategy_id, owner)
+            return research_lab.run_experiment(
+                self.store,
+                owner,
+                req,
+                news=self.store.list("news", owner),
+                policy=self.policy(strategy, owner),
+                progress=progress,
+                experiment_id=ident,
             )
         if operation == "sec_filings":
             req = SecFilingsRequest.model_validate(arguments)
