@@ -3,13 +3,14 @@ from datetime import datetime, timedelta, timezone
 import logging
 import threading
 
-from . import analytics, attribution, bot_agent, bot_eval, data_sources, forecast, forecast_lab, market, news, paper_bots, quant_stats, research_lab, risk_gate, rl, simulation, tax, timeline
-from .llm import TOOL_TO_OPERATION, LocalAgent, compact_result, model_preview
+from . import analytics, anomalies, attribution, bot_agent, bot_eval, data_sources, forecast, forecast_lab, market, news, paper_bots, quant_stats, research_lab, risk_gate, rl, simulation, tax, timeline
+from .llm import LAB_TOOL_OPERATIONS, TOOL_TO_OPERATION, LocalAgent, compact_result, model_preview
 from .jobs import current_job, resource_id
 from .retrieval import Retrieval
 from .serialization import clean
 from .db import now
 from .schemas import (
+    AnomalyScanRequest,
     ArxivPapersRequest,
     AttributionRequest,
     Backtest,
@@ -30,6 +31,7 @@ from .schemas import (
     NewsImpact,
     NewsImport,
     Optimize,
+    PitAuditRequest,
     RegimeDiagnosticsRequest,
     RegimeRequest,
     RiskRequest,
@@ -180,6 +182,7 @@ class Services:
             "forecast_cashflow": "cashflow",
             "research_tax": "tax",
             **TOOL_TO_OPERATION,
+            **LAB_TOOL_OPERATIONS,
         }
         return self.run(operations[name], request.model_dump(mode="json"), owner)
 
@@ -187,7 +190,7 @@ class Services:
         """Identical persisted, JSON-safe results for local jobs and Celery."""
         is_report = operation in (
             "risk", "optimize", "cashflow", "tax", "news_impact", "bot_eval", "forecast_compare",
-            "portfolio_attribution", *QUANT_OPERATIONS
+            "portfolio_attribution", "anomaly_scan", *QUANT_OPERATIONS
         )
         identifier = resource_id("report", {"operation": operation, **arguments})
         if is_report and identifier:
@@ -637,6 +640,22 @@ class Services:
                 risk_free_rate=req.risk_free_rate,
                 symbols=symbols,
             )
+        if operation == "anomaly_scan":
+            # Read-only: scans the owner's saved dataset; never touches strategies, risk or orders.
+            req = AnomalyScanRequest.model_validate(arguments)
+            return anomalies.scan_anomalies(
+                self.dataset(req.dataset_id, owner),
+                symbols=req.symbols,
+                fdr_q=req.fdr_q,
+                lookback=req.lookback,
+                dataset_id=req.dataset_id,
+            )
+        if operation == "pit_audit":
+            req = PitAuditRequest.model_validate(arguments)
+            return {
+                **research_lab.pit_audit(self.dataset(req.dataset_id, owner), self.store.list("news", owner)),
+                "dataset_id": req.dataset_id,
+            }
         if operation == "sec_filings":
             req = SecFilingsRequest.model_validate(arguments)
             return data_sources.sec_filings(req.symbol, req.forms, req.limit)

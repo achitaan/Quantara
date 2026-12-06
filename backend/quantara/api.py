@@ -33,6 +33,7 @@ from .config import Settings
 from .db import Store, now
 from .jobs import Jobs
 from .schemas import (
+    AnomalyScanRequest,
     ArxivPapersRequest,
     AttributionRequest,
     Backtest,
@@ -465,6 +466,7 @@ def create_app(settings=None, store=None):
         ("bot/evaluate", "bot_eval", BotEvalRequest),
         ("research/forecast-compare", "forecast_compare", ForecastCompareRequest),
         ("research/attribution", "portfolio_attribution", AttributionRequest),
+        ("research/anomalies", "anomaly_scan", AnomalyScanRequest),
         ("sources/sec", "sec_filings", SecFilingsRequest),
         ("sources/fred", "fred_series", FredSeriesRequest),
         ("sources/arxiv", "arxiv_papers", ArxivPapersRequest),

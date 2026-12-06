@@ -12,11 +12,14 @@ Standing research watches & experiment watcher:
     dataset_freshness       saved dataset latest bar age >= threshold days (stale data)
     portfolio_concentration saved portfolio top holding share >= threshold %
     job_watcher             newly failed/completed research jobs or stale datasets
+    anomaly_summary         Benjamini-Hochberg FDR-controlled anomaly scan (threshold = FDR q)
 
 Every number comes from Python over recorded owner-scoped data; no trades,
 portfolio edits, external purchases, arbitrary commands/MCP or paid API calls are
 ever executed. Alerts carry provenance (`as_of`, `data_through`, `stale_data`) and
-non-executing `suggested_actions` for follow-up studies.
+non-executing `suggested_actions` for follow-up studies. Monitors that respect quiet
+hours also respect the account's weekdays-only setting, and every kind honours its
+cooldown after an alert (manual "Run now" checks bypass both).
 """
 
 from datetime import datetime, timedelta, timezone
@@ -26,7 +29,7 @@ import logging
 
 from sqlalchemy import select
 
-from . import routine_settings, routines, timeline
+from . import anomalies, routine_settings, routines, timeline
 from .db import now
 from .quant_stats import (
     cointegration_analysis,
@@ -40,7 +43,7 @@ from .timeline import Entry
 log = logging.getLogger(__name__)
 
 STAT_KINDS = ("correlation_threshold", "volatility_regime", "cointegration_zscore")
-RESEARCH_KINDS = ("dataset_freshness", "portfolio_concentration", "job_watcher")
+RESEARCH_KINDS = ("dataset_freshness", "portfolio_concentration", "job_watcher", "anomaly_summary")
 KINDS = STAT_KINDS + RESEARCH_KINDS
 
 NOTIFY_MODES = ("timeline", "silent")
@@ -52,6 +55,7 @@ DEFAULT_THRESHOLDS = {
     "dataset_freshness": 3.0,
     "portfolio_concentration": 35.0,
     "job_watcher": 7.0,
+    "anomaly_summary": 0.10,
 }
 THRESHOLD_LABELS = {
     "correlation_threshold": "average correlation between 0 and 1",
@@ -60,6 +64,7 @@ THRESHOLD_LABELS = {
     "dataset_freshness": "max age in days between 0 and 365",
     "portfolio_concentration": "position share percent between 0 and 100",
     "job_watcher": "stale dataset age in days between 0 and 365",
+    "anomaly_summary": "false discovery rate q above 0 and at most 0.5",
 }
 EDITABLE = (
     "name",
@@ -148,6 +153,7 @@ def _threshold(kind, value):
         "dataset_freshness": 0 < value <= 365,
         "portfolio_concentration": 0 < value <= 100,
         "job_watcher": 0 < value <= 365,
+        "anomaly_summary": 0 < value <= 0.5,
     }[kind]
     if not ok or value != value or value == float("inf"):
         raise ValueError(f"The threshold must be {THRESHOLD_LABELS[kind]}")
@@ -155,7 +161,7 @@ def _threshold(kind, value):
 
 
 def _symbols(kind, symbols):
-    if kind in RESEARCH_KINDS:
+    if kind in RESEARCH_KINDS and kind != "anomaly_summary":
         return None
     if symbols is None:
         if kind == "cointegration_zscore":
@@ -211,6 +217,19 @@ def _check(store, owner, kind, dataset_id, portfolio_id, threshold, symbols):
         except KeyError:
             raise ValueError("Portfolio not found") from None
         return None, portfolio_id, threshold, None
+    if kind == "anomaly_summary":
+        # Optional dataset: without one, each check scans the newest saved non-fixture dataset.
+        if dataset_id:
+            try:
+                record = store.get("dataset", dataset_id, owner)
+            except KeyError:
+                raise ValueError("Dataset not found") from None
+            if symbols:
+                available = {bar["symbol"] for bar in record["bars"]}
+                missing = [s for s in symbols if s not in available]
+                if missing:
+                    raise ValueError("The dataset has no data for " + ", ".join(missing))
+        return dataset_id or None, None, threshold, symbols or None
     # job_watcher: optional dataset_id scope (validates ownership if supplied).
     if dataset_id:
         try:
@@ -747,6 +766,107 @@ def _eval_job_watcher(store, owner, monitor, at):
     }
 
 
+def _anomaly_dataset(store, owner, dataset_id):
+    """``(id, DatasetView)``: the chosen dataset, else the newest non-fixture one, else the newest."""
+    if dataset_id:
+        return dataset_id, _dataset(store, owner, dataset_id)
+    rows = store.list("dataset", owner)
+    real = [r for r in rows if not r.get("fixture")]
+    chosen = (real or rows)[-1:]
+    if not chosen:
+        raise ValueError("No saved dataset is available to scan for anomalies")
+    return chosen[0]["id"], DatasetView.model_validate(chosen[0])
+
+
+def _eval_anomaly_summary(store, owner, monitor, at):
+    """Read-only BH-FDR anomaly scan of the latest completed bar; never changes any record."""
+    dataset_id, dataset = _anomaly_dataset(store, owner, monitor.get("dataset_id"))
+    fdr_q = float(monitor.get("threshold") or DEFAULT_THRESHOLDS["anomaly_summary"])
+    scan = anomalies.scan_anomalies(
+        dataset,
+        symbols=monitor.get("symbols") or None,
+        fdr_q=fdr_q,
+        as_of=at,
+        dataset_id=dataset_id,
+    )
+    findings = scan["findings"]
+    triggered = bool(findings)
+    through = (scan["data_through"] or "")[:10]
+    found_keys = [(f["symbol"], f["detector"]) for f in findings]
+    lines = [
+        f"{monitor['name']}: {scan['summary']} "
+        f"(Dataset {dataset.name} [dataset:{dataset_id}], as of {at.isoformat()}.)"
+    ]
+    for finding in findings[:5]:
+        lines.append(f"- {finding['plain_explanation']}")
+    actions = []
+    if findings:
+        first = findings[0]
+        subject = first["symbol"] if first["symbol"] != anomalies.BASKET else "the basket"
+        actions = [
+            {
+                "label": "Diagnose the market regime",
+                "prompt": f"Run read-only regime diagnostics on dataset {dataset.name} around {subject}'s latest bar.",
+                "tool": "regime_diagnostics",
+            },
+            {
+                "label": "Check tail risk",
+                "prompt": f"Analyze tail risk and non-normality for {subject} on dataset {dataset.name}, without changing any strategy or risk limit.",
+                "tool": "quant_distribution",
+            },
+            {
+                "label": "Audit the data point in time",
+                "prompt": f"Run a point-in-time audit of dataset {dataset.name} to rule out a data error behind this anomaly.",
+                "tool": "pit_audit",
+            },
+        ]
+    meta = {
+        "monitor_id": monitor["id"],
+        "monitor_kind": "anomaly_summary",
+        "metric_value": float(len(findings)),
+        "threshold": fdr_q,
+        "as_of": scan["as_of"],
+        "dataset_id": dataset_id,
+        "dataset_version": scan["dataset_version"],
+        "data_through": scan["data_through"],
+        "stale_data": scan["stale_data"],
+        "fixture": scan["fixture"],
+        "source": scan["source"],
+        "symbols": scan["symbols"],
+        "tests_run": scan["tests_run"],
+        "fdr_q": scan["fdr_q"],
+        "lookback": scan["lookback"],
+        "suppressed_by_fdr_count": scan["suppressed_by_fdr_count"],
+        "findings": [
+            {
+                k: f.get(k)
+                for k in (
+                    "symbol", "detector", "bar_timestamp", "observed", "baseline", "robust_scale",
+                    "z_score", "p_value", "q_value", "fdr_significant", "plain_explanation",
+                )
+            }
+            for f in findings[:10]
+        ],
+        "advisory_only": True,
+        "read_only": True,
+        "suggested_actions": actions,
+    }
+    return {
+        "value": float(len(findings)),
+        "triggered": triggered,
+        "stale_data": bool(scan["stale_data"]),
+        "event_hash": _event_hash(
+            ["anomaly_summary", scan["dataset_version"], scan["data_through"], found_keys]
+        ),
+        "content": "\n".join(lines),
+        "meta": meta,
+        "summary": (
+            f"{len(findings)} of {scan['tests_run']} tests survived BH-FDR q={fdr_q:g} "
+            f"({scan['suppressed_by_fdr_count']} raw p<=0.05 suppressed; through {through})"
+        ),
+    }
+
+
 def _evaluate_payload(store, owner, monitor, at):
     kind = monitor["kind"]
     if kind in STAT_KINDS:
@@ -755,6 +875,8 @@ def _evaluate_payload(store, owner, monitor, at):
         return _eval_dataset_freshness(store, owner, monitor, at)
     if kind == "portfolio_concentration":
         return _eval_portfolio_concentration(store, owner, monitor, at)
+    if kind == "anomaly_summary":
+        return _eval_anomaly_summary(store, owner, monitor, at)
     return _eval_job_watcher(store, owner, monitor, at)
 
 
@@ -764,6 +886,17 @@ def _in_quiet_hours(store, owner, monitor, at):
     settings = routine_settings.load(store, owner)
     tz = routine_settings.zone(settings.timezone)
     return routine_settings.in_quiet(settings.quiet_hours, at.astimezone(tz))
+
+
+def _is_weekend_deferred(store, owner, monitor, at):
+    """A quiet-hours-respecting monitor waits for a weekday when the account is weekdays-only."""
+    if not monitor.get("respect_quiet_hours"):
+        return False
+    settings = routine_settings.load(store, owner)
+    if not settings.weekdays_only:
+        return False
+    tz = routine_settings.zone(settings.timezone)
+    return at.astimezone(tz).weekday() >= 5
 
 
 def _in_cooldown(monitor, at):
@@ -804,7 +937,7 @@ def evaluate_monitor(store, owner, monitor, at, *, manual=False):
     entry = None
     trace_outcome = "ok"
     trace_note = outcome["summary"]
-    deferred_quiet = False
+    deferred = False
 
     if not triggered:
         trace_outcome = "unchanged" if monitor.get("last_value") == value else "ok"
@@ -818,10 +951,17 @@ def evaluate_monitor(store, owner, monitor, at, *, manual=False):
         trace_outcome = "deduped"
         trace_note = f"Already alerted today: {outcome['summary']}"
     elif not manual and _in_quiet_hours(store, owner, monitor, at):
-        deferred_quiet = True
+        deferred = True
         trace_outcome = "quiet_hours"
         trace_note = f"Deferred during quiet hours: {outcome['summary']}"
-    elif not manual and is_research and _in_cooldown(monitor, at):
+    elif not manual and _is_weekend_deferred(store, owner, monitor, at):
+        deferred = True
+        trace_outcome = "weekend_deferred"
+        trace_note = f"Deferred to a weekday (weekdays only): {outcome['summary']}"
+    elif not manual and _in_cooldown(monitor, at):
+        # Every kind honours its cooldown after an alert; _in_cooldown is False until one was posted.
+        # A cooldown defers rather than consumes the day, so a stat alert can follow once it ends.
+        deferred = True
         trace_outcome = "cooldown"
         trace_note = f"Within cooldown: {outcome['summary']}"
     else:
@@ -850,7 +990,7 @@ def evaluate_monitor(store, owner, monitor, at, *, manual=False):
             if entry:
                 saved["last_triggered_at"] = at.isoformat()
                 saved["last_event_hash"] = event_hash
-            if not deferred_quiet:
+            if not deferred:
                 saved["last_period"] = period
         _append_trace(saved, at, trace_outcome, trace_note, stale_data=stale_data, value=value)
     return entry

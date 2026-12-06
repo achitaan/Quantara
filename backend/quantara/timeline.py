@@ -32,6 +32,7 @@ ROUTINE_LABELS = {
     "cash_flow": ("cash-flow notice", "cash-flow notices"),
     "weekly_review": ("weekly review", "weekly reviews"),
     "follow_up": ("follow-up", "follow-ups"),
+    "research_ideas": ("research idea", "research ideas"),
 }
 
 

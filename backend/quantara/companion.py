@@ -215,6 +215,7 @@ MonitorKind = Literal[
     "dataset_freshness",
     "portfolio_concentration",
     "job_watcher",
+    "anomaly_summary",
 ]
 MonitorNotifyMode = Literal["timeline", "silent"]
 

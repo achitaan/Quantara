@@ -13,12 +13,15 @@ from . import context as prompt_context, mcp_client, routine_settings, screener,
 from .jobs import resource_id
 from .accounting import ledger
 from .schemas import (
+    AnomalyScanRequest,
     ArxivPapersRequest,
+    AttributionRequest,
     Backtest,
     Cashflow,
     CointegrationRequest,
     CovarianceRequest,
     DistributionRequest,
+    ForecastCompareTool,
     FredSeriesRequest,
     FundamentalsRequest,
     HrpRequest,
@@ -26,7 +29,9 @@ from .schemas import (
     InspectRecord,
     MonteCarloRequest,
     Optimize,
+    PitAuditRequest,
     Portfolio,
+    RegimeDiagnosticsRequest,
     RegimeRequest,
     RiskRequest,
     SearchDocuments,
@@ -76,7 +81,32 @@ TOOL_SCHEMAS = {
     "fetch_fred_series": FredSeriesRequest,
     "search_arxiv_papers": ArxivPapersRequest,
     "fetch_fundamentals": FundamentalsRequest,
+    "audit_dataset_pit": PitAuditRequest,
+    "diagnose_regimes": RegimeDiagnosticsRequest,
+    "compare_forecasts": ForecastCompareTool,
+    "attribute_portfolio": AttributionRequest,
+    "scan_anomalies": AnomalyScanRequest,
 }
+# Read-only research lab studies, saved as reports. They read saved datasets, backtests and paper
+# accounts and never change a strategy, a risk limit, a paper account or an order.
+LAB_TOOLS = (
+    "audit_dataset_pit",
+    "diagnose_regimes",
+    "compare_forecasts",
+    "attribute_portfolio",
+    "scan_anomalies",
+)
+LAB_TOOL_OPERATIONS = {
+    "audit_dataset_pit": "pit_audit",
+    "diagnose_regimes": "regime_diagnostics",
+    "compare_forecasts": "forecast_compare",
+    "attribute_portfolio": "portfolio_attribution",
+    "scan_anomalies": "anomaly_scan",
+}
+LAB_NOTE = (
+    "This research lab tool is read-only: it changed no strategy, risk limit, paper account or order. "
+    "State its assumptions and uncertainty, and cite it only with its [report:R1] token."
+)
 # Statistical studies of a saved dataset (saved as reports) and public-data connectors (cited as [web:...]).
 QUANT_TOOLS = (
     "analyze_covariance",
@@ -115,6 +145,11 @@ TOOL_DESCRIPTIONS = {
     "fetch_fred_series": "Latest observations of a FRED economic series such as DGS10, T10Y2Y, FEDFUNDS, CPIAUCSL, VIXCLS or UNRATE. Cite the returned source with its [web:W1] token.",
     "search_arxiv_papers": "Search arXiv research papers (quantitative finance by default) for a query and return titles, authors and links. Cite results with their [web:W1] tokens.",
     "fetch_fundamentals": "Valuation and profitability ratios for a ticker from Yahoo Finance. Cite the returned source with its [web:W1] token.",
+    "audit_dataset_pit": "Read-only point-in-time audit of a saved dataset: lookahead, adjusted-price, survivorship, timestamp and news-availability leakage checks.",
+    "diagnose_regimes": "Read-only causal market regime diagnostics (volatility, trend, CUSUM breaks, correlation, a 2-state Hamilton model labelled retrospective) on a saved dataset, optionally bucketing one saved backtest or paper account by the prior bar's regime.",
+    "compare_forecasts": "Read-only walk-forward comparison of baseline forecasts of one symbol's forward return on a saved dataset: CRPS, MASE, interval calibration and Diebold-Mariano tests against the benchmark.",
+    "attribute_portfolio": "Read-only attribution of one saved backtest or paper account: exact P&L and cost reconciliation, Brinson-Fachler allocation and selection, and Newey-West (HAC) factor regressions. Give exactly one of backtest_id or paper_id.",
+    "scan_anomalies": "Read-only anomaly scan of the latest bar of a saved dataset (return outliers, volatility spikes, volume surges, overnight gaps, correlation breaks) with robust MAD z-scores and Benjamini-Hochberg false discovery rate control; reports tests_run, provenance and what the correction filtered out.",
 }
 
 # Explicit technical patterns (trigger whenever a dataset is in scope).
@@ -399,6 +434,24 @@ TOOL_TO_OPERATION = {
     "search_arxiv_papers": "arxiv_papers",
     "fetch_fundamentals": "fundamentals",
 }
+
+
+def lab_takeaways(name, result):
+    """Exact sentences from a research lab result: its own takeaways, or the PIT audit's findings."""
+    takeaways = result.get("statistical_takeaways") if isinstance(result, dict) else None
+    if isinstance(takeaways, list) and takeaways:
+        return [str(t)[:500] for t in takeaways][:10]
+    if name == "audit_dataset_pit" and isinstance(result, dict):
+        lines = [
+            f"Point-in-time audit status: {result.get('status')} over {result.get('bars_count')} bars "
+            f"of {len(result.get('symbols') or [])} symbol(s), {result.get('first_bar')} to {result.get('last_bar')}."
+        ]
+        for issue in (result.get("issues") or [])[:5]:
+            lines.append(f"{issue.get('severity')}: {issue.get('detail')}")
+        for note in (result.get("warnings") or [])[:3]:
+            lines.append(f"warning: {note}")
+        return [line[:500] for line in lines]
+    return []
 
 
 def with_takeaways(result):
@@ -841,6 +894,7 @@ class LocalAgent:
             "forecast_cashflow": "cashflow",
             "research_tax": "tax",
             **TOOL_TO_OPERATION,
+            **LAB_TOOL_OPERATIONS,
         }
         latest = {}
         for report in self.store.list("report", owner):
@@ -862,6 +916,9 @@ class LocalAgent:
                 "regime": ("regime", "ewma"),
                 "monte_carlo": ("monte carlo", "bootstrap"),
                 "hrp": ("hrp", "hierarchical risk"),
+                "anomaly_scan": ("anomal", "outlier"),
+                "portfolio_attribution": ("attribution", "brinson"),
+                "forecast_compare": ("crps", "forecast comparison", "compare forecasts"),
             }.items()
             if any(word in query for word in words)
         ]
@@ -1042,6 +1099,17 @@ class LocalAgent:
                     "note": TAKEAWAY_NOTE,
                     "result": model_preview(compact_result(body)),
                 }
+            elif name in LAB_TOOLS:
+                body = {k: v for k, v in result.items() if k not in ("statistical_takeaways", "summary")}
+                output = {
+                    "citation": output["citation"],
+                    "read_only": True,
+                    "statistical_takeaways": lab_takeaways(name, result),
+                    "note": TAKEAWAY_NOTE + " " + LAB_NOTE,
+                    "result": model_preview(compact_result(body)),
+                }
+                if isinstance(result.get("summary"), str):
+                    output["summary"] = result["summary"][:1500]
             return output, {
                 "name": name,
                 "arguments": validated.model_dump(mode="json"),
@@ -1104,6 +1172,8 @@ class LocalAgent:
             "Call a connected external tool (names starting with mcp__) when the user needs current articles, web or paper search results; "
             "cite those only with the [web:W1] style tokens it returns, and say plainly when it returns nothing or an error. "
             "Call analyze_covariance, analyze_distribution, test_cointegration, analyze_regime, simulate_monte_carlo or allocate_hrp for statistical questions about a saved dataset; " + TAKEAWAY_NOTE + " "
+            "Call the read-only research lab tools audit_dataset_pit, diagnose_regimes, compare_forecasts, attribute_portfolio or scan_anomalies "
+            "for point-in-time audits, regime diagnostics, forecast comparisons, P&L attribution or anomaly scans; they never change strategies, risk limits or orders. "
             "Call fetch_sec_filings, fetch_fred_series, search_arxiv_papers or fetch_fundamentals for filings, macro series, research papers or ratios, and cite them only with their [web:W1] tokens. "
             "Quote saved results for existing numerical facts. "
             "When the user explicitly requests an analytical tool, call it. "

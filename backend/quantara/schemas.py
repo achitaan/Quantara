@@ -564,6 +564,27 @@ class ForecastCompareRequest(Schema):
     seed: int = Field(default=42, ge=0, le=2147483647)
 
 
+class ForecastCompareTool(Schema):
+    """The assistant's read-only forecast comparison: Python baselines only, no nested model calls."""
+
+    dataset_id: str
+    symbol: Symbol
+    horizon: int = Field(default=1, ge=1, le=20)
+    min_train: int = Field(default=60, ge=20, le=500)
+    step: int = Field(default=1, ge=1, le=20)
+    nominal_coverage: float = Field(default=0.90, ge=0.50, le=0.99, allow_inf_nan=False)
+    seed: int = Field(default=42, ge=0, le=2147483647)
+
+
+class AnomalyScanRequest(Schema):
+    """Read-only anomaly scan of a saved dataset's latest bar with Benjamini-Hochberg FDR control."""
+
+    dataset_id: str
+    symbols: Symbols | None = None
+    fdr_q: Positive = Field(default=0.10, le=0.50)
+    lookback: int = Field(default=60, ge=20, le=252)
+
+
 class MonteCarloRequest(Schema):
     dataset_id: str
     weights: PortfolioWeights | None = None
