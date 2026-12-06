@@ -515,6 +515,24 @@ class RegimeRequest(Schema):
     window: int = Field(default=20, ge=2, le=250)
 
 
+class RegimeDiagnosticsRequest(Schema):
+    """Causal regime diagnostics; optionally conditions one saved backtest or paper account."""
+
+    dataset_id: str
+    symbols: Symbols | None = None
+    weights: PortfolioWeights | None = None
+    window: int = Field(default=20, ge=5, le=252)
+    trend_window: int = Field(default=60, ge=10, le=252)
+    backtest_id: str | None = None
+    paper_id: str | None = None
+
+    @model_validator(mode="after")
+    def one_strategy_source(self):
+        if self.backtest_id is not None and self.paper_id is not None:
+            raise ValueError("Specify either backtest_id or paper_id, not both")
+        return self
+
+
 class MonteCarloRequest(Schema):
     dataset_id: str
     weights: PortfolioWeights | None = None

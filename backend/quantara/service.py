@@ -28,6 +28,7 @@ from .schemas import (
     NewsImpact,
     NewsImport,
     Optimize,
+    RegimeDiagnosticsRequest,
     RegimeRequest,
     RiskRequest,
     SecFilingsRequest,
@@ -44,7 +45,7 @@ def payload(record):
 
 
 # Statistical operations over a saved dataset are saved as reports, so every figure stays inspectable.
-QUANT_OPERATIONS = ("covariance", "distribution", "cointegration", "regime", "monte_carlo", "hrp")
+QUANT_OPERATIONS = ("covariance", "distribution", "cointegration", "regime", "monte_carlo", "hrp", "regime_diagnostics")
 # Public-data connectors: results carry `sources` (title, url, snippet, provider) for citation.
 SOURCE_OPERATIONS = ("sec_filings", "fred_series", "arxiv_papers", "fundamentals")
 REVIEW_TRIGGERS = ("manual", "signal_flip", "disagreement", "regime_change", "breaker_transition", "scheduled_review")
@@ -95,6 +96,7 @@ class Services:
             "regime": RegimeRequest,
             "monte_carlo": MonteCarloRequest,
             "hrp": HrpRequest,
+            "regime_diagnostics": RegimeDiagnosticsRequest,
         }[operation]
         req = schema.model_validate(arguments)
         dataset = self.dataset(req.dataset_id, owner)
@@ -106,6 +108,17 @@ class Services:
             result = quant_stats.cointegration_analysis(dataset, req.symbol_a, req.symbol_b)
         elif operation == "regime":
             result = quant_stats.regime_analysis(dataset, req.symbols, req.weights, req.window)
+        elif operation == "regime_diagnostics":
+            curve, source = self.strategy_equity(req, owner)
+            result = quant_stats.regime_diagnostics(
+                dataset,
+                req.symbols,
+                req.weights,
+                req.window,
+                req.trend_window,
+                equity_curve=curve,
+                strategy_source=source,
+            )
         elif operation == "monte_carlo":
             result = quant_stats.monte_carlo_analysis(
                 dataset, req.weights, req.horizon_days, req.paths, req.seed
@@ -113,6 +126,27 @@ class Services:
         else:
             result = quant_stats.hrp_allocation(dataset, req.symbols)
         return {**result, "dataset_id": req.dataset_id, "dataset_version": market.version(dataset)}
+
+    def strategy_equity(self, req, owner):
+        """The owner's saved backtest or paper-account equity curve, if one was requested."""
+        if req.backtest_id is not None:
+            kind, identifier = "backtest", req.backtest_id
+        elif req.paper_id is not None:
+            kind, identifier = "paper", req.paper_id
+        else:
+            return None, None
+        record = self.store.get(kind, identifier, owner)
+        curve = (record.get("state") or {}).get("equity") or []
+        if len(curve) < 3:
+            raise ValueError(f"The {kind} has fewer than three equity points to condition on regimes")
+        source_dataset = (record.get("config") or {}).get("dataset_id")
+        return curve, {
+            "kind": kind,
+            "id": identifier,
+            "name": record.get("name"),
+            "dataset_id": source_dataset,
+            "same_dataset": source_dataset == req.dataset_id,
+        }
 
     def tool(self, name, request, owner):
         if name == "inspect_saved_record":

@@ -16,7 +16,8 @@ from scipy import stats
 from scipy.cluster.hierarchy import leaves_list, linkage
 from scipy.spatial.distance import squareform
 
-from .market import aligned_prices, daily_prices
+from .market import aligned_prices, daily_prices, version
+from .serialization import clean
 
 TRADING_DAYS = 252
 EWMA_LAMBDA = 0.94
@@ -962,3 +963,750 @@ def hrp_allocation(dataset, symbols=None):
             "statistical_takeaways": takeaways,
         }
     )
+
+
+# --------------------------------------------------------------------------
+# 7. causal regime diagnostics
+# --------------------------------------------------------------------------
+#
+# Five separate layers. Layers 1, 2 and 4 are strictly causal: the value at bar
+# t reads only returns[: t + 1], so changing any later bar cannot change it.
+# Layer 3 (Hamilton 1989 Markov switching) is estimated by EM on the whole
+# sample and is therefore retrospective, even its "filtered" probabilities.
+# Layer 5 buckets returns on bar t by the causal regime known at the close of
+# bar t - 1. Every layer is descriptive and advisory (Bulla et al. 2011); none
+# of it changes a strategy.
+
+REGIME_DIAGNOSTICS_VERSION = "regime-diagnostics-1"
+VOL_REGIMES = ("low", "normal", "elevated")
+TREND_REGIMES = ("uptrend", "sideways", "drawdown", "stress")
+WARMUP = "warmup"
+MIN_PRIOR_OBSERVATIONS = 20
+LOW_PERCENTILE, HIGH_PERCENTILE = 100 / 3, 200 / 3
+STRESS_DRAWDOWN, DRAWDOWN_LEVEL = -0.15, -0.05
+UPTREND_RATIO = 1.01
+MS_MIN_OBSERVATIONS = 60
+MS_MAX_ITERATIONS = 100
+MS_TOLERANCE = 1e-6
+MS_VARIANCE_FLOOR = 1e-10
+CUSUM_K, CUSUM_H = 0.5, 5.0
+CORRELATION_SPIKE = 0.15
+REGIME_REFERENCES = [
+    "Hamilton, J. D. (1989). A New Approach to the Economic Analysis of Nonstationary Time "
+    "Series and the Business Cycle. Econometrica 57(2), 357-384. doi:10.2307/1912559",
+    "Kim, C.-J. (1994). Dynamic linear models with Markov-switching. Journal of Econometrics 60, 1-22",
+    "Ang, A. & Timmermann, A. (2012). Regime Changes and Financial Markets. "
+    "Annual Review of Financial Economics 4, 313-337",
+    "Bulla, J., Mergner, S., Bulla, I., Sesboue, A. & Chesneau, C. (2011). Markov-switching "
+    "asset allocation: do profitable strategies exist? Journal of Asset Management 12, "
+    "330-343. doi:10.1057/jam.2010.27",
+    "Page, E. S. (1954). Continuous inspection schemes. Biometrika 41(1/2), 100-115",
+]
+
+
+def _day(stamp):
+    return pd.Timestamp(stamp).strftime("%Y-%m-%d")
+
+
+def _finite(value):
+    return None if value is None or not np.isfinite(value) else float(value)
+
+
+def _causal_vol_labels(r, window):
+    """Trailing-window volatility ranked only among the volatilities known at each bar."""
+    n = len(r)
+    vols = np.full(n, np.nan)
+    percentiles = np.full(n, np.nan)
+    labels = [WARMUP] * n
+    for t in range(window - 1, n):
+        vols[t] = float(np.std(r[t - window + 1 : t + 1], ddof=1)) * sqrt(TRADING_DAYS)
+        history = vols[window - 1 : t + 1]
+        if len(history) - 1 < MIN_PRIOR_OBSERVATIONS:
+            continue
+        current = vols[t]
+        percentile = (
+            (np.sum(history < current) + 0.5 * np.sum(history == current)) / len(history) * 100
+        )
+        percentiles[t] = percentile
+        labels[t] = (
+            "low"
+            if percentile < LOW_PERCENTILE
+            else "elevated"
+            if percentile >= HIGH_PERCENTILE
+            else "normal"
+        )
+    return vols, percentiles, labels
+
+
+def _trend_labels(r, trend_window):
+    """Expanding-peak drawdown and trailing SMA ratio of the cumulative return index."""
+    n = len(r)
+    level = np.cumprod(1 + r)
+    peak = np.maximum.accumulate(np.maximum(level, 1.0))  # the starting value 1 is a peak too
+    drawdown = level / peak - 1
+    ratios = np.full(n, np.nan)
+    labels = [WARMUP] * n
+    for t in range(trend_window - 1, n):
+        sma = float(np.mean(level[t - trend_window + 1 : t + 1]))
+        ratios[t] = level[t] / sma - 1
+        d = drawdown[t]
+        labels[t] = (
+            "stress"
+            if d <= STRESS_DRAWDOWN
+            else "drawdown"
+            if d <= DRAWDOWN_LEVEL
+            else "uptrend"
+            if level[t] > UPTREND_RATIO * sma
+            else "sideways"
+        )
+    return drawdown, ratios, labels
+
+
+def _regime_summary(labels, states):
+    """Counts, shares, empirical transition matrix and durations of a labelled series."""
+    labelled = [label for label in labels if label in states]
+    counts = {s: labelled.count(s) for s in states}
+    total = len(labelled)
+    shares = {s: (counts[s] / total * 100 if total else None) for s in states}
+    moves = {a: {b: 0 for b in states} for a in states}
+    for before, after in zip(labels[:-1], labels[1:]):
+        if before in moves and after in moves[before]:
+            moves[before][after] += 1
+    matrix, expected = {}, {}
+    for a in states:
+        row = sum(moves[a].values())
+        matrix[a] = {b: (moves[a][b] / row if row else None) for b in states}
+        stay = matrix[a][a]
+        expected[a] = None if stay is None or stay >= 1 else 1 / (1 - stay)
+    runs = {s: [] for s in states}
+    current, length = None, 0
+    for label in labels:
+        if label == current:
+            length += 1
+            continue
+        if current in runs:
+            runs[current].append(length)
+        current, length = label, 1
+    if current in runs:
+        runs[current].append(length)
+    average = {s: (float(np.mean(v)) if v else None) for s, v in runs.items()}
+    return {
+        "labelled_observations": total,
+        "counts": counts,
+        "shares_pct": shares,
+        "transition_counts": moves,
+        "transition_matrix": matrix,
+        "expected_duration_bars": expected,
+        "average_duration_bars": average,
+    }
+
+
+def _normal_logpdf(r, mean, variance):
+    return -0.5 * (np.log(2 * np.pi * variance) + (r[:, None] - mean) ** 2 / variance)
+
+
+def _hamilton_filter(logf, transition, initial):
+    """Hamilton (1989) forward filter in log space: P(S_t | I_t) and the log-likelihood."""
+    n = len(logf)
+    filtered = np.empty((n, 2))
+    predicted = np.empty((n, 2))
+    loglik = 0.0
+    prior = initial
+    for t in range(n):
+        predicted[t] = prior
+        joint = np.log(np.maximum(prior, 1e-300)) + logf[t]
+        top = joint.max()
+        weights = np.exp(joint - top)
+        total = weights.sum()
+        filtered[t] = weights / total
+        loglik += top + log(total)
+        prior = filtered[t] @ transition
+    return filtered, predicted, loglik
+
+
+def _kim_smoother(filtered, predicted, transition):
+    """Kim (1994) backward smoother: P(S_t | I_T) and summed joint transition probabilities."""
+    n = len(filtered)
+    smoothed = np.empty_like(filtered)
+    smoothed[-1] = filtered[-1]
+    joint_sum = np.zeros((2, 2))
+    for t in range(n - 2, -1, -1):
+        ratio = smoothed[t + 1] / np.maximum(predicted[t + 1], 1e-300)
+        joint = filtered[t][:, None] * transition * ratio[None, :]
+        joint /= max(joint.sum(), 1e-300)
+        smoothed[t] = joint.sum(axis=1)
+        joint_sum += joint
+    return smoothed, joint_sum
+
+
+def _markov_switching(r, stamps, window):
+    """Two-state Gaussian Markov-switching model fitted by EM (Baum-Welch / Hamilton-Kim)."""
+    n = len(r)
+    scope = "full_sample_retrospective"
+    if n < MS_MIN_OBSERVATIONS:
+        return {
+            "status": "insufficient_sample",
+            "estimation_scope": scope,
+            "reason": (
+                f"The Markov-switching model needs at least {MS_MIN_OBSERVATIONS} daily returns "
+                f"to estimate two means, two variances and a transition matrix; found {n}."
+            ),
+            "observations": n,
+        }
+    rolling = (
+        pd.Series(r).rolling(window, min_periods=2).std(ddof=1).bfill().to_numpy()
+    )
+    high = rolling > np.median(rolling)
+    if high.all() or not high.any():
+        spread = np.abs(r - r.mean())
+        high = spread > np.median(spread)
+    if high.all() or not high.any():
+        return {
+            "status": "degenerate",
+            "estimation_scope": scope,
+            "reason": "Returns show no variation, so two volatility states cannot be separated.",
+            "observations": n,
+        }
+    mean = np.array([r[~high].mean(), r[high].mean()])
+    variance = np.maximum(np.array([r[~high].var(), r[high].var()]), MS_VARIANCE_FLOOR)
+    transition = np.array([[0.95, 0.05], [0.05, 0.95]])
+    initial = np.array([0.5, 0.5])
+
+    def expectation(mean, variance, transition, initial):
+        filtered, predicted, loglik = _hamilton_filter(
+            _normal_logpdf(r, mean, variance), transition, initial
+        )
+        smoothed, joint = _kim_smoother(filtered, predicted, transition)
+        return filtered, smoothed, joint, loglik
+
+    filtered, smoothed, joint, loglik = expectation(mean, variance, transition, initial)
+    converged, iterations, status = False, 0, "estimated"
+    for iterations in range(1, MS_MAX_ITERATIONS + 1):
+        mass = smoothed.sum(axis=0)
+        if mass.min() < 1e-8:
+            status = "collapsed"
+            break
+        mean = (smoothed * r[:, None]).sum(axis=0) / mass
+        variance = np.maximum(
+            (smoothed * (r[:, None] - mean) ** 2).sum(axis=0) / mass, MS_VARIANCE_FLOOR
+        )
+        transition = joint / np.maximum(joint.sum(axis=1, keepdims=True), 1e-300)
+        initial = smoothed[0]
+        filtered, smoothed, joint, updated = expectation(mean, variance, transition, initial)
+        change, loglik = updated - loglik, updated
+        if abs(change) < MS_TOLERANCE:
+            converged = True
+            break
+    if variance[0] > variance[1]:  # state 0 is always the lower-volatility state
+        order = [1, 0]
+        mean, variance = mean[order], variance[order]
+        transition = transition[order][:, order]
+        filtered, smoothed = filtered[:, order], smoothed[:, order]
+
+    leave = transition[0, 1] + transition[1, 0]
+    stationary = (
+        [transition[1, 0] / leave, transition[0, 1] / leave] if leave > 0 else [None, None]
+    )
+    states = {}
+    for k, name in enumerate(("low_vol", "high_vol")):
+        stay = float(transition[k, k])
+        states[name] = {
+            "mean_ann": float(mean[k] * TRADING_DAYS),
+            "vol_ann": float(sqrt(variance[k] * TRADING_DAYS)),
+            "mean_daily": float(mean[k]),
+            "vol_daily": float(sqrt(variance[k])),
+            "expected_duration_bars": None if stay >= 1 else 1 / (1 - stay),
+            "stationary_prob": stationary[k],
+            "smoothed_share": float(smoothed[:, k].mean()),
+        }
+    return {
+        "status": status,
+        "estimation_scope": scope,
+        "scope_warning": (
+            "EM parameters (means, variances, transition matrix) are estimated on the full sample, "
+            "so even the 'filtered' probabilities use information from after each date through "
+            "those parameters. This layer is a retrospective description, never a causal signal."
+        ),
+        "observations": n,
+        "converged": converged,
+        "iterations": iterations,
+        "log_likelihood": float(loglik),
+        "tolerance": MS_TOLERANCE,
+        "max_iterations": MS_MAX_ITERATIONS,
+        "variance_floor": MS_VARIANCE_FLOOR,
+        "states": states,
+        "transition_matrix": transition.tolist(),
+        "timestamps": stamps,
+        "filtered_prob_high_vol": filtered[:, 1].tolist(),
+        "smoothed_prob_high_vol": smoothed[:, 1].tolist(),
+        "current_filtered_prob_high_vol": float(filtered[-1, 1]),
+        "current_smoothed_prob_high_vol": float(smoothed[-1, 1]),
+    }
+
+
+def _rolling_correlation(asset_returns, window):
+    """Average pairwise correlation over the trailing window, and its strictly prior median."""
+    n = len(asset_returns)
+    correlation = np.full(n, np.nan)
+    for t in range(window - 1, n):
+        block = asset_returns[t - window + 1 : t + 1]
+        if (block.std(axis=0, ddof=1) < 1e-14).any():
+            continue
+        value = _mean_offdiag(np.corrcoef(block, rowvar=False))
+        if value is not None:
+            correlation[t] = value
+    medians = np.full(n, np.nan)
+    spikes = [None] * n
+    for t in range(n):
+        prior = correlation[:t]
+        prior = prior[np.isfinite(prior)]
+        if len(prior) < MIN_PRIOR_OBSERVATIONS or not np.isfinite(correlation[t]):
+            continue
+        medians[t] = float(np.median(prior))
+        spikes[t] = bool(correlation[t] - medians[t] > CORRELATION_SPIKE)
+    return correlation, medians, spikes
+
+
+def _volatility_cusum(r, stamps):
+    """Page (1954) two-sided CUSUM on |return| standardized by its past since the last break."""
+    x = np.abs(r)
+    n = len(x)
+    upper = np.full(n, np.nan)
+    lower = np.full(n, np.nan)
+    breaks = []
+    start, up, down = 0, 0.0, 0.0
+    for t in range(n):
+        reference = x[start:t]
+        if len(reference) < MIN_PRIOR_OBSERVATIONS:
+            continue
+        spread = float(reference.std(ddof=1))
+        if spread < 1e-14:
+            continue
+        z = (x[t] - float(reference.mean())) / spread
+        up = max(0.0, up + z - CUSUM_K)
+        down = max(0.0, down - z - CUSUM_K)
+        upper[t], lower[t] = up, down
+        if up > CUSUM_H or down > CUSUM_H:
+            direction = "up" if up >= down else "down"
+            breaks.append(
+                {"timestamp": stamps[t], "direction": direction, "cusum_stat": max(up, down)}
+            )
+            start, up, down = t, 0.0, 0.0
+    return upper, lower, breaks
+
+
+def _conditional_stats(values, total):
+    x = np.asarray(values, dtype=float)
+    n = len(x)
+    base = {
+        "observations": n,
+        "share_pct": (n / total * 100) if total else None,
+    }
+    if n == 0:
+        return {
+            **base,
+            "annualized_return": None,
+            "annualized_vol": None,
+            "sharpe": None,
+            "hit_rate": None,
+            "worst_bar": None,
+        }
+    annual = float(x.mean() * TRADING_DAYS)
+    vol = float(x.std(ddof=1) * sqrt(TRADING_DAYS)) if n >= 2 else None
+    return {
+        **base,
+        "annualized_return": annual,
+        "annualized_vol": vol,
+        "sharpe": annual / vol if vol is not None and vol > 1e-12 else None,
+        "hit_rate": float((x > 0).mean()),
+        "worst_bar": float(x.min()),
+    }
+
+
+def _bucket(values, labels, states):
+    total = sum(1 for label in labels if label in states)
+    return {
+        s: _conditional_stats([v for v, label in zip(values, labels) if label == s], total)
+        for s in states
+    }
+
+
+def _equity_daily_returns(equity_curve):
+    """Daily close-to-close returns of an equity curve, keyed by UTC calendar date."""
+    if isinstance(equity_curve, pd.Series):
+        series = equity_curve.astype(float)
+        index = pd.DatetimeIndex(series.index)
+        series.index = index.tz_localize("UTC") if index.tz is None else index.tz_convert("UTC")
+    else:
+        rows = [p for p in equity_curve if p.get("equity") is not None]
+        series = pd.Series(
+            [float(p["equity"]) for p in rows],
+            index=pd.to_datetime([p["timestamp"] for p in rows], utc=True),
+        )
+    series = series.sort_index()
+    daily = series.groupby(series.index.floor("D")).last()
+    previous = daily.shift(1)
+    returns = (daily / previous - 1)[previous > 0]
+    return returns[np.isfinite(returns.to_numpy())]
+
+
+def _strategy_regime_performance(equity_curve, dates, vol_labels, trend_labels):
+    """Bucket strategy returns on bar t by the causal regime known at the close of bar t - 1."""
+    returns = _equity_daily_returns(equity_curve)
+    positions = dates.get_indexer(returns.index)
+    values, vol_prior, trend_prior, bars = [], [], [], []
+    for stamp, value, position in zip(returns.index, returns.to_numpy(), positions):
+        if position < 1:  # not a dataset bar, or no prior bar with a label
+            continue
+        values.append(float(value))
+        vol_prior.append(vol_labels[position - 1])
+        trend_prior.append(trend_labels[position - 1])
+        bars.append(
+            {
+                "timestamp": _day(stamp),
+                "prior_timestamp": _day(dates[position - 1]),
+                "return": float(value),
+                "vol_prior": vol_labels[position - 1],
+                "trend_prior": trend_labels[position - 1],
+            }
+        )
+    return {
+        "alignment": (
+            "Strategy return on bar t (equity at close t over close t-1, minus 1) is bucketed by "
+            "the causal regime label computed at the close of bar t-1."
+        ),
+        "strategy_observations": int(len(returns)),
+        "aligned_observations": len(values),
+        "unaligned_observations": int(len(returns) - len(values)),
+        "by_vol_regime": _bucket(values, vol_prior, VOL_REGIMES),
+        "by_trend_regime": _bucket(values, trend_prior, TREND_REGIMES),
+        "aligned_bars": bars,
+    }
+
+
+def regime_diagnostics(
+    dataset,
+    symbols=None,
+    weights=None,
+    window=20,
+    trend_window=60,
+    equity_curve=None,
+    strategy_source=None,
+):
+    """Causal volatility, trend and correlation regimes, a retrospective Hamilton (1989)
+    Markov-switching fit, CUSUM breaks and regime-conditioned performance.
+
+    Descriptive and advisory only: nothing here changes or recommends changing a strategy.
+    """
+    for name, value, smallest in (("window", window, 2), ("trend_window", trend_window, 2)):
+        if int(value) != value or value < smallest:
+            raise ValueError(f"{name} must be an integer of at least {smallest}")
+    window, trend_window = int(window), int(trend_window)
+    returns = _returns(dataset, symbols, window + 1, weights)
+    _, weighting = _weight_vector(list(returns.columns), weights)
+    portfolio = _portfolio_returns(returns, weights)
+    r = portfolio.to_numpy(dtype=float)
+    dates = returns.index
+    stamps = [_day(ts) for ts in dates]
+    n = len(r)
+
+    # 1. causal volatility regime
+    vols, percentiles, vol_labels = _causal_vol_labels(r, window)
+    vol_summary = _regime_summary(vol_labels, VOL_REGIMES)
+    causal_vol = {
+        "causality": "strictly_causal",
+        "window": window,
+        "min_prior_observations": MIN_PRIOR_OBSERVATIONS,
+        "current_regime": vol_labels[-1],
+        "current_vol": _finite(vols[-1]),
+        "current_percentile": _finite(percentiles[-1]),
+        "current_ewma_vol": float(_ewma_vol(r, window)),
+        **vol_summary,
+        "series": [
+            {
+                "timestamp": stamps[t],
+                "vol": _finite(vols[t]),
+                "percentile": _finite(percentiles[t]),
+                "regime": vol_labels[t],
+            }
+            for t in range(n)
+        ],
+    }
+
+    # 2. causal trend and drawdown regime
+    drawdown, ratios, trend_labels = _trend_labels(r, trend_window)
+    trend_summary = _regime_summary(trend_labels, TREND_REGIMES)
+    trend = {
+        "causality": "strictly_causal",
+        "trend_window": trend_window,
+        "current_regime": trend_labels[-1],
+        "current_drawdown": float(drawdown[-1]),
+        "current_sma_ratio": _finite(ratios[-1]),
+        **trend_summary,
+        "series": [
+            {
+                "timestamp": stamps[t],
+                "drawdown": float(drawdown[t]),
+                "sma_ratio": _finite(ratios[t]),
+                "regime": trend_labels[t],
+            }
+            for t in range(n)
+        ],
+    }
+
+    # 3. retrospective Markov-switching model
+    markov = _markov_switching(r, stamps, window)
+
+    # 4. causal correlation and structural breaks
+    upper, lower, breaks = _volatility_cusum(r, stamps)
+    if returns.shape[1] >= 2:
+        correlation, medians, spikes = _rolling_correlation(
+            returns.to_numpy(dtype=float), window
+        )
+        rolling_corr = {
+            "status": "computed",
+            "current_avg_correlation": _finite(correlation[-1]),
+            "expanding_median_correlation": _finite(medians[-1]),
+            "stress_correlation_spike": spikes[-1],
+            "series": [
+                {
+                    "timestamp": stamps[t],
+                    "avg_correlation": _finite(correlation[t]),
+                    "expanding_median": _finite(medians[t]),
+                    "spike": spikes[t],
+                }
+                for t in range(n)
+            ],
+        }
+    else:
+        rolling_corr = {
+            "status": "single_series",
+            "reason": "Pairwise correlation needs at least two symbols.",
+            "current_avg_correlation": None,
+            "expanding_median_correlation": None,
+            "stress_correlation_spike": None,
+            "series": [],
+        }
+    breaks_layer = {
+        "causality": "strictly_causal",
+        "window": window,
+        "rolling_correlation": rolling_corr,
+        "cusum": {
+            "statistic": "absolute portfolio return standardized by its mean and standard deviation "
+            "over strictly earlier bars since the last detected break",
+            "k": CUSUM_K,
+            "h": CUSUM_H,
+            "min_reference_observations": MIN_PRIOR_OBSERVATIONS,
+            "breaks": breaks,
+            "series": [
+                {"timestamp": stamps[t], "upper": _finite(upper[t]), "lower": _finite(lower[t])}
+                for t in range(n)
+            ],
+        },
+    }
+
+    # 5. regime-conditioned performance (regime at t-1 -> return on bar t)
+    performance = {
+        "alignment": (
+            "Return on bar t is bucketed by the causal regime label computed at the close of bar t-1."
+        ),
+        "portfolio": {
+            "observations": max(n - 1, 0),
+            "by_vol_regime": _bucket(r[1:], vol_labels[:-1], VOL_REGIMES),
+            "by_trend_regime": _bucket(r[1:], trend_labels[:-1], TREND_REGIMES),
+            "aligned_bars": [
+                {
+                    "timestamp": stamps[t],
+                    "prior_timestamp": stamps[t - 1],
+                    "return": float(r[t]),
+                    "vol_prior": vol_labels[t - 1],
+                    "trend_prior": trend_labels[t - 1],
+                }
+                for t in range(1, n)
+            ],
+        },
+        "strategy": None,
+    }
+    if equity_curve is not None:
+        performance["strategy"] = {
+            **({"source": strategy_source} if strategy_source else {}),
+            **_strategy_regime_performance(equity_curve, dates, vol_labels, trend_labels),
+        }
+
+    takeaways = _regime_takeaways(
+        causal_vol, trend, markov, breaks_layer, performance, window, trend_window
+    )
+    result = {
+        "kind": "regime_diagnostics",
+        "advisory_only": True,
+        "observations": n,
+        "symbols": list(returns.columns),
+        "weighting": weighting,
+        "window": window,
+        "trend_window": trend_window,
+        "dataset_version": version(dataset),
+        "causality": {
+            "causal_vol_regime": "strictly_causal",
+            "trend_drawdown_regime": "strictly_causal",
+            "markov_switching": "full_sample_retrospective",
+            "correlation_and_breaks": "strictly_causal",
+            "regime_performance": (
+                "per-bar assignments (aligned_bars) are strictly causal: the return on bar t is "
+                "labelled with the regime computed at the close of bar t-1; the bucket summary "
+                "statistics aggregate the full sample"
+            ),
+        },
+        "causal_vol_regime": causal_vol,
+        "trend_drawdown_regime": trend,
+        "markov_switching": markov,
+        "correlation_and_breaks": breaks_layer,
+        "regime_performance": performance,
+        "provenance": {
+            "method_version": REGIME_DIAGNOSTICS_VERSION,
+            "dataset_version": version(dataset),
+            "dataset_name": dataset.name,
+            "dataset_source": dataset.source,
+            "first_date": stamps[0],
+            "last_date": stamps[-1],
+            "return_series": "daily close-to-close portfolio returns from total-return prices",
+            "references": REGIME_REFERENCES,
+        },
+        "assumptions": [
+            "Portfolio returns use fixed weights rebalanced every bar (equal weight when none are given).",
+            "Volatility is the sample standard deviation of the trailing window times sqrt(252).",
+            "Causal regime labels need at least 20 earlier rolling values before a label is assigned; "
+            "earlier bars are labelled 'warmup'.",
+            "The Markov-switching model assumes Gaussian returns within each of two states and a "
+            "first-order, time-homogeneous transition matrix.",
+            "CUSUM uses k = 0.5 and h = 5.0 on standardized absolute returns and restarts its "
+            "reference sample at each detected break.",
+        ],
+        "limitations": [
+            "Markov-switching parameters are fitted on the full sample; its probabilities are "
+            "retrospective and must not be read as real-time signals.",
+            "Percentile thresholds are relative to this sample's own history, so labels shift with "
+            "the sample start and are unstable on short histories.",
+            "Regime-conditioned statistics come from few, autocorrelated observations per bucket; "
+            "differences between buckets are not tested for significance.",
+            "With k = 0.5 and h = 5 the CUSUM's in-control average run length is only a few hundred "
+            "bars for Gaussian data, and estimating the reference from 20 or more earlier bars adds "
+            "noise, so isolated flags can be false alarms.",
+            "A trailing-window correlation is noisy (about 1 / sqrt(window) for unrelated series), so "
+            "with few symbols the 0.15 correlation-spike flag can fire without real stress.",
+            "Regimes describe past data. They are not forecasts, not trading signals and not "
+            "investment advice, and they never change a strategy automatically.",
+        ],
+        "definitions": {
+            "causal_vol_regime": "Trailing-window volatility at bar t ranked (mid-rank percentile) among "
+            "rolling volatilities known at t: low < 33.3, elevated >= 66.7, else normal",
+            "trend_drawdown_regime": "stress if drawdown <= -15%, drawdown if <= -5%, uptrend if price > "
+            "1.01 x trailing SMA, else sideways",
+            "markov_switching": "Two-state Gaussian Markov-switching model (Hamilton 1989) fitted by EM; "
+            "filtered = P(S_t = high | data to t, full-sample parameters), smoothed = Kim smoother "
+            "P(S_t = high | all data)",
+            "expected_duration_bars": "1 / (1 - p_ii)",
+            "stress_correlation_spike": "Current trailing-window average pairwise correlation exceeds the "
+            "median of all earlier rolling values by more than 0.15",
+            "average_duration_bars": "Mean length of consecutive runs of a label; the final run is "
+            "still open, so it is censored",
+        },
+        "statistical_takeaways": takeaways,
+    }
+    return clean(_clean(result))
+
+
+def _regime_takeaways(vol, trend, markov, breaks, performance, window, trend_window):
+    lines = []
+    if vol["current_regime"] == WARMUP:
+        lines.append(
+            f"The causal volatility regime is still warming up: it needs {window} returns for the "
+            f"first rolling volatility and {MIN_PRIOR_OBSERVATIONS} earlier rolling values to rank it."
+        )
+    else:
+        lines.append(
+            f"Causal volatility regime: {vol['current_regime']}. The latest {window}-day annualized "
+            f"volatility is {_pct(vol['current_vol'])}, at the {vol['current_percentile']:.0f}th "
+            "percentile of the rolling volatilities known up to today, so no later data was used."
+        )
+    if trend["current_regime"] == WARMUP:
+        lines.append(
+            f"The trend and drawdown regime needs {trend_window} returns for its moving average; "
+            f"the current drawdown from the running peak is {_pct(trend['current_drawdown'])}."
+        )
+    else:
+        lines.append(
+            f"Trend and drawdown regime: {trend['current_regime']}, with the portfolio "
+            f"{_pct(-trend['current_drawdown'])} below its running peak and "
+            f"{_pct(trend['current_sma_ratio'])} relative to its {trend_window}-day average."
+        )
+    if markov.get("status") == "insufficient_sample":
+        lines.append("The Markov-switching model was not fitted: " + markov["reason"])
+    elif markov.get("status") == "degenerate":
+        lines.append("The Markov-switching model was not fitted: " + markov["reason"])
+    else:
+        low, high = markov["states"]["low_vol"], markov["states"]["high_vol"]
+        p = markov["transition_matrix"]
+        fit = (
+            f"converged after {markov['iterations']} EM iterations"
+            if markov["converged"]
+            else f"did not converge within {markov['iterations']} EM iterations, so treat it with extra care"
+        )
+        lines.append(
+            "A two-state Markov-switching model (Hamilton 1989) "
+            + fit
+            + f": a calm state with {_pct(low['vol_ann'])} annualized volatility and a turbulent "
+            f"state with {_pct(high['vol_ann'])}. Staying probabilities are {p[0][0]:.3f} and "
+            f"{p[1][1]:.3f}, implying typical spells of about "
+            f"{_fmt_number(low['expected_duration_bars'], 0)} and "
+            f"{_fmt_number(high['expected_duration_bars'], 0)} days."
+        )
+        lines.append(
+            f"The smoothed probability of the turbulent state today is "
+            f"{markov['current_smoothed_prob_high_vol']:.2f}. These parameters were estimated on the "
+            "whole sample, so this is a retrospective description, not something that was knowable "
+            "in real time."
+        )
+    corr = breaks["rolling_correlation"]
+    if corr["stress_correlation_spike"] is True:
+        lines.append(
+            f"Average pairwise correlation over the last {window} days is "
+            f"{corr['current_avg_correlation']:.2f} versus an earlier median of "
+            f"{corr['expanding_median_correlation']:.2f}: a stress-style correlation spike, which "
+            "weakens diversification (Ang and Timmermann 2012)."
+        )
+    elif corr["stress_correlation_spike"] is False:
+        lines.append(
+            f"Average pairwise correlation over the last {window} days "
+            f"({corr['current_avg_correlation']:.2f}) is not more than 0.15 above its earlier median "
+            f"({corr['expanding_median_correlation']:.2f})."
+        )
+    found = breaks["cusum"]["breaks"]
+    if found:
+        last = found[-1]
+        lines.append(
+            f"The causal CUSUM test (Page 1954) flagged {len(found)} volatility shift"
+            f"{'s' if len(found) != 1 else ''}; the latest, on {last['timestamp']}, was "
+            f"{'an upward' if last['direction'] == 'up' else 'a downward'} shift. Each flag uses "
+            "only data available on its date."
+        )
+    else:
+        lines.append("The causal CUSUM test (Page 1954) flagged no volatility shift in this sample.")
+    strategy = performance.get("strategy")
+    if strategy:
+        buckets = strategy["by_vol_regime"]
+        parts = [
+            f"{name} {_pct(stats['annualized_return'])} over {stats['observations']} days"
+            for name, stats in buckets.items()
+            if stats["observations"]
+        ]
+        if parts:
+            lines.append(
+                "Strategy returns, bucketed by the volatility regime known at the previous close: "
+                + "; ".join(parts)
+                + ". Buckets are small and autocorrelated, so differences are uncertain."
+            )
+    lines.append(
+        "These diagnostics are descriptive research. They do not forecast, are not investment "
+        "advice, and never change a strategy automatically."
+    )
+    return lines
