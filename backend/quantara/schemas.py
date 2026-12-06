@@ -533,6 +533,22 @@ class RegimeDiagnosticsRequest(Schema):
         return self
 
 
+class AttributionRequest(Schema):
+    """P&L, cost drag, Brinson-Fachler and Newey-West factor attribution of one saved record."""
+
+    backtest_id: str | None = None
+    paper_id: str | None = None
+    # Brinson-Fachler policy weights; equal weight across the strategy's symbols when omitted.
+    benchmark_weights: dict[Symbol, Nonnegative] | None = Field(default=None, max_length=30)
+    risk_free_rate: Nonnegative = Field(default=0.02, le=0.25)
+
+    @model_validator(mode="after")
+    def one_source(self):
+        if bool(self.backtest_id) == bool(self.paper_id):
+            raise ValueError("Specify exactly one of backtest_id or paper_id")
+        return self
+
+
 class ForecastCompareRequest(Schema):
     """Walk-forward forecast comparison and calibration of one symbol's h-bar forward return."""
 

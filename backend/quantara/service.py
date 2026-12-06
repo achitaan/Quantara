@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import logging
 import threading
 
-from . import analytics, bot_agent, bot_eval, data_sources, forecast, forecast_lab, market, news, paper_bots, quant_stats, research_lab, risk_gate, rl, simulation, tax, timeline
+from . import analytics, attribution, bot_agent, bot_eval, data_sources, forecast, forecast_lab, market, news, paper_bots, quant_stats, research_lab, risk_gate, rl, simulation, tax, timeline
 from .llm import TOOL_TO_OPERATION, LocalAgent, compact_result, model_preview
 from .jobs import current_job, resource_id
 from .retrieval import Retrieval
@@ -11,6 +11,7 @@ from .serialization import clean
 from .db import now
 from .schemas import (
     ArxivPapersRequest,
+    AttributionRequest,
     Backtest,
     BotEvalRequest,
     Cashflow,
@@ -185,7 +186,8 @@ class Services:
     def execute(self, operation, arguments, owner, progress=lambda *_: None):
         """Identical persisted, JSON-safe results for local jobs and Celery."""
         is_report = operation in (
-            "risk", "optimize", "cashflow", "tax", "news_impact", "bot_eval", "forecast_compare", *QUANT_OPERATIONS
+            "risk", "optimize", "cashflow", "tax", "news_impact", "bot_eval", "forecast_compare",
+            "portfolio_attribution", *QUANT_OPERATIONS
         )
         identifier = resource_id("report", {"operation": operation, **arguments})
         if is_report and identifier:
@@ -614,6 +616,26 @@ class Services:
                 policy=self.policy(strategy, owner),
                 progress=progress,
                 experiment_id=ident,
+            )
+        if operation == "portfolio_attribution":
+            req = AttributionRequest.model_validate(arguments)
+            kind, identifier = (
+                ("backtest", req.backtest_id) if req.backtest_id else ("paper", req.paper_id)
+            )
+            record = self.store.get(kind, identifier, owner)  # owner-scoped: KeyError for others
+            config = record.get("config") or {}
+            dataset = self.dataset(config["dataset_id"], owner)
+            try:
+                symbols = self.strategy(config["strategy_id"], owner).symbols
+            except KeyError:  # a deleted strategy falls back to the traded symbols
+                symbols = None
+            return attribution.attribute_record(
+                kind,
+                record,
+                dataset,
+                benchmark_weights=req.benchmark_weights,
+                risk_free_rate=req.risk_free_rate,
+                symbols=symbols,
             )
         if operation == "sec_filings":
             req = SecFilingsRequest.model_validate(arguments)

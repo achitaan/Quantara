@@ -34,6 +34,7 @@ from .db import Store, now
 from .jobs import Jobs
 from .schemas import (
     ArxivPapersRequest,
+    AttributionRequest,
     Backtest,
     BotEvalRequest,
     Cashflow,
@@ -463,6 +464,7 @@ def create_app(settings=None, store=None):
         ("quant/regime-diagnostics", "regime_diagnostics", RegimeDiagnosticsRequest),
         ("bot/evaluate", "bot_eval", BotEvalRequest),
         ("research/forecast-compare", "forecast_compare", ForecastCompareRequest),
+        ("research/attribution", "portfolio_attribution", AttributionRequest),
         ("sources/sec", "sec_filings", SecFilingsRequest),
         ("sources/fred", "fred_series", FredSeriesRequest),
         ("sources/arxiv", "arxiv_papers", ArxivPapersRequest),
