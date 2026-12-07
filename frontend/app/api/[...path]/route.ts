@@ -67,6 +67,13 @@ async function proxy(
       const value = response.headers.get(key);
       if (value) output.set(key, value);
     }
+    // Job progress streams: pass each event straight through. no-transform and
+    // x-accel-buffering stop compression and proxy buffering from holding events back.
+    if (response.headers.get("content-type")?.includes("text/event-stream")) {
+      output.set("cache-control", "no-cache, no-transform");
+      output.set("x-accel-buffering", "no");
+      output.set("connection", "keep-alive");
+    }
     return new Response(response.body, {
       status: response.status,
       headers: output,

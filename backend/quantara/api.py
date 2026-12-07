@@ -1,6 +1,6 @@
 import asyncio
 from collections import defaultdict
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
@@ -9,7 +9,7 @@ import csv
 import ipaddress
 import json
 import os
-from time import monotonic
+from time import monotonic, perf_counter
 from urllib.parse import urlsplit
 
 from fastapi import (
@@ -28,7 +28,7 @@ import httpx
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from . import accounting, bot_agent, companion, data_sources, market, research_lab, risk_gate, simulation, timeline
+from . import accounting, bot_agent, companion, data_sources, market, research_lab, risk_gate, simulation, telemetry, timeline
 from .config import Settings
 from .db import Store, now
 from .jobs import Jobs
@@ -86,6 +86,51 @@ from .service import Services, payload, review_busy
 from .serialization import clean
 
 SIGNED_OUT = "signed-out"
+# An idle job stream sends an SSE comment this often, so proxies keep it open during slow model calls.
+SSE_HEARTBEAT_S = 15.0
+SSE_HEARTBEAT = ": ping\n\n"
+
+
+ALLOWED_SPAN_METHODS = frozenset(
+    {"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"}
+)
+
+
+class TimingMiddleware:
+    """Record each HTTP request's duration as a telemetry span named by method and route
+    template (never the raw path, so ids and owners stay out of the metrics). Long-lived
+    `/events` streams are skipped so they cannot inflate the request percentiles."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope.get("path", "").endswith("/events"):
+            await self.app(scope, receive, send)
+            return
+        start = perf_counter()
+        status = {"code": 500}
+
+        async def capture(message):
+            if message["type"] == "http.response.start":
+                status["code"] = message["status"]
+            await send(message)
+
+        try:
+            await self.app(scope, receive, capture)
+        finally:
+            route = scope.get("route")
+            name = getattr(route, "path", None) or "unmatched"
+            raw_method = str(scope.get("method", "GET")).upper()
+            method = raw_method if raw_method in ALLOWED_SPAN_METHODS else "OTHER"
+            telemetry.record_span(
+                "http",
+                f"{method} {name}",
+                (perf_counter() - start) * 1000.0,
+                ok=status["code"] < 500,
+            )
+
+
 # Public sources that need no account or key; each is a job-backed endpoint under /api/v1/sources.
 BUILT_IN_SOURCES = [
     {
@@ -125,18 +170,26 @@ def create_app(settings=None, store=None):
 
     @asynccontextmanager
     async def lifespan(_app):
-        store.seed_user(settings.demo_mode)
-        for user in store.list("user", "system"):
-            if settings.task_backend == "local":
-                jobs.recover(user["username"])
-        from .watches import start_native
-        stopping = start_native(store, jobs) if settings.task_backend == "local" else None
+        watchdog_stop = asyncio.Event()
+        watchdog = asyncio.create_task(telemetry.loop_lag_watchdog(watchdog_stop))
         try:
-            yield
+            store.seed_user(settings.demo_mode)
+            for user in store.list("user", "system"):
+                if settings.task_backend == "local":
+                    jobs.recover(user["username"])
+            from .watches import start_native
+            stopping = start_native(store, jobs) if settings.task_backend == "local" else None
+            try:
+                yield
+            finally:
+                if stopping:
+                    stopping.set()
+                jobs.close()
         finally:
-            if stopping:
-                stopping.set()
-            jobs.close()
+            watchdog_stop.set()
+            watchdog.cancel()
+            with suppress(asyncio.CancelledError):
+                await watchdog
 
     app = FastAPI(title="Quantara research API", version="1.0.0", lifespan=lifespan)
     app.state.store, app.state.services, app.state.jobs = store, services, jobs
@@ -147,6 +200,7 @@ def create_app(settings=None, store=None):
         allow_methods=["GET", "POST", "PUT", "DELETE"],
         allow_headers=["Content-Type", "Authorization"],
     )
+    app.add_middleware(TimingMiddleware)
 
     @app.exception_handler(ValueError)
     async def value_error(_request, exc):
@@ -952,6 +1006,7 @@ def create_app(settings=None, store=None):
 
         async def stream():
             last = None
+            sent = monotonic()
             while True:
                 job = clean(await run_in_threadpool(store.get, "job", identifier, user))
                 if not include_results:
@@ -961,7 +1016,10 @@ def create_app(settings=None, store=None):
                 encoded = json.dumps(job)
                 if encoded != last:
                     yield "data: " + encoded + "\n\n"
-                    last = encoded
+                    last, sent = encoded, monotonic()
+                elif monotonic() - sent >= SSE_HEARTBEAT_S:
+                    yield SSE_HEARTBEAT
+                    sent = monotonic()
                 if job["status"] in ("complete", "failed", "cancelled"):
                     break
                 await asyncio.sleep(0.5)
@@ -969,8 +1027,13 @@ def create_app(settings=None, store=None):
         return StreamingResponse(
             stream(),
             media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache"},
+            headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
         )
+
+    @app.get("/api/v1/telemetry")
+    def telemetry_snapshot(_user=Depends(owner)):
+        """Process timing metrics: HTTP spans by route template and event-loop lag."""
+        return telemetry.snapshot_metrics()
 
     @app.post("/api/v1/demo")
     def demo(user=Depends(owner)):

@@ -38,6 +38,18 @@ def chunks(documents):
     return result
 
 
+def read_index(faiss, path):
+    """Open a saved index memory-mapped and read-only, so the OS pages it in on demand and
+    shares it between processes; fall back to a full read where mmap is unavailable."""
+    flags = getattr(faiss, "IO_FLAG_MMAP", None)
+    if flags is not None:
+        try:
+            return faiss.read_index(str(path), flags | getattr(faiss, "IO_FLAG_READ_ONLY", 0))
+        except RuntimeError:
+            pass
+    return faiss.read_index(str(path))
+
+
 class Retrieval:
     def __init__(self, runtime, model):
         self.runtime, self.model = Path(runtime), model
@@ -112,7 +124,7 @@ class Retrieval:
             filename = metadata.get("index_file", "index.faiss")
             if not re.fullmatch(r"index(?:-[a-f0-9]{32})?\.faiss", filename):
                 raise ValueError("Invalid embedding index filename")
-            index = faiss.read_index(str(directory / filename))
+            index = read_index(faiss, directory / filename)
             if index.d != vector.shape[1] or index.ntotal != len(parts):
                 raise ValueError("Invalid embedding index dimensions")
             distances, indices = index.search(vector, min(limit, len(parts)))

@@ -16,6 +16,7 @@ from sqlalchemy import (
     String,
     create_engine,
     delete,
+    event,
     inspect,
     select,
     text,
@@ -59,6 +60,21 @@ class Store:
                 else {}
             ),
         )
+        if url.startswith("sqlite") and url not in ("sqlite://", "sqlite:///:memory:"):
+            # A file database is shared by the API, research workers and the scheduler:
+            # WAL lets readers proceed during a write, and busy_timeout waits for a lock
+            # instead of failing at once with "database is locked".
+            @event.listens_for(self.engine, "connect")
+            def _sqlite_pragmas(dbapi_connection, _record):
+                cursor = dbapi_connection.cursor()
+                try:
+                    cursor.execute("PRAGMA busy_timeout=5000")
+                    cursor.execute("PRAGMA journal_mode=WAL")
+                    cursor.execute("PRAGMA synchronous=NORMAL")
+                    cursor.execute("PRAGMA foreign_keys=ON")
+                finally:
+                    cursor.close()
+
         self.sessions = sessionmaker(self.engine, expire_on_commit=False)
         self.migrate()
 
