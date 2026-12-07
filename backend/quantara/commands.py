@@ -4,7 +4,7 @@ import re
 from uuid import uuid4
 
 from . import timeline
-from .companion import Preference, Watch
+from .companion import Preference, Watch, remember_preference
 from .db import now
 
 
@@ -194,10 +194,7 @@ def command(store, owner, request):
         data = Preference(
             name=preference[1].strip(), value=preference[2].strip().rstrip(".")
         )
-        ident = timeline.stable_key(owner, "preference", data.name.casefold())
-        store.create_once("preference", owner, data.model_dump(), ident)
-        with store.edit("preference", ident, owner) as saved:
-            saved.update(data.model_dump())
+        remember_preference(store, owner, data.name, data.value)
         return reply(
             f"Saved your preference for {data.name}.",
             open_action="Memory",

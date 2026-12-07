@@ -9,15 +9,21 @@ Nothing here logs or returns the bearer token, and error messages never contain 
 a server URL may carry a key in its query string.
 """
 
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+import copy
 import hashlib
 import ipaddress
 import json
 import re
 import socket
+from threading import Lock
 from time import monotonic
 from urllib.parse import urlparse
 
 import httpx
+
+from . import telemetry
 
 PROTOCOL_VERSION = "2025-06-18"
 TIMEOUT_SECONDS = 15.0
@@ -278,10 +284,105 @@ def discover(url, token=None):
         return session.list_tools()
 
 
-def call_tool(url, token, name, arguments):
-    """Run one tool on a server. Returns {"text", "data", "is_error"}."""
+MCP_CACHE_MAX = 256
+DEFAULT_CACHE_TTL_S = 60.0
+# (scope, url, tool, canonical arguments) -> (expires at, result). Insertion order is age order.
+_cache = OrderedDict()
+_cache_lock = Lock()
+
+
+def clear_cache():
+    with _cache_lock:
+        _cache.clear()
+
+
+def cache_size():
+    with _cache_lock:
+        return len(_cache)
+
+
+def _cache_key(scope, url, name, arguments, token=None):
+    canonical = json.dumps(arguments, sort_keys=True, separators=(",", ":"), default=str)
+    # A credential can change what a server returns; only its hash enters the key.
+    credential = hashlib.sha256(token.encode()).hexdigest()[:16] if token else ""
+    return (str(scope), str(url), str(name), canonical, credential)
+
+
+def _cache_get(key):
+    with _cache_lock:
+        hit = _cache.get(key)
+        if hit is None:
+            return None
+        if hit[0] <= monotonic():
+            del _cache[key]
+            return None
+        return copy.deepcopy(hit[1])
+
+
+def _cache_put(key, result, ttl):
+    stamp = monotonic()
+    with _cache_lock:
+        for stale in [k for k, (expires, _) in _cache.items() if expires <= stamp]:
+            del _cache[stale]
+        _cache.pop(key, None)
+        _cache[key] = (stamp + ttl, copy.deepcopy(result))
+        while len(_cache) > MCP_CACHE_MAX:
+            _cache.popitem(last=False)
+
+
+def call_tool(url, token, name, arguments, cache_ttl_s: float = 0.0, cache_scope: str = ""):
+    """Run one tool on a server. Returns {"text", "data", "is_error"}.
+
+    With `cache_ttl_s > 0` and a non-empty `cache_scope` (the owner), a successful result is
+    reused for that long for the same scope, server, tool and arguments. Errors, timeouts and
+    results flagged `is_error` are never cached, and one scope never sees another's entries.
+    Only a result fetched through a validated session (DNS checks included) is ever cached."""
+    cacheable = cache_ttl_s > 0 and bool(cache_scope)
+    key = _cache_key(cache_scope, str(url).strip(), name, arguments, token) if cacheable else None
+    if key is not None:
+        hit = _cache_get(key)
+        if hit is not None:
+            return hit
     with Session(url, token) as session:
-        return session.call_tool(name, arguments)
+        result = session.call_tool(name, arguments)
+    if key is not None and not result.get("is_error"):
+        _cache_put(key, result, float(cache_ttl_s))
+    return result
+
+
+def call_tools_parallel(
+    calls: list[dict],
+    *,
+    max_workers: int = 4,
+    cache_ttl_s: float = DEFAULT_CACHE_TTL_S,
+    cache_scope: str = "",
+) -> list[dict]:
+    """Run several tool calls at once; results come back in the order of `calls`.
+
+    Each call is {"server": {"url", "auth_token" or "token"}, "name", "arguments"}. Each result
+    is {"ok": True, "result": {...}} or {"ok": False, "error": "..."}: one failing or slow
+    server never raises into, or cancels, its siblings."""
+    if not calls:
+        return []
+
+    def run(call):
+        try:
+            server = call.get("server") or {}
+            url = server.get("url") or call.get("url")
+            token = server.get("auth_token") or server.get("token") or call.get("token")
+            name = str(call.get("name") or "")
+            arguments = call.get("arguments") or {}
+            if not name:
+                raise McpError("The MCP tool name is missing")
+            with telemetry.span_timer("mcp", name[:128]):
+                result = call_tool(url, token, name, arguments, cache_ttl_s=cache_ttl_s, cache_scope=cache_scope)
+            return {"ok": True, "result": result}
+        except Exception as exc:  # One sibling's failure is reported, never propagated.
+            return {"ok": False, "error": str(exc)[:300] or type(exc).__name__}
+
+    workers = min(max(1, int(max_workers)), max(1, len(calls)))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        return list(pool.map(run, calls))
 
 
 URL_PATTERN = re.compile(r"https?://[^\s<>\"')\]}]+", re.I)

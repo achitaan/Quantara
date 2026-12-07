@@ -1,14 +1,16 @@
 """The single-chat workspace HTTP contract."""
 
 from datetime import datetime, timezone
+import re
 from typing import Literal
 from uuid import uuid4
 
 from fastapi import Depends, Query
 from pydantic import ConfigDict, Field
+from sqlalchemy import select
 
 from . import mcp_client, monitors, proposals, routine_settings, routines, screener, timeline
-from .db import now
+from .db import Record, now
 from .routine_settings import CompanionSettings, CompanionSettingsUpdate
 from .schemas import Chat, JobView, Schema, Symbol
 
@@ -44,6 +46,130 @@ class Preference(Schema):
 
 class SavedPreference(Preference):
     id: str
+    valid_from: str | None = Field(default=None, description="When this value became the saved one (UTC).")
+    invalid_at: str | None = Field(default=None, description="When a newer value or a removal replaced it; null while current.")
+    superseded_by: str | None = Field(default=None, description="The memory item that replaced this value.")
+
+
+class MemoryErasure(Schema):
+    deleted: bool
+    id: str
+    purged_versions: int = Field(description="Memory records removed: the current item and every earlier version.")
+    purged_entries: int = Field(description="Timeline entries that recorded these values, removed with them.")
+
+
+MEMORY_HISTORY_KIND = "preference_version"
+# The chat command that saves a memory item (see commands.py); its timeline entries hold the value.
+REMEMBER_COMMAND = re.compile(r"\s*remember\s+(?:that\s+)?(?:my\s+)?(.{1,80}?)\s*(?:=|\bis\b)\s*(.{1,500})", re.I | re.S)
+
+
+def memory_view(record):
+    return {
+        "id": record["id"],
+        "name": record["name"],
+        "value": record["value"],
+        "valid_from": record.get("valid_from"),
+        "invalid_at": record.get("invalid_at"),
+        "superseded_by": record.get("superseded_by"),
+    }
+
+
+def remember_preference(store, owner, name, value, at=None):
+    """Save a memory item under its normalized name, keeping the replaced value as history.
+
+    The current value always lives at the stable id for (owner, name). A different value
+    moves the old one, in the same transaction, to a `preference_version` record with
+    `invalid_at` and `superseded_by` set, so the change is auditable and erasable."""
+    name, value = name.strip(), value.strip()
+    if not name or not value:
+        raise ValueError("Enter a preference name and value")
+    at = at or now()
+    ident = timeline.stable_key(owner, "preference", name.casefold())
+    fresh = {"name": name, "value": value, "valid_from": at, "invalid_at": None, "superseded_by": None}
+    saved, created = store.create_once("preference", owner, fresh, ident)
+    if created:
+        return memory_view(saved)
+    with store.edit("preference", ident, owner, with_session=True) as (current, session):
+        if current.get("value") == value:
+            current["name"] = name  # Same value: only the spelling of the name may change.
+        else:
+            row = session.get(Record, ident)
+            version_id = str(uuid4())
+            session.add(
+                Record(
+                    id=version_id,
+                    kind=MEMORY_HISTORY_KIND,
+                    owner=owner,
+                    payload={
+                        "name": current.get("name", name),
+                        "value": current.get("value", ""),
+                        "valid_from": current.get("valid_from") or (row.created_at if row else None),
+                        "invalid_at": at,
+                        "superseded_by": ident,
+                        "chain_id": ident,
+                    },
+                    created_at=at,
+                )
+            )
+            current.clear()
+            current.update(fresh, supersedes=version_id)
+        result = memory_view({"id": ident, **current})
+    return result
+
+
+def erase_memory(store, owner, identifier):
+    """Delete a memory item, all its versions and the timeline entries that recorded them,
+    in one transaction. `identifier` may be the current item or any earlier version."""
+    with store.lock, store.sessions.begin() as session:
+        row = session.get(Record, identifier)
+        if not row or row.owner != owner or row.kind not in ("preference", MEMORY_HISTORY_KIND):
+            raise KeyError("Record not found")
+        chain = identifier if row.kind == "preference" else (row.payload or {}).get("chain_id") or identifier
+        # Lock the current item first (PostgreSQL), so a concurrent update has committed its new
+        # version before the chain is listed below.
+        session.scalar(select(Record).where(Record.id == chain, Record.owner == owner).with_for_update())
+        rows = session.scalars(
+            select(Record).where(Record.owner == owner, Record.kind.in_(("preference", MEMORY_HISTORY_KIND)))
+        ).all()
+        doomed = [
+            r for r in rows
+            if r.id in (chain, identifier) or (r.kind == MEMORY_HISTORY_KIND and (r.payload or {}).get("chain_id") == chain)
+        ]
+        ids = {r.id for r in doomed}
+        names = {str((r.payload or {}).get("name", "")).strip().casefold() for r in doomed} - {""}
+        entries = 0
+        # The "remember ..." chat command that saved a value holds it in its timeline entry and
+        # chat job; those go too (the reply entry with it), so erasure leaves no copy behind.
+        asked = session.scalars(
+            select(timeline.Entry).where(
+                timeline.Entry.owner == owner,
+                timeline.Entry.role == "user",
+                timeline.Entry.content.ilike("%remember%"),
+            )
+        ).all()
+        for entry in asked:
+            match = REMEMBER_COMMAND.fullmatch(entry.content or "")
+            if not match or match[1].strip().casefold() not in names:
+                continue
+            job_id = (entry.meta or {}).get("job_id") if isinstance(entry.meta, dict) else None
+            if isinstance(job_id, str) and job_id:
+                for reply in session.scalars(
+                    select(timeline.Entry).where(timeline.Entry.owner == owner, timeline.Entry.key == "reply:" + job_id)
+                ).all():
+                    session.delete(reply)
+                    entries += 1
+                job = session.get(Record, job_id)
+                if job is not None and job.kind == "job" and job.owner == owner:
+                    # Kept (not deleted) so a resent request id cannot replay the command.
+                    payload = dict(job.payload or {})
+                    payload["arguments"] = {**(payload.get("arguments") or {}), "message": "[erased]"}
+                    job.payload = payload
+                    job.version += 1
+            session.delete(entry)
+            entries += 1
+        for r in doomed:
+            session.delete(r)
+    return {"deleted": True, "id": identifier, "purged_versions": len(ids), "purged_entries": entries}
 
 
 class Watch(Schema):
@@ -387,25 +513,32 @@ def install(app, store, jobs, owner):
         return jobs.submit("chat", arguments, user, identifier=job_id)
 
     @app.get("/api/v1/companion/memory", response_model=list[SavedPreference])
-    def memory(user=Depends(owner)):
-        return store.list("preference", user)
+    def memory(include_history: bool = Query(False, description="Also return replaced values, newest change first."), user=Depends(owner)):
+        current = [memory_view(r) for r in store.list("preference", user)]
+        if not include_history:
+            return current
+        history = [memory_view(r) for r in store.list(MEMORY_HISTORY_KIND, user)]
+        history.sort(key=lambda r: r.get("invalid_at") or "", reverse=True)
+        return current + history
 
     @app.put("/api/v1/companion/memory", response_model=SavedPreference)
     def remember(body: Preference, user=Depends(owner)):
-        value = {"name": body.name.strip(), "value": body.value.strip()}
-        if not all(value.values()):
-            raise ValueError("Enter a preference name and value")
-        ident = timeline.stable_key(user, "preference", value["name"].casefold())
-        saved, created = store.create_once("preference", user, value, ident)
-        if not created:
-            with store.edit("preference", ident, user) as old:
-                old.update(value)
-        return {"id": saved["id"], **value}
+        return remember_preference(store, user, body.name, body.value)
 
     @app.delete("/api/v1/companion/memory/{identifier}")
-    def forget(identifier: str, user=Depends(owner)):
+    def forget(
+        identifier: str,
+        hard: bool = Query(False, description="Erase the item, every earlier version and the chat entries that saved them."),
+        user=Depends(owner),
+    ):
+        if hard:
+            return {"removed": True, **erase_memory(store, user, identifier)}
         store.delete("preference", identifier, user)
         return {"removed": True}
+
+    @app.post("/api/v1/companion/memory/{identifier}/erase", response_model=MemoryErasure)
+    def erase(identifier: str, user=Depends(owner)):
+        return erase_memory(store, user, identifier)
 
     @app.get("/api/v1/companion/watches", response_model=list[SavedWatch])
     def watches(user=Depends(owner)):
