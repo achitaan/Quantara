@@ -177,17 +177,41 @@
       "get": {
         "summary": "Memory",
         "operationId": "memory_api_v1_companion_memory_get",
+        "parameters": [
+          {
+            "name": "include_history",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Also return replaced values, newest change first.",
+              "default": false,
+              "title": "Include History"
+            },
+            "description": "Also return replaced values, newest change first."
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
+                  "type": "array",
                   "items": {
                     "$ref": "#/components/schemas/SavedPreference"
                   },
-                  "type": "array",
                   "title": "Response Memory Api V1 Companion Memory Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -198,14 +222,14 @@
         "summary": "Remember",
         "operationId": "remember_api_v1_companion_memory_put",
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/Preference"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -244,6 +268,18 @@
               "type": "string",
               "title": "Identifier"
             }
+          },
+          {
+            "name": "hard",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Erase the item, every earlier version and the chat entries that saved them.",
+              "default": false,
+              "title": "Hard"
+            },
+            "description": "Erase the item, every earlier version and the chat entries that saved them."
           }
         ],
         "responses": {
@@ -252,6 +288,45 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/companion/memory/{identifier}/erase": {
+      "post": {
+        "summary": "Erase",
+        "operationId": "erase_api_v1_companion_memory__identifier__erase_post",
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Identifier"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryErasure"
+                }
               }
             }
           },
@@ -2316,6 +2391,44 @@
         }
       }
     },
+    "/api/v1/quant/adaptive-allocation": {
+      "post": {
+        "summary": "Endpoint",
+        "operationId": "endpoint_api_v1_quant_adaptive_allocation_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdaptiveAllocationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/quant/regime-diagnostics": {
       "post": {
         "summary": "Endpoint",
@@ -3123,6 +3236,54 @@
             }
           }
         ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/paper-accounts/{identifier}/kill-switch": {
+      "post": {
+        "summary": "Kill Switch",
+        "description": "Operator kill switch: cancels open buys and blocks new ones; pending sells still fill.",
+        "operationId": "kill_switch_api_v1_paper_accounts__identifier__kill_switch_post",
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Identifier"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KillSwitchRequest"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -3995,6 +4156,23 @@
         }
       }
     },
+    "/api/v1/telemetry": {
+      "get": {
+        "summary": "Telemetry Snapshot",
+        "description": "Process timing metrics: HTTP spans by route template and event-loop lag.",
+        "operationId": "telemetry_snapshot_api_v1_telemetry_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/demo": {
       "post": {
         "summary": "Demo",
@@ -4068,6 +4246,52 @@
   },
   "components": {
     "schemas": {
+      "AdaptiveAllocationRequest": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id"
+          },
+          "symbols": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Z][A-Z0-9.\\-]{0,14}$"
+                },
+                "type": "array",
+                "maxItems": 30,
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbols"
+          },
+          "condition_threshold": {
+            "type": "number",
+            "maximum": 1000000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Condition Threshold",
+            "default": 50.0
+          },
+          "min_ratio_tn": {
+            "type": "number",
+            "maximum": 5000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Min Ratio Tn",
+            "default": 60.0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "dataset_id"
+        ],
+        "title": "AdaptiveAllocationRequest",
+        "description": "Choose HRP or Ledoit-Wolf shrunk minimum variance from conditioning and sample depth."
+      },
       "AnomalyScanRequest": {
         "properties": {
           "dataset_id": {
@@ -4314,6 +4538,15 @@
             "minimum": 0.0,
             "title": "Cash Yield",
             "default": 0.0
+          },
+          "impact_model": {
+            "type": "string",
+            "enum": [
+              "fixed",
+              "almgren"
+            ],
+            "title": "Impact Model",
+            "default": "fixed"
           }
         },
         "additionalProperties": false,
@@ -4580,6 +4813,15 @@
             "minimum": 0.0,
             "title": "Cash Yield",
             "default": 0.0
+          },
+          "impact_model": {
+            "type": "string",
+            "enum": [
+              "fixed",
+              "almgren"
+            ],
+            "title": "Impact Model",
+            "default": "fixed"
           },
           "include_baselines": {
             "type": "boolean",
@@ -5461,6 +5703,15 @@
             "title": "Cash Yield",
             "default": 0.0
           },
+          "impact_model": {
+            "type": "string",
+            "enum": [
+              "fixed",
+              "almgren"
+            ],
+            "title": "Impact Model",
+            "default": "fixed"
+          },
           "benchmark": {
             "type": "string",
             "pattern": "^[A-Z][A-Z0-9.\\-]{0,14}$",
@@ -5967,6 +6218,28 @@
         ],
         "title": "JobView"
       },
+      "KillSwitchRequest": {
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "title": "Active"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 240,
+            "minLength": 1,
+            "title": "Reason",
+            "default": "Operator kill switch"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "active"
+        ],
+        "title": "KillSwitchRequest",
+        "description": "Operator kill switch: blocks new buys and cancels open buys; pending sells still execute."
+      },
       "Login": {
         "properties": {
           "username": {
@@ -6298,6 +6571,37 @@
           "description"
         ],
         "title": "McpTool"
+      },
+      "MemoryErasure": {
+        "properties": {
+          "deleted": {
+            "type": "boolean",
+            "title": "Deleted"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "purged_versions": {
+            "type": "integer",
+            "title": "Purged Versions",
+            "description": "Memory records removed: the current item and every earlier version."
+          },
+          "purged_entries": {
+            "type": "integer",
+            "title": "Purged Entries",
+            "description": "Timeline entries that recorded these values, removed with them."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "deleted",
+          "id",
+          "purged_versions",
+          "purged_entries"
+        ],
+        "title": "MemoryErasure"
       },
       "Message": {
         "properties": {
@@ -8307,6 +8611,42 @@
           "id": {
             "type": "string",
             "title": "Id"
+          },
+          "valid_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid From",
+            "description": "When this value became the saved one (UTC)."
+          },
+          "invalid_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invalid At",
+            "description": "When a newer value or a removal replaced it; null while current."
+          },
+          "superseded_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Superseded By",
+            "description": "The memory item that replaced this value."
           }
         },
         "additionalProperties": false,

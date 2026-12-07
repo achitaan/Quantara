@@ -91,6 +91,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/companion/memory/{identifier}/erase": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Erase */
+        post: operations["erase_api_v1_companion_memory__identifier__erase_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/companion/watches": {
         parameters: {
             query?: never;
@@ -934,6 +951,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/quant/adaptive-allocation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Endpoint */
+        post: operations["endpoint_api_v1_quant_adaptive_allocation_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/quant/regime-diagnostics": {
         parameters: {
             query?: never;
@@ -1291,6 +1325,26 @@ export interface paths {
          * @description Explicitly re-arm a halted circuit breaker; the reset is audited on the timeline.
          */
         post: operations["reset_breaker_api_v1_paper_accounts__identifier__reset_breaker_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/paper-accounts/{identifier}/kill-switch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Kill Switch
+         * @description Operator kill switch: cancels open buys and blocks new ones; pending sells still fill.
+         */
+        post: operations["kill_switch_api_v1_paper_accounts__identifier__kill_switch_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1750,6 +1804,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/telemetry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Telemetry Snapshot
+         * @description Process timing metrics: HTTP spans by route template and event-loop lag.
+         */
+        get: operations["telemetry_snapshot_api_v1_telemetry_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/demo": {
         parameters: {
             query?: never;
@@ -1805,6 +1879,26 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AdaptiveAllocationRequest
+         * @description Choose HRP or Ledoit-Wolf shrunk minimum variance from conditioning and sample depth.
+         */
+        AdaptiveAllocationRequest: {
+            /** Dataset Id */
+            dataset_id: string;
+            /** Symbols */
+            symbols?: string[] | null;
+            /**
+             * Condition Threshold
+             * @default 50
+             */
+            condition_threshold: number;
+            /**
+             * Min Ratio Tn
+             * @default 60
+             */
+            min_ratio_tn: number;
+        };
         /**
          * AnomalyScanRequest
          * @description Read-only anomaly scan of a saved dataset's latest bar with Benjamini-Hochberg FDR control.
@@ -1921,6 +2015,12 @@ export interface components {
              * @default 0
              */
             cash_yield: number;
+            /**
+             * Impact Model
+             * @default fixed
+             * @enum {string}
+             */
+            impact_model: "fixed" | "almgren";
         };
         /** Balance */
         Balance: {
@@ -2040,6 +2140,12 @@ export interface components {
              * @default 0
              */
             cash_yield: number;
+            /**
+             * Impact Model
+             * @default fixed
+             * @enum {string}
+             */
+            impact_model: "fixed" | "almgren";
             /**
              * Include Baselines
              * @default true
@@ -2461,6 +2567,12 @@ export interface components {
              */
             cash_yield: number;
             /**
+             * Impact Model
+             * @default fixed
+             * @enum {string}
+             */
+            impact_model: "fixed" | "almgren";
+            /**
              * Benchmark
              * @default SPY
              */
@@ -2683,6 +2795,19 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /**
+         * KillSwitchRequest
+         * @description Operator kill switch: blocks new buys and cancels open buys; pending sells still execute.
+         */
+        KillSwitchRequest: {
+            /** Active */
+            active: boolean;
+            /**
+             * Reason
+             * @default Operator kill switch
+             */
+            reason: string;
+        };
         /** Login */
         Login: {
             /** Username */
@@ -2803,6 +2928,23 @@ export interface components {
             name: string;
             /** Description */
             description: string;
+        };
+        /** MemoryErasure */
+        MemoryErasure: {
+            /** Deleted */
+            deleted: boolean;
+            /** Id */
+            id: string;
+            /**
+             * Purged Versions
+             * @description Memory records removed: the current item and every earlier version.
+             */
+            purged_versions: number;
+            /**
+             * Purged Entries
+             * @description Timeline entries that recorded these values, removed with them.
+             */
+            purged_entries: number;
         };
         /** Message */
         Message: {
@@ -3589,6 +3731,21 @@ export interface components {
             value: string;
             /** Id */
             id: string;
+            /**
+             * Valid From
+             * @description When this value became the saved one (UTC).
+             */
+            valid_from?: string | null;
+            /**
+             * Invalid At
+             * @description When a newer value or a removal replaced it; null while current.
+             */
+            invalid_at?: string | null;
+            /**
+             * Superseded By
+             * @description The memory item that replaced this value.
+             */
+            superseded_by?: string | null;
         };
         /** SavedWatch */
         SavedWatch: {
@@ -4253,7 +4410,10 @@ export interface operations {
     };
     memory_api_v1_companion_memory_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Also return replaced values, newest change first. */
+                include_history?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -4267,6 +4427,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SavedPreference"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -4306,7 +4475,10 @@ export interface operations {
     };
     forget_api_v1_companion_memory__identifier__delete: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Erase the item, every earlier version and the chat entries that saved them. */
+                hard?: boolean;
+            };
             header?: never;
             path: {
                 identifier: string;
@@ -4322,6 +4494,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    erase_api_v1_companion_memory__identifier__erase_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                identifier: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryErasure"];
                 };
             };
             /** @description Validation Error */
@@ -6080,6 +6283,39 @@ export interface operations {
             };
         };
     };
+    endpoint_api_v1_quant_adaptive_allocation_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdaptiveAllocationRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     endpoint_api_v1_quant_regime_diagnostics_post: {
         parameters: {
             query?: never;
@@ -6795,6 +7031,41 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    kill_switch_api_v1_paper_accounts__identifier__kill_switch_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                identifier: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KillSwitchRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -7584,6 +7855,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    telemetry_snapshot_api_v1_telemetry_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
         };
