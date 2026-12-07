@@ -10,6 +10,7 @@ from .retrieval import Retrieval
 from .serialization import clean
 from .db import now
 from .schemas import (
+    AdaptiveAllocationRequest,
     AnomalyScanRequest,
     ArxivPapersRequest,
     AttributionRequest,
@@ -49,7 +50,7 @@ def payload(record):
 
 
 # Statistical operations over a saved dataset are saved as reports, so every figure stays inspectable.
-QUANT_OPERATIONS = ("covariance", "distribution", "cointegration", "regime", "monte_carlo", "hrp", "regime_diagnostics")
+QUANT_OPERATIONS = ("covariance", "distribution", "cointegration", "regime", "monte_carlo", "hrp", "regime_diagnostics", "adaptive_allocation")
 # Public-data connectors: results carry `sources` (title, url, snippet, provider) for citation.
 SOURCE_OPERATIONS = ("sec_filings", "fred_series", "arxiv_papers", "fundamentals")
 REVIEW_TRIGGERS = ("manual", "signal_flip", "disagreement", "regime_change", "breaker_transition", "scheduled_review")
@@ -101,6 +102,7 @@ class Services:
             "monte_carlo": MonteCarloRequest,
             "hrp": HrpRequest,
             "regime_diagnostics": RegimeDiagnosticsRequest,
+            "adaptive_allocation": AdaptiveAllocationRequest,
         }[operation]
         req = schema.model_validate(arguments)
         dataset = self.dataset(req.dataset_id, owner)
@@ -126,6 +128,13 @@ class Services:
         elif operation == "monte_carlo":
             result = quant_stats.monte_carlo_analysis(
                 dataset, req.weights, req.horizon_days, req.paths, req.seed
+            )
+        elif operation == "adaptive_allocation":
+            result = quant_stats.adaptive_allocation(
+                dataset,
+                req.symbols,
+                condition_threshold=req.condition_threshold,
+                min_ratio_tn=req.min_ratio_tn,
             )
         else:
             result = quant_stats.hrp_allocation(dataset, req.symbols)
@@ -693,6 +702,7 @@ class Services:
                     risk=risk_gate.policy_for(account),
                     stale=stale,
                     mode=mode,
+                    kill_switch=bool(account.get("kill_switch")),
                 )
                 account.update(value)
                 account["run_mode"] = "forward_observed" if mode == "forward" else "replay"

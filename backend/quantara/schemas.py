@@ -241,6 +241,9 @@ class RiskPolicy(Schema):
         return self
 
 
+ImpactModel = Literal["fixed", "almgren"]
+
+
 class Backtest(Schema):
     dataset_id: str
     strategy_id: str
@@ -258,6 +261,9 @@ class Backtest(Schema):
     risk_policy: RiskPolicy | None = None
     # Annual risk-free interest on idle cash, accrued per calendar day between bars. Off by default.
     cash_yield: Nonnegative = Field(default=0.0, le=0.25)
+    # "fixed": flat slippage plus half-spread (legacy). "almgren": adds the Almgren et al. (2005)
+    # nonlinear permanent and temporary impact on causal trailing volatility and volume.
+    impact_model: ImpactModel = "fixed"
 
     @model_validator(mode="after")
     def splits(self):
@@ -286,6 +292,7 @@ class BotEvalRequest(Schema):
     end: datetime | None = None
     risk_policy: RiskPolicy | None = None
     cash_yield: Nonnegative = Field(default=0.0, le=0.25)
+    impact_model: ImpactModel = "fixed"
     include_baselines: bool = True
     # Strategy parameter overrides, e.g. [{"rebalance_every": 10}, {"rebalance_every": 20}].
     parameter_grid: list[dict] | None = Field(default=None, max_length=16)
@@ -341,6 +348,7 @@ class ExperimentRequest(Schema):
     spread_bps: Nonnegative = Field(default=2, le=1000)
     participation: Positive = Field(default=0.01, le=1)
     cash_yield: Nonnegative = Field(default=0.0, le=0.25)
+    impact_model: ImpactModel = "fixed"
     benchmark: Symbol = "SPY"
     risk_policy: RiskPolicy | None = None
     parameter_grid: list[dict] | None = Field(default=None, max_length=16)
@@ -383,6 +391,13 @@ class PaperCreate(Schema):
 
 class PaperControl(Schema):
     action: Literal["start", "pause", "resume", "stop"]
+
+
+class KillSwitchRequest(Schema):
+    """Operator kill switch: blocks new buys and cancels open buys; pending sells still execute."""
+
+    active: bool
+    reason: str = Field(default="Operator kill switch", min_length=1, max_length=240)
 
 
 class RiskRequest(Schema):
@@ -596,6 +611,15 @@ class MonteCarloRequest(Schema):
 class HrpRequest(Schema):
     dataset_id: str
     symbols: Symbols | None = None
+
+
+class AdaptiveAllocationRequest(Schema):
+    """Choose HRP or Ledoit-Wolf shrunk minimum variance from conditioning and sample depth."""
+
+    dataset_id: str
+    symbols: Symbols | None = None
+    condition_threshold: Positive = Field(default=50.0, le=1e6)
+    min_ratio_tn: Positive = Field(default=60.0, le=5000.0)
 
 
 class SecFilingsRequest(Schema):

@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 from scipy.cluster.hierarchy import leaves_list, linkage
+from scipy.optimize import minimize
 from scipy.spatial.distance import squareform
 
 from .market import aligned_prices, daily_prices, version
@@ -961,6 +962,148 @@ def hrp_allocation(dataset, symbols=None):
                 "diversification_ratio": "Weighted average asset volatility divided by portfolio volatility",
             },
             "statistical_takeaways": takeaways,
+        }
+    )
+
+
+# --------------------------------------------------------------------------
+# 6b. condition-number-aware adaptive allocation (HRP vs shrunk GMV)
+# --------------------------------------------------------------------------
+
+ADAPTIVE_REFERENCES = [
+    "Ledoit, O. & Wolf, M. (2004). A well-conditioned estimator for large-dimensional covariance "
+    "matrices. Journal of Multivariate Analysis 88(2), 365-411",
+    "Lopez de Prado, M. (2016). Building Diversified Portfolios that Outperform Out of Sample. "
+    "Journal of Portfolio Management 42(4), 59-69",
+    "RiskHub (2026). HRP versus shrunk minimum variance: a bias-variance tradeoff governed by "
+    "sample depth T/N and covariance conditioning",
+]
+
+
+def _long_only_gmv(cov):
+    """Long-only global minimum variance: min w'Cw subject to sum w = 1, w >= 0 (SLSQP)."""
+    n = len(cov)
+    scale = float(np.trace(cov) / n)
+    scaled = cov / scale if scale > 0 else cov
+    start = np.full(n, 1.0 / n)
+    result = minimize(
+        lambda w: float(w @ scaled @ w),
+        start,
+        jac=lambda w: 2.0 * scaled @ w,
+        method="SLSQP",
+        bounds=[(0.0, 1.0)] * n,
+        constraints=[
+            {"type": "eq", "fun": lambda w: float(w.sum() - 1.0), "jac": lambda w: np.ones(n)}
+        ],
+        options={"ftol": 1e-14, "maxiter": 1000},
+    )
+    weights = np.clip(np.asarray(result.x, dtype=float), 0.0, None)
+    if not np.isfinite(weights).all() or weights.sum() <= 0:
+        weights, converged = start, False
+    else:
+        converged = bool(result.success)
+    return weights / weights.sum(), converged
+
+
+def adaptive_allocation(dataset, symbols=None, *, condition_threshold=50.0, min_ratio_tn=60.0):
+    """Choose HRP or Ledoit-Wolf shrunk long-only GMV from sample depth and conditioning.
+
+    Inverting a covariance matrix pays off only when it is estimated well: enough
+    observations per asset (T/N) and a moderate condition number of the raw sample
+    covariance. Otherwise HRP, which never inverts the matrix, is the lower-variance choice.
+    """
+    returns = _returns(dataset, symbols, 5)
+    if returns.shape[1] < 2:
+        raise ValueError("Adaptive allocation requires at least two symbols")
+    _require_variance(returns)
+    names = list(returns.columns)
+    t, n = len(returns), len(names)
+    values = returns.to_numpy()
+    sample_cov = returns.cov().to_numpy()
+    eig = np.linalg.eigvalsh((sample_cov + sample_cov.T) / 2)
+    condition = float(eig.max() / max(float(eig.min()), 1e-18))
+    t_over_n = t / n
+    centered = values - values.mean(axis=0)
+    sample, target, intensity = _ledoit_wolf(centered)
+    shrunk = (intensity * target + (1 - intensity) * sample) * t / (t - 1)
+
+    hrp = hrp_allocation(dataset, names)
+    hrp_vector = np.array([float(hrp["weights"][s]) for s in names])
+    gmv_vector, converged = _long_only_gmv(shrunk)
+    short_sample = t_over_n < min_ratio_tn
+    ill_conditioned = condition > condition_threshold
+    method = "hrp" if short_sample or ill_conditioned else "shrunk_gmv"
+    recommended = hrp_vector if method == "hrp" else gmv_vector
+
+    def vol(w):
+        return float(sqrt(max(float(w @ shrunk @ w), 0.0) * TRADING_DAYS))
+
+    if method == "hrp":
+        why = " and ".join(
+            part
+            for part in (
+                f"T/N = {t_over_n:.1f} is below {min_ratio_tn:g}" if short_sample else "",
+                f"the sample covariance condition number {condition:,.1f} exceeds "
+                f"{condition_threshold:g}"
+                if ill_conditioned
+                else "",
+            )
+            if part
+        )
+        verdict = (
+            f"Recommended: HRP, because {why}; inverting a noisy covariance would amplify "
+            "estimation error (Ledoit-Wolf bias-variance tradeoff), and HRP never inverts it."
+        )
+    else:
+        verdict = (
+            f"Recommended: Ledoit-Wolf shrunk minimum variance, because T/N = {t_over_n:.1f} "
+            f">= {min_ratio_tn:g} and the condition number {condition:,.1f} <= "
+            f"{condition_threshold:g}, so the shrunk covariance is estimated well enough to invert."
+        )
+    takeaways = [
+        verdict,
+        f"{t} daily return observations for {n} assets; Ledoit-Wolf shrinkage intensity "
+        f"{intensity:.2f} toward a constant-variance diagonal.",
+        f"Annualized volatility under the shrunk covariance: HRP {_pct(vol(hrp_vector))}, "
+        f"shrunk GMV {_pct(vol(gmv_vector))} (in-sample; out-of-sample risk will differ).",
+        "Both weight vectors are long-only and sum to one; they are a research allocation and "
+        "are not investment advice.",
+    ]
+    if not converged:
+        takeaways.append("The minimum-variance optimizer did not report convergence; treat its weights with care.")
+    return _clean(
+        {
+            "symbols": names,
+            "observations": t,
+            "dataset_version": version(dataset),
+            "recommended_method": method,
+            "recommended_weights": dict(zip(names, recommended)),
+            "hrp_weights": dict(zip(names, hrp_vector)),
+            "shrunk_gmv_weights": dict(zip(names, gmv_vector)),
+            "condition_number": condition,
+            "t_over_n": t_over_n,
+            "condition_threshold": float(condition_threshold),
+            "min_ratio_tn": float(min_ratio_tn),
+            "shrinkage_intensity": intensity,
+            "gmv_converged": converged,
+            "hrp_volatility": vol(hrp_vector),
+            "shrunk_gmv_volatility": vol(gmv_vector),
+            "statistical_takeaways": takeaways,
+            "assumptions": [
+                "Daily simple returns of aligned closes; covariance estimated over the whole sample",
+                "Condition number of the unbiased sample covariance: largest over max(smallest, 1e-18) eigenvalue",
+                "Shrunk GMV minimizes w' Sigma_LW w subject to sum w = 1 and w >= 0 (SLSQP)",
+                "HRP uses single-linkage clustering on sqrt((1 - correlation) / 2) and recursive bisection",
+                f"Rule: HRP when T/N < {min_ratio_tn:g} or condition number > {condition_threshold:g}, "
+                "else shrunk GMV",
+            ],
+            "limitations": [
+                "In-sample estimates; weights and the recommendation can change with the window",
+                "Thresholds are heuristics from the bias-variance tradeoff, not a statistical test",
+                "No expected returns, transaction costs or turnover are considered",
+                "Research only; not investment advice",
+            ],
+            "references": ADAPTIVE_REFERENCES,
         }
     )
 

@@ -503,6 +503,7 @@ def cost_sensitivity(dataset, strategy, req, levels, start=None, news=(), policy
             evaluation="full",
             risk_policy=req.risk_policy,
             cash_yield=req.cash_yield,
+            impact_model=req.impact_model,
         )
         metrics = bot_eval._metrics(
             simulation.run(dataset, strategy, config, news=news, policy=policy)
@@ -789,6 +790,7 @@ def run_experiment(store, owner, req, *, news=(), policy=None, progress=lambda *
         start=start,
         risk_policy=req.risk_policy,
         cash_yield=req.cash_yield,
+        impact_model=req.impact_model,
         include_baselines=True,
         parameter_grid=req.parameter_grid,
         purge_bars=req.purge_bars,

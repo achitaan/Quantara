@@ -488,6 +488,7 @@ def evaluate(
         evaluation="full",
         risk_policy=request.risk_policy,
         cash_yield=request.cash_yield,
+        impact_model=getattr(request, "impact_model", "fixed"),
     )
     symbols = list(strategy.symbols)
     prices = aligned_prices(dataset, symbols)
@@ -616,6 +617,7 @@ def evaluate(
                 "spread_bps": request.spread_bps,
                 "participation": request.participation,
                 "cash_yield": request.cash_yield,
+                "impact_model": config.impact_model,
                 "risk_policy_applied": request.risk_policy is not None,
             },
             "target": target,

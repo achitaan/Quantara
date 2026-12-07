@@ -56,6 +56,8 @@ log = logging.getLogger(__name__)
 
 KRONOS_PRETRAIN_CUTOFF = "2024-06-30"
 KRONOS_MIN_EVAL_START = "2024-07-01"
+# Public release of Kronos (arXiv:2508.02739).
+KRONOS_RELEASE_DATE = "2025-08-02"
 BASELINES = ("naive_random_walk", "expanding_drift", "ewma_vol_shrinkage", "causal_ar1_ridge")
 BENCHMARK = "naive_random_walk"
 NAIVE_WINDOW = 60
@@ -459,6 +461,15 @@ def _kronos(dataset, symbol, stamps, wf, adapter, req, benchmark_parts, dm_horiz
             "status": "blocked_pretraining_cutoff",
             "reason": "Kronos pretraining covers through 2024-06-30; evaluation must start on or after 2024-07-01",
         }
+    # Between the pretraining cutoff and the public release the model's selection could still
+    # reflect those bars (a selection shadow); after the release date it cannot.
+    shadowed = first < date.fromisoformat(KRONOS_RELEASE_DATE)
+    guard.update(release_date=KRONOS_RELEASE_DATE, release_date_warning=shadowed)
+    if shadowed:
+        guard["release_date_note"] = (
+            "Evaluation starts after pretraining cutoff (2024-06-30) but before public release "
+            "(2025-08-02); prefer post-2025-08-02 bars to rule out selection shadow."
+        )
     if adapter is None:
         if not kronos_locally_available():
             return {

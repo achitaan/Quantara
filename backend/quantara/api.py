@@ -33,6 +33,7 @@ from .config import Settings
 from .db import Store, now
 from .jobs import Jobs
 from .schemas import (
+    AdaptiveAllocationRequest,
     AnomalyScanRequest,
     ArxivPapersRequest,
     AttributionRequest,
@@ -54,6 +55,7 @@ from .schemas import (
     HoldoutCreate,
     HrpRequest,
     JobView,
+    KillSwitchRequest,
     Login,
     MarketFetch,
     MarketInfo,
@@ -516,6 +518,7 @@ def create_app(settings=None, store=None):
         ("quant/regime", "regime", RegimeRequest),
         ("quant/monte-carlo", "monte_carlo", MonteCarloRequest),
         ("quant/hrp", "hrp", HrpRequest),
+        ("quant/adaptive-allocation", "adaptive_allocation", AdaptiveAllocationRequest),
         ("quant/regime-diagnostics", "regime_diagnostics", RegimeDiagnosticsRequest),
         ("bot/evaluate", "bot_eval", BotEvalRequest),
         ("research/forecast-compare", "forecast_compare", ForecastCompareRequest),
@@ -575,20 +578,20 @@ def create_app(settings=None, store=None):
     def trades_csv(identifier: str, user=Depends(owner)):
         rows = store.get("backtest", identifier, user)["state"]["fills"]
         stream = io.StringIO()
-        writer = csv.DictWriter(
-            stream,
-            fieldnames=[
-                "id",
-                "order_id",
-                "timestamp",
-                "symbol",
-                "side",
-                "quantity",
-                "price",
-                "commission",
-                "slippage_cost",
-            ],
-        )
+        fieldnames = [
+            "id",
+            "order_id",
+            "timestamp",
+            "symbol",
+            "side",
+            "quantity",
+            "price",
+            "commission",
+            "slippage_cost",
+        ]
+        if any("impact_bps" in row for row in rows):  # nonlinear-impact backtests only
+            fieldnames.append("impact_bps")
+        writer = csv.DictWriter(stream, fieldnames=fieldnames)
         writer.writeheader()
         writer.writerows(rows)
         return Response(
@@ -711,6 +714,52 @@ def create_app(settings=None, store=None):
                     "breaker_hwm": audit["breaker_hwm"],
                     "reporting_hwm": audit["reporting_hwm"],
                     "resets": audit["resets"],
+                },
+            )
+        return store.get("paper", identifier, user)
+
+    @app.post("/api/v1/paper-accounts/{identifier}/kill-switch")
+    def kill_switch(identifier: str, body: KillSwitchRequest, user=Depends(owner)):
+        """Operator kill switch: cancels open buys and blocks new ones; pending sells still fill."""
+        with store.edit("paper", identifier, user, with_session=True) as (saved, session):
+            stamp = now()
+            saved["kill_switch"] = body.active
+            saved["kill_switch_reason"] = body.reason if body.active else None
+            saved["kill_switch_at"] = stamp
+            cancelled = 0
+            if body.active and isinstance((saved.get("state") or {}).get("orders"), list):
+                # Replace the nested state so the in-place cancellation is always persisted.
+                saved["state"] = deepcopy(saved["state"])
+                cancelled = risk_gate.cancel_pending_buys(
+                    saved["state"], datetime.now(timezone.utc), f"Kill switch: {body.reason}"
+                )
+                if not risk_gate.policy_for(saved):
+                    # Re-pursue the held-back target once the switch is released.
+                    saved["state"]["kill_resync"] = True
+            name = saved.get("name", identifier)
+            text = (
+                f"Kill switch engaged on paper bot {name}: {body.reason}. "
+                f"{cancelled} open buy order(s) cancelled and new buys are blocked; "
+                "pending sells still execute. This is a virtual account."
+                if body.active
+                else f"Kill switch released on paper bot {name}. New buys may resume; "
+                "this is a virtual account."
+            )
+            timeline.append(
+                session,
+                user,
+                timeline.stable_key(
+                    user, "paper_kill_switch", identifier, str(body.active), stamp
+                ),
+                "watch",
+                text,
+                {
+                    "operation": "paper_kill_switch",
+                    "paper_id": identifier,
+                    "active": body.active,
+                    "reason": saved["kill_switch_reason"],
+                    "buys_cancelled": cancelled,
+                    "at": stamp,
                 },
             )
         return store.get("paper", identifier, user)

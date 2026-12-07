@@ -132,11 +132,12 @@ def _bar_ok(bar):
     )
 
 
-def pre_execute_gate(state, bars, timestamp, policy, stale=False):
+def pre_execute_gate(state, bars, timestamp, policy, stale=False, kill_switch=False):
     """Cancel avoidable risk-increasing buys before a new bar executes.
 
     Holdings are valued at the previous bar's close (``state["marks"]``), never at the
     executing bar's close. Mandatory sells are never touched. Re-delivered bars are no-ops.
+    With the operator ``kill_switch`` every open buy is cancelled; sells still execute.
     """
     policy = as_policy(policy)
     last = state.get("last_timestamp")
@@ -151,6 +152,8 @@ def pre_execute_gate(state, bars, timestamp, policy, stale=False):
     reason = None
     if breaker == "halt":
         reason = "Circuit breaker halted: open buys cancelled before execution"
+    elif kill_switch:
+        reason = "Operator kill switch: open buys cancelled before execution"
     elif stale:
         reason = "Stale market data: open buys cancelled before execution"
     elif not all(_bar_ok(b) for b in bars.values()) or any(
@@ -320,12 +323,21 @@ def _gate(state, bars, base, policy, new, prev, eq, transitioned, raw_targets):
 
 
 def post_bar_gate(
-    state, bars, timestamp, raw_targets, policy, *, mode="replay", stale=False
+    state,
+    bars,
+    timestamp,
+    raw_targets,
+    policy,
+    *,
+    mode="replay",
+    stale=False,
+    kill_switch=False,
 ):
     """Update the breaker after an executed bar and gate the strategy's raw targets.
 
     Returns ``(weights or None, decisions recorded on this bar)``. ``weights`` is ready
-    for ``simulation.submit_targets``.
+    for ``simulation.submit_targets``. Under the operator ``kill_switch`` open buys are
+    cancelled and the gated weights are clipped to current holdings, so only sells remain.
     """
     policy = as_policy(policy)
     stamp = _iso(timestamp)
@@ -458,6 +470,34 @@ def post_bar_gate(
                     },
                 )
             )
+    elif kill_switch:
+        decision = _cancel(
+            state, _open_buys(state), timestamp, "Operator kill switch", "post_bar"
+        )
+        if decision:
+            decisions.append(decision)
+        if raw_targets is not None or transitioned or risk.get("resync"):
+            gated, _notes = _gate(
+                state, bars, base, policy, new, prev, eq, transitioned, raw_targets
+            )
+            gated, blocked = _sell_only(state, bars, eq, gated)
+            if raw_targets is not None or blocked:
+                decisions.append(
+                    _record(
+                        state,
+                        {
+                            "timestamp": stamp,
+                            "stage": "post_bar",
+                            "action": "kill_switch_block",
+                            "breaker_state": new,
+                            "reason": "Operator kill switch: new buys blocked; sells allowed",
+                            "raw": {s: float(w) for s, w in (raw_targets or {}).items()},
+                            "gated": gated,
+                        },
+                    )
+                )
+        # Pursue the strategy's own target again once the switch is released.
+        risk["resync"] = True
     elif raw_targets is not None or transitioned or risk.get("resync"):
         risk.pop("resync", None)
         gated, notes = _gate(
@@ -487,6 +527,20 @@ def post_bar_gate(
                 )
             )
     return gated, decisions
+
+
+def _sell_only(state, bars, eq, weights):
+    """Clip target weights to current holdings. Returns (weights | None, any buy blocked)."""
+    if weights is None:
+        return None, False
+    current = {
+        s: (q * bars[s].close / eq if eq > 0 and s in bars else 0.0)
+        for s, q in state["holdings"].items()
+    }
+    clipped = {s: min(float(w), max(0.0, current.get(s, 0.0))) for s, w in weights.items()}
+    blocked = any(weights[s] > clipped[s] + 1e-12 for s in weights)
+    reduces = any(clipped[s] < current.get(s, 0.0) - 1e-12 for s in clipped)
+    return (clipped if reduces else None), blocked
 
 
 def reset_breaker(account, timestamp):

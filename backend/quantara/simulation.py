@@ -24,6 +24,63 @@ EXECUTION_ASSUMPTIONS = {
     "holdings": "Long-only fractional shares; no borrowing or margin",
     "ending": "Open positions marked at final close; no forced liquidation or exit charges",
 }
+# Almgren, Thum, Hauptmann & Li (2005), "Direct Estimation of Equity Market Impact", Risk 18(7):
+# permanent impact gamma * sigma * q (half of it paid by the trade itself) and temporary impact
+# eta * sigma * q^beta, with q the order's share of average daily volume.
+ALMGREN_GAMMA = 0.314
+ALMGREN_ETA = 0.142
+ALMGREN_BETA = 0.6
+IMPACT_WINDOW = 20
+IMPACT_SIGMA_FLOOR = 0.005
+IMPACT_SIGMA_DEFAULT = 0.015
+IMPACT_MAX_FRACTION = 0.10
+ALMGREN_ASSUMPTIONS = {
+    **EXECUTION_ASSUMPTIONS,
+    "costs": "Fixed commission per partial fill; slippage plus half-spread plus Almgren et al. (2005) "
+    "impact 0.5*0.314*sigma*q + 0.142*sigma*q^0.6 per side, capped at 10% of the open",
+    "liquidity": "Per-bar volume participation cap; nonlinear market impact on the trailing "
+    f"{IMPACT_WINDOW}-bar volatility and average volume of strictly earlier bars; no order book",
+}
+
+
+def _impact_inputs(history, bar):
+    """Causal (sigma, adv) from strictly earlier bars; the executing bar's close is never read."""
+    closes = history.get("closes") or []
+    if len(closes) < 3:
+        sigma = IMPACT_SIGMA_DEFAULT
+    else:
+        window = np.asarray(closes[-(IMPACT_WINDOW + 1) :], dtype=float)
+        returns = window[1:] / window[:-1] - 1
+        sigma = float(np.std(returns, ddof=1))
+        sigma = max(IMPACT_SIGMA_FLOOR, sigma if math.isfinite(sigma) else IMPACT_SIGMA_DEFAULT)
+    volumes = history.get("volumes") or []
+    adv = float(np.mean(volumes[-IMPACT_WINDOW:])) if volumes else float(bar.volume)
+    return sigma, adv
+
+
+def almgren_cost(quantity, sigma, adv, config):
+    """One-way fractional cost and the impact part in bps for a fill of ``quantity`` shares."""
+    q = quantity / max(adv, 1.0)
+    permanent_half = 0.5 * ALMGREN_GAMMA * sigma * q
+    temporary = ALMGREN_ETA * sigma * (q**ALMGREN_BETA)
+    total = min(
+        IMPACT_MAX_FRACTION,
+        config.spread_bps / 20000.0
+        + config.slippage_bps / 10000.0
+        + permanent_half
+        + temporary,
+    )
+    return total, (permanent_half + temporary) * 10000.0
+
+
+def _almgren_price(bar, sign, quantity, sigma, adv, config, limit):
+    """Fill price for the quantity actually filled. A smaller fill never costs more per share,
+    so a buy sized at the larger quantity's price stays affordable."""
+    cost, impact_bps = almgren_cost(quantity, sigma, adv, config)
+    price = bar.open * (1 + sign * cost)
+    if limit is not None:
+        price = min(price, limit) if sign > 0 else max(price, limit)
+    return price, impact_bps
 
 
 def initial_state(capital):
@@ -53,12 +110,21 @@ def equity(state, bars):
     return state["cash"] + sum(q * bars[s].close for s, q in state["holdings"].items())
 
 
-def submit_targets(state, bars, weights, strategy, timestamp, *, market_sells=False):
+def submit_targets(
+    state, bars, weights, strategy, timestamp, *, market_sells=False, block_buys=False
+):
     if (
         any(w < 0 or not math.isfinite(w) for w in weights.values())
         or sum(weights.values()) > 1 + 1e-8
     ):
         raise ValueError("Targets must be finite, nonnegative and sum to at most one")
+    # Orders are keyed by (timestamp, symbol, side). Re-submitting at the same timestamp updates
+    # that open order in place instead of appending a second order with the same id.
+    open_by_id = {
+        order["id"]: order
+        for order in state["orders"]
+        if order["status"] in ("pending", "partial")
+    }
     # Replace unfilled rebalancing orders, preserving their audit trail.
     for order in state["orders"]:
         if order["status"] in ("pending", "partial"):
@@ -71,24 +137,31 @@ def submit_targets(state, bars, weights, strategy, timestamp, *, market_sells=Fa
         if abs(change) * bars[symbol].close < 1:
             continue
         side = "buy" if change > 0 else "sell"
+        if block_buys and side == "buy":
+            # Operator kill switch: only risk-reducing sells may be submitted.
+            continue
         limit = None
         if strategy.limit_offset_bps is not None and not (market_sells and side == "sell"):
             limit = bars[symbol].close * (
                 1 + (1 if side == "sell" else -1) * strategy.limit_offset_bps / 10000
             )
         key = f"{timestamp.isoformat()}:{symbol}:{side}"
-        state["orders"].append(
-            {
-                "id": sha256(key.encode()).hexdigest()[:24],
-                "symbol": symbol,
-                "side": side,
-                "quantity": abs(change),
-                "remaining": abs(change),
-                "limit": limit,
-                "submitted_at": timestamp.isoformat(),
-                "status": "pending",
-            }
-        )
+        order = {
+            "id": sha256(key.encode()).hexdigest()[:24],
+            "symbol": symbol,
+            "side": side,
+            "quantity": abs(change),
+            "remaining": abs(change),
+            "limit": limit,
+            "submitted_at": timestamp.isoformat(),
+            "status": "pending",
+        }
+        prior = open_by_id.pop(order["id"], None)
+        if prior is not None:
+            prior.clear()
+            prior.update(order)
+        else:
+            state["orders"].append(order)
     state["target"] = weights
 
 
@@ -144,6 +217,13 @@ def execute(state, bars, timestamp, config, actions=()):
             }
         )
     available = {s: b.volume * config.participation for s, b in bars.items()}
+    # The nonlinear impact model reads only bars strictly before this one; "fixed" adds no state.
+    almgren = getattr(config, "impact_model", "fixed") == "almgren"
+    if almgren:
+        impact_history = state.setdefault("_impact_hist", {})
+        impact_inputs = {
+            s: _impact_inputs(impact_history.get(s) or {}, b) for s, b in bars.items()
+        }
     # Sell first so a rebalance may fund purchases without borrowing.
     for order in sorted(state["orders"], key=lambda o: o["side"] == "buy"):
         if (
@@ -155,6 +235,11 @@ def execute(state, bars, timestamp, config, actions=()):
         b = bars[symbol]
         sign = 1 if side == "buy" else -1
         cost = (config.slippage_bps + config.spread_bps / 2) / 10000
+        if almgren:
+            sigma, adv = impact_inputs[symbol]
+            cost, impact_bps = almgren_cost(
+                min(order["remaining"], available[symbol]), sigma, adv, config
+            )
         price = b.open * (1 + sign * cost)
         limit = order["limit"]
         if limit is not None:
@@ -169,8 +254,12 @@ def execute(state, bars, timestamp, config, actions=()):
             quantity = min(
                 quantity, max(0, (state["cash"] - config.commission) / price)
             )
+            if almgren and quantity > 1e-10:
+                price, impact_bps = _almgren_price(b, sign, quantity, sigma, adv, config, limit)
         else:
             quantity = min(quantity, state["holdings"].get(symbol, 0))
+            if almgren and quantity > 1e-10:
+                price, impact_bps = _almgren_price(b, sign, quantity, sigma, adv, config, limit)
             if quantity * price <= config.commission:
                 quantity = 0
         if quantity <= 1e-10:
@@ -183,21 +272,28 @@ def execute(state, bars, timestamp, config, actions=()):
         available[symbol] -= quantity
         order["remaining"] -= quantity
         order["status"] = "filled" if order["remaining"] < 1e-8 else "partial"
-        state["fills"].append(
-            {
-                "id": f"{order['id']}:{stamp}",
-                "order_id": order["id"],
-                "timestamp": stamp,
-                "symbol": symbol,
-                "side": side,
-                "quantity": quantity,
-                "price": price,
-                "commission": config.commission,
-                "slippage_cost": abs(price - b.open) * quantity,
-            }
-        )
+        fill = {
+            "id": f"{order['id']}:{stamp}",
+            "order_id": order["id"],
+            "timestamp": stamp,
+            "symbol": symbol,
+            "side": side,
+            "quantity": quantity,
+            "price": price,
+            "commission": config.commission,
+            "slippage_cost": abs(price - b.open) * quantity,
+        }
+        if almgren:
+            fill["impact_bps"] = impact_bps
+        state["fills"].append(fill)
     if state["cash"] < -1e-6 or any(q < -1e-6 for q in state["holdings"].values()):
         raise ValueError("Execution violated cash or long-only constraints")
+    if almgren:
+        # Recorded after the fills, so this bar only informs later bars' impact.
+        for symbol, bar in bars.items():
+            past = impact_history.setdefault(symbol, {"closes": [], "volumes": []})
+            past["closes"] = (past["closes"] + [float(bar.close)])[-(IMPACT_WINDOW + 1) :]
+            past["volumes"] = (past["volumes"] + [float(bar.volume)])[-IMPACT_WINDOW:]
     state["marks"] = {symbol: bar.close for symbol, bar in bars.items()}
     state["last_timestamp"], state["steps"] = stamp, state["steps"] + 1
     state["equity"].append(
@@ -413,26 +509,37 @@ def advance(
     risk=None,
     stale=False,
     mode="replay",
+    kill_switch=False,
 ):
     if risk is None:
+        if kill_switch:
+            return _advance_killed(
+                state, timestamp, bars, history, strategy, config, actions, news, policy
+            )
         if not execute(state, bars, timestamp, config, actions):
             return state
+        # Present only after the kill switch was on: re-pursue the target it held back.
+        resync = state.pop("kill_resync", False)
         weights = targets(
             history.loc[:timestamp, strategy.symbols], strategy, state, news, policy
         )
+        if weights is None and resync and state["target"]:
+            weights = dict(state["target"])
         if weights is not None:
             submit_targets(state, bars, weights, strategy, timestamp)
         return state
     risk = risk_gate.as_policy(risk)
     if not state["last_timestamp"] or timestamp > pd.Timestamp(state["last_timestamp"]):
-        risk_gate.pre_execute_gate(state, bars, timestamp, risk, stale=stale)
+        risk_gate.pre_execute_gate(
+            state, bars, timestamp, risk, stale=stale, kill_switch=kill_switch
+        )
     if not execute(state, bars, timestamp, config, actions):
         return False
     raw = targets(
         history.loc[:timestamp, strategy.symbols], strategy, state, news, policy
     )
     weights, decisions = risk_gate.post_bar_gate(
-        state, bars, timestamp, raw, risk, mode=mode, stale=stale
+        state, bars, timestamp, raw, risk, mode=mode, stale=stale, kill_switch=kill_switch
     )
     if weights is not None:
         # Halt flattens and breaker de-risking exits execute at market, never passive above-market limits.
@@ -442,8 +549,35 @@ def advance(
             for d in decisions
         )
         submit_targets(
-            state, bars, weights, strategy, timestamp, market_sells=market_sells
+            state,
+            bars,
+            weights,
+            strategy,
+            timestamp,
+            market_sells=market_sells,
+            block_buys=kill_switch,
         )
+    return state
+
+
+def _advance_killed(state, timestamp, bars, history, strategy, config, actions, news, policy):
+    """A bar under the operator kill switch on an account without a risk policy.
+
+    Open buys are cancelled before execution; pending sells still execute, and only the sell
+    side of the strategy's new target is submitted.
+    """
+    if not state["last_timestamp"] or timestamp > pd.Timestamp(state["last_timestamp"]):
+        risk_gate.cancel_pending_buys(
+            state, timestamp, "Operator kill switch: open buys cancelled before execution"
+        )
+    if not execute(state, bars, timestamp, config, actions):
+        return state
+    weights = targets(
+        history.loc[:timestamp, strategy.symbols], strategy, state, news, policy
+    )
+    if weights is not None:
+        submit_targets(state, bars, weights, strategy, timestamp, block_buys=True)
+    state["kill_resync"] = True
     return state
 
 
@@ -556,6 +690,20 @@ def run(dataset, strategy, config, progress=lambda *_: None, news=(), policy=Non
         "engine_version": ENGINE_VERSION,
         "execution_assumptions": EXECUTION_ASSUMPTIONS,
     }
+    if getattr(config, "impact_model", "fixed") == "almgren":
+        fills = state["fills"]
+        result.update(
+            impact_model="almgren",
+            execution_assumptions=ALMGREN_ASSUMPTIONS,
+            impact_summary={
+                "fills": len(fills),
+                "mean_impact_bps": float(np.mean([f["impact_bps"] for f in fills]))
+                if fills
+                else 0.0,
+                "max_impact_bps": float(max((f["impact_bps"] for f in fills), default=0.0)),
+                "total_slippage_cost": float(sum(f["slippage_cost"] for f in fills)),
+            },
+        )
     if config.risk_policy is not None:
         risk = deepcopy(state.get("risk") or {})
         result.update(
@@ -608,12 +756,15 @@ def replay_step(
     risk=None,
     stale=False,
     mode=None,
+    kill_switch=False,
 ):
     from .schemas import Backtest
 
     value = deepcopy(account)
     if value["status"] != "running":
         raise ValueError("Paper account is not running")
+    # An operator kill switch saved on the account always applies, even if the caller omits it.
+    kill_switch = bool(kill_switch or value.get("kill_switch"))
     config = Backtest.model_validate(value["config"])
     # The same risk policy a backtest of this config would use, unless one is passed explicitly.
     if risk is None:
@@ -657,6 +808,7 @@ def replay_step(
             risk=risk,
             stale=stale,
             mode=mode,
+            kill_switch=kill_switch,
         )
     value["last_feed_timestamp"] = value["state"]["last_timestamp"]
     value["replay_complete"] = len(remaining) <= batch
