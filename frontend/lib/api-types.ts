@@ -1598,6 +1598,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/broker/rebalance-plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Broker Rebalance Plan
+         * @description Plan orders toward target weights; reads IBKR balances and positions, places nothing.
+         */
+        post: operations["broker_rebalance_plan_api_v1_broker_rebalance_plan_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/broker/rebalance-plan/stage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Broker Stage Plan
+         * @description Record reviewed plan legs as pending_approval orders; never contacts IBKR.
+         */
+        post: operations["broker_stage_plan_api_v1_broker_rebalance_plan_stage_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/broker/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Broker Sync
+         * @description Reconcile working orders with IBKR fills and measure implementation shortfall.
+         */
+        post: operations["broker_sync_api_v1_broker_sync_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cashflow/transactions": {
         parameters: {
             query?: never;
@@ -2416,6 +2476,97 @@ export interface components {
              * @default
              */
             note: string;
+            /** Source Paper Id */
+            source_paper_id?: string | null;
+        };
+        /**
+         * BrokerRebalancePlanRequest
+         * @description Plan the IBKR orders that move the account toward target weights. Planning never
+         *     places an order: staged legs still need the owner's approval one by one.
+         */
+        BrokerRebalancePlanRequest: {
+            /** Paper Account Id */
+            paper_account_id?: string | null;
+            /** Target Weights */
+            target_weights?: {
+                [key: string]: number;
+            };
+            /** Prices */
+            prices?: {
+                [key: string]: number;
+            };
+            /**
+             * Deadband Bps
+             * @default 100
+             */
+            deadband_bps: number;
+            /**
+             * Order Type
+             * @default LMT
+             * @enum {string}
+             */
+            order_type: "MKT" | "LMT";
+            /**
+             * Currency
+             * @default CAD
+             * @enum {string}
+             */
+            currency: "CAD" | "USD";
+            /**
+             * Daily Vol Default
+             * @default 0.015
+             */
+            daily_vol_default: number;
+            /**
+             * Adv Default
+             * @default 500000
+             */
+            adv_default: number;
+            /** Cash Override */
+            cash_override?: number | null;
+        };
+        /** BrokerStageLeg */
+        BrokerStageLeg: {
+            /** Symbol */
+            symbol: string;
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "BUY" | "SELL";
+            /** Quantity */
+            quantity: number;
+            /**
+             * Order Type
+             * @default LMT
+             * @enum {string}
+             */
+            order_type: "MKT" | "LMT";
+            /** Limit Price */
+            limit_price?: number | null;
+            /** Estimated Price */
+            estimated_price?: number | null;
+            /**
+             * Currency
+             * @default CAD
+             * @enum {string}
+             */
+            currency: "CAD" | "USD";
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+            /** Predicted Impact Bps */
+            predicted_impact_bps?: number | null;
+        };
+        /**
+         * BrokerStagePlanRequest
+         * @description Stage reviewed plan legs as pending_approval orders; IBKR is never contacted.
+         */
+        BrokerStagePlanRequest: {
+            /** Legs */
+            legs: components["schemas"]["BrokerStageLeg"][];
             /** Source Paper Id */
             source_paper_id?: string | null;
         };
@@ -7727,6 +7878,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    broker_rebalance_plan_api_v1_broker_rebalance_plan_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrokerRebalancePlanRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    broker_stage_plan_api_v1_broker_rebalance_plan_stage_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrokerStagePlanRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    broker_sync_api_v1_broker_sync_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
         };

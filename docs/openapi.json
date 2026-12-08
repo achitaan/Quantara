@@ -3744,6 +3744,97 @@
         }
       }
     },
+    "/api/v1/broker/rebalance-plan": {
+      "post": {
+        "summary": "Broker Rebalance Plan",
+        "description": "Plan orders toward target weights; reads IBKR balances and positions, places nothing.",
+        "operationId": "broker_rebalance_plan_api_v1_broker_rebalance_plan_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrokerRebalancePlanRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/broker/rebalance-plan/stage": {
+      "post": {
+        "summary": "Broker Stage Plan",
+        "description": "Record reviewed plan legs as pending_approval orders; never contacts IBKR.",
+        "operationId": "broker_stage_plan_api_v1_broker_rebalance_plan_stage_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrokerStagePlanRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/broker/sync": {
+      "post": {
+        "summary": "Broker Sync",
+        "description": "Reconcile working orders with IBKR fills and measure implementation shortfall.",
+        "operationId": "broker_sync_api_v1_broker_sync_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/cashflow/transactions": {
       "get": {
         "summary": "Cashbook",
@@ -5334,6 +5425,221 @@
         ],
         "title": "BrokerOrderProposalRequest",
         "description": "An order proposal; nothing reaches the broker until the owner approves it."
+      },
+      "BrokerRebalancePlanRequest": {
+        "properties": {
+          "paper_account_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paper Account Id"
+          },
+          "target_weights": {
+            "patternProperties": {
+              "^[A-Z][A-Z0-9.\\-]{0,14}$": {
+                "type": "number"
+              }
+            },
+            "type": "object",
+            "maxProperties": 100,
+            "title": "Target Weights"
+          },
+          "prices": {
+            "patternProperties": {
+              "^[A-Z][A-Z0-9.\\-]{0,14}$": {
+                "type": "number"
+              }
+            },
+            "type": "object",
+            "maxProperties": 100,
+            "title": "Prices"
+          },
+          "deadband_bps": {
+            "type": "number",
+            "maximum": 2500.0,
+            "minimum": 0.0,
+            "title": "Deadband Bps",
+            "default": 100.0
+          },
+          "order_type": {
+            "type": "string",
+            "enum": [
+              "MKT",
+              "LMT"
+            ],
+            "title": "Order Type",
+            "default": "LMT"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "CAD",
+              "USD"
+            ],
+            "title": "Currency",
+            "default": "CAD"
+          },
+          "daily_vol_default": {
+            "type": "number",
+            "maximum": 0.5,
+            "exclusiveMinimum": 0.0,
+            "title": "Daily Vol Default",
+            "default": 0.015
+          },
+          "adv_default": {
+            "type": "number",
+            "maximum": 1000000000000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Adv Default",
+            "default": 500000.0
+          },
+          "cash_override": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Override"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "BrokerRebalancePlanRequest",
+        "description": "Plan the IBKR orders that move the account toward target weights. Planning never\nplaces an order: staged legs still need the owner's approval one by one."
+      },
+      "BrokerStageLeg": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9.\\-]{0,14}$",
+            "title": "Symbol"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "BUY",
+              "SELL"
+            ],
+            "title": "Side"
+          },
+          "quantity": {
+            "type": "number",
+            "maximum": 1000000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Quantity"
+          },
+          "order_type": {
+            "type": "string",
+            "enum": [
+              "MKT",
+              "LMT"
+            ],
+            "title": "Order Type",
+            "default": "LMT"
+          },
+          "limit_price": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit Price"
+          },
+          "estimated_price": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Price"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "CAD",
+              "USD"
+            ],
+            "title": "Currency",
+            "default": "CAD"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 240,
+            "title": "Note",
+            "default": ""
+          },
+          "predicted_impact_bps": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Predicted Impact Bps"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "symbol",
+          "side",
+          "quantity"
+        ],
+        "title": "BrokerStageLeg"
+      },
+      "BrokerStagePlanRequest": {
+        "properties": {
+          "legs": {
+            "items": {
+              "$ref": "#/components/schemas/BrokerStageLeg"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Legs"
+          },
+          "source_paper_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Paper Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "legs"
+        ],
+        "title": "BrokerStagePlanRequest",
+        "description": "Stage reviewed plan legs as pending_approval orders; IBKR is never contacted."
       },
       "BuiltInSource": {
         "properties": {

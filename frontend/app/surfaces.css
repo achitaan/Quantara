@@ -2063,6 +2063,47 @@
   background: var(--control);
   color: var(--text);
 }
+/* Rebalance plan and execution quality: soft tiles and notices, no rules. */
+.broker-plan {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.broker-metrics > div {
+  background: var(--tint);
+}
+.broker-metrics dt {
+  overflow-wrap: anywhere;
+}
+.broker-notice {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: var(--r-md);
+  background: var(--notice-bg);
+  color: var(--notice-text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.broker-drift {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  border-radius: var(--r-md);
+  background: var(--error-bg);
+  color: var(--error-text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.broker-drift .bot-pill {
+  background: var(--control);
+  color: var(--error-text);
+}
 
 /* Research lab: soft rows, notes and plain lists, no divider rules. */
 .lab-wide {

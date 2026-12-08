@@ -1,6 +1,8 @@
 "use client";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { api } from "@/lib/client";
+import { text } from "@/lib/format";
+import { useWorkspace } from "./workspace-provider";
 
 /**
  * Interactive Brokers (Canada) through the local Client Portal Gateway.
@@ -10,6 +12,11 @@ import { api } from "@/lib/client";
  * the gateway); nothing here computes a balance or decides to trade. An order
  * is only ever proposed, then sent when the owner approves it; a live
  * (real-money) account needs a second, explicit confirmation.
+ *
+ * The rebalance planner shows what `broker/rebalance-plan` computed (legs,
+ * Almgren estimates, CRA superficial-loss flags) and stages the legs as
+ * pending approvals; staging never contacts IBKR. "Sync executions" shows
+ * the shortfall figures `broker/sync` measured from IBKR's fills.
  */
 
 type Gateway = {
@@ -55,6 +62,73 @@ type BrokerOrder = {
   environment?: string;
   account_id?: string | null;
   created_at?: string;
+  filled_qty?: number | null;
+  avg_fill_price?: number | null;
+  commission?: number | null;
+  shortfall_bps?: number | null;
+  shortfall_dollars?: number | null;
+  predicted_impact_bps?: number | null;
+};
+
+/** One planned order, as `broker/rebalance-plan` returned it (SELL legs first). */
+type PlanLeg = {
+  symbol: string;
+  side: "BUY" | "SELL";
+  quantity: number;
+  order_type: "LMT" | "MKT";
+  limit_price?: number | null;
+  estimated_price?: number | null;
+  currency?: "CAD" | "USD";
+  note?: string;
+  notional?: number | null;
+  current_weight?: number | null;
+  target_weight?: number | null;
+  predicted_impact_bps?: number | null;
+  predicted_impact_dollars?: number | null;
+  superficial_loss_risk?: boolean;
+  tax_warning?: string | null;
+  preflight_warnings?: string[];
+};
+
+type SkippedLeg = { symbol: string };
+
+type Plan = {
+  total_equity: number;
+  currency: string;
+  legs: PlanLeg[];
+  skipped_deadband?: SkippedLeg[];
+  skipped_no_price?: SkippedLeg[];
+  skipped_too_small?: SkippedLeg[];
+  fx_note?: string | null;
+  note?: string | null;
+  dry_run?: boolean;
+  dry_run_warning?: string | null;
+  paper_account_id?: string | null;
+  summary: {
+    leg_count: number;
+    buy_count: number;
+    sell_count: number;
+    total_turnover_dollars: number;
+    total_predicted_impact_dollars: number;
+    superficial_loss_warnings: number;
+    blocked_legs?: number;
+  };
+};
+
+type ExecutionSummary = {
+  fills_count: number;
+  avg_shortfall_bps?: number | null;
+  total_shortfall_dollars?: number | null;
+  total_commission?: number | null;
+  avg_predicted_impact_bps?: number | null;
+  slippage_drift_alert?: boolean;
+};
+
+type SyncResult = {
+  synced_at?: string;
+  updated_count: number;
+  orders: BrokerOrder[];
+  execution_summary: ExecutionSummary;
 };
 
 type Balance = {
@@ -138,9 +212,53 @@ const statusNames: Record<string, string> = {
   pending_approval: "Pending approval",
   submitting: "Sending",
   submitted: "Submitted",
+  partially_filled: "Partially filled",
+  filled: "Filled",
   cancelled: "Cancelled",
   dismissed: "Dismissed",
 };
+
+const finite = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+
+/** "+12.4 bps": a signed shortfall (positive is a cost), or "—". */
+const signedBps = (value: number | null | undefined) =>
+  finite(value) ? (value > 0 ? "+" : "") + value.toFixed(1) + " bps" : "—";
+
+/** "0.18 bps": a pre-trade estimate, or "—". */
+const bps = (value: number | null | undefined) =>
+  finite(value) ? value.toFixed(2) + " bps" : "—";
+
+const percent = (value: number | null | undefined) =>
+  finite(value) ? (value * 100).toFixed(2) + "%" : "—";
+
+/** "$52.50" or "−$3.00". */
+const dollars = (value: number | null | undefined) =>
+  finite(value) ? (value < 0 ? "−$" : "$") + money(Math.abs(value)) : "—";
+
+const plural = (count: number, one: string, many: string) =>
+  count + " " + (count === 1 ? one : many);
+
+/**
+ * "XIU.TO=0.6, SPY=0.4" as {symbol: number}. Returns the problem in words
+ * instead when an entry cannot be read.
+ */
+function parsePairs(raw: string, what: string): Record<string, number> | string {
+  const out: Record<string, number> = {};
+  for (const part of raw.split(/[,;\n]+/)) {
+    const entry = part.trim();
+    if (!entry) continue;
+    const match = entry.match(/^([^=:\s]+)\s*[=:]\s*(\S+)$/);
+    const symbol = match ? match[1].toUpperCase() : "";
+    const value = match ? Number(match[2]) : NaN;
+    if (!match || !SYMBOL.test(symbol))
+      return "Could not read “" + entry + "”. Write " + what + " as SYMBOL=NUMBER, such as XIU.TO=0.6.";
+    if (!Number.isFinite(value) || value < 0)
+      return "The " + what + " for " + symbol + " must be a number of zero or more.";
+    out[symbol] = value;
+  }
+  return out;
+}
 
 /** "BUY 10 XIU.TO", the order in words. */
 const orderWords = (order: BrokerOrder) =>
@@ -153,6 +271,32 @@ function priceWords(order: BrokerOrder) {
       ? "Limit " + money(order.limit_price, order.currency)
       : "Market, est. " + money(order.estimated_price, order.currency);
   return price + (order.tif ? " · " + order.tif : "");
+}
+
+/** "Filled 10 of 10 at 35.12 CAD · Shortfall +35.0 bps (52.50 CAD) · Commission 1.50 CAD". */
+function fillWords(order: BrokerOrder) {
+  const parts = [
+    "Filled " +
+      qty(order.filled_qty ?? 0) +
+      " of " +
+      qty(order.quantity) +
+      (finite(order.avg_fill_price)
+        ? " at avg " + money(order.avg_fill_price, order.currency)
+        : ""),
+  ];
+  if (finite(order.shortfall_bps))
+    parts.push(
+      "Shortfall " +
+        signedBps(order.shortfall_bps) +
+        (finite(order.shortfall_dollars)
+          ? " (" + money(order.shortfall_dollars, order.currency) + ")"
+          : ""),
+    );
+  if (finite(order.predicted_impact_bps))
+    parts.push("Predicted " + bps(order.predicted_impact_bps));
+  if (finite(order.commission) && order.commission > 0)
+    parts.push("Commission " + money(order.commission, order.currency));
+  return parts.join(" · ");
 }
 
 export function BrokerPanel() {
@@ -176,6 +320,8 @@ function BrokerBody() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [killBusy, setKillBusy] = useState(false);
   const [notice, setNotice] = useState<Message | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [execution, setExecution] = useState<ExecutionSummary | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -277,6 +423,47 @@ function BrokerBody() {
     }
   }
 
+  async function syncExecutions() {
+    setSyncing(true);
+    setNotice(null);
+    try {
+      const result = await api<SyncResult>("broker/sync", {});
+      if (Array.isArray(result.orders))
+        setSnap((current) => (current ? { ...current, orders: result.orders } : current));
+      setExecution(result.execution_summary ?? null);
+      const updated = result.updated_count ?? 0;
+      setNotice({
+        kind: "ok",
+        text:
+          updated === 0
+            ? "Executions synced. No order changed at IBKR."
+            : "Executions synced. " +
+              plural(updated, "order was", "orders were") +
+              " updated from IBKR.",
+      });
+    } catch (e) {
+      setNotice({ kind: "error", text: plain(e, "Executions could not be synced with IBKR.") });
+    } finally {
+      setSyncing(false);
+    }
+  }
+
+  /** Staged plan legs join the order list, then the server's own list replaces it. */
+  function staged(orders: BrokerOrder[]) {
+    setSnap((current) =>
+      current
+        ? {
+            ...current,
+            orders: [
+              ...orders,
+              ...current.orders.filter((o) => !orders.some((n) => n.id === o.id)),
+            ],
+          }
+        : current,
+    );
+    void reloadOrders();
+  }
+
   return (
     <div className="broker-body">
       <div className="broker-status">
@@ -300,6 +487,9 @@ function BrokerBody() {
         <div className="bot-actions">
           <button type="button" disabled={loading} onClick={() => void load()}>
             {loading ? "Refreshing…" : "Refresh"}
+          </button>
+          <button type="button" disabled={syncing} onClick={() => void syncExecutions()}>
+            {syncing ? "Syncing…" : "Sync executions"}
           </button>
           <button type="button" disabled={killBusy} onClick={() => void toggleKill()}>
             {killSwitch ? "Release kill switch" : "Broker kill switch"}
@@ -349,6 +539,8 @@ function BrokerBody() {
           ))}
         </ul>
       )}
+
+      {execution && <ExecutionQuality summary={execution} />}
 
       <CapsForm config={config} onSaved={(saved) =>
         setSnap((current) => (current ? { ...current, config: saved } : current))
@@ -411,6 +603,8 @@ function BrokerBody() {
         </section>
       )}
 
+      <RebalancePlanner onStaged={staged} />
+
       <ProposeForm onProposed={replaceOrder} />
 
       <Orders
@@ -421,6 +615,357 @@ function BrokerBody() {
         onRefused={reloadOrders}
       />
     </div>
+  );
+}
+
+function ExecutionQuality({ summary }: { summary: ExecutionSummary }) {
+  return (
+    <section className="bot-section" aria-labelledby="broker-execution-title">
+      <h3 id="broker-execution-title">Execution quality</h3>
+      <dl className="bot-metrics broker-metrics">
+        <div>
+          <dt>Fills</dt>
+          <dd>{summary.fills_count ?? 0}</dd>
+        </div>
+        <div>
+          <dt>Avg shortfall</dt>
+          <dd>{signedBps(summary.avg_shortfall_bps)}</dd>
+        </div>
+        <div>
+          <dt>Total shortfall</dt>
+          <dd>{summary.fills_count ? dollars(summary.total_shortfall_dollars) : "—"}</dd>
+        </div>
+        <div>
+          <dt>Total commission</dt>
+          <dd>{summary.fills_count ? dollars(summary.total_commission) : "—"}</dd>
+        </div>
+        <div>
+          <dt>Avg predicted impact</dt>
+          <dd>{bps(summary.avg_predicted_impact_bps)}</dd>
+        </div>
+      </dl>
+      {summary.slippage_drift_alert && (
+        <div className="broker-drift" role="alert">
+          <span className="bot-pill breaker-halt">Slippage drift alert</span>
+          <span>Live execution shortfall exceeded 2× the Almgren prediction.</span>
+        </div>
+      )}
+      <p className="bot-note">
+        Shortfall is each fill against its decision price; positive is a cost. Measured
+        from IBKR executions, not computed here.
+      </p>
+    </section>
+  );
+}
+
+function RebalancePlanner({ onStaged }: { onStaged: (orders: BrokerOrder[]) => void }) {
+  const { papers } = useWorkspace();
+  const [source, setSource] = useState<string>(() =>
+    papers.length ? "paper:" + papers[0].id : "custom",
+  );
+  const [plan, setPlan] = useState<Plan | null>(null);
+  const [building, setBuilding] = useState(false);
+  const [staging, setStaging] = useState(false);
+  const [message, setMessage] = useState<Message | null>(null);
+  const custom = source === "custom" || !papers.some((p) => "paper:" + p.id === source);
+
+  async function build(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const value = (key: string) => String(data.get(key) ?? "").trim();
+    const body: Record<string, unknown> = {
+      deadband_bps: Number(value("deadband_bps") || "100"),
+      order_type: value("order_type") === "MKT" ? "MKT" : "LMT",
+    };
+    if (custom) {
+      const weights = parsePairs(value("target_weights"), "target weights");
+      if (typeof weights === "string") {
+        setMessage({ kind: "error", text: weights });
+        return;
+      }
+      if (!Object.keys(weights).length) {
+        setMessage({
+          kind: "error",
+          text: "Enter target weights such as XIU.TO=0.6, XEQT.TO=0.4.",
+        });
+        return;
+      }
+      body.target_weights = weights;
+    } else {
+      body.paper_account_id = source.slice("paper:".length);
+    }
+    const prices = parsePairs(value("prices"), "prices");
+    if (typeof prices === "string") {
+      setMessage({ kind: "error", text: prices });
+      return;
+    }
+    if (Object.values(prices).some((p) => p <= 0)) {
+      setMessage({ kind: "error", text: "Every price must be greater than zero." });
+      return;
+    }
+    body.prices = prices;
+    const equity = value("cash_override");
+    if (equity) body.cash_override = Number(equity);
+    setBuilding(true);
+    setMessage(null);
+    setPlan(null);
+    try {
+      setPlan(await api<Plan>("broker/rebalance-plan", body));
+    } catch (e) {
+      setMessage({ kind: "error", text: plain(e, "The rebalance plan could not be built.") });
+    } finally {
+      setBuilding(false);
+    }
+  }
+
+  async function stage() {
+    if (!plan || !plan.legs.length) return;
+    setStaging(true);
+    setMessage(null);
+    try {
+      // Only the fields an order needs; the display figures stay behind.
+      const legs = plan.legs.map((leg) => ({
+        symbol: leg.symbol,
+        side: leg.side,
+        quantity: leg.quantity,
+        order_type: leg.order_type,
+        limit_price: leg.limit_price ?? null,
+        estimated_price: leg.estimated_price ?? null,
+        currency: leg.currency === "USD" ? "USD" : "CAD",
+        note: (leg.note ?? "").slice(0, 240),
+        predicted_impact_bps: finite(leg.predicted_impact_bps)
+          ? Math.min(1000, Math.max(0, leg.predicted_impact_bps))
+          : null,
+      }));
+      const result = await api<{ staged_count: number; orders: BrokerOrder[] }>(
+        "broker/rebalance-plan/stage",
+        { legs, source_paper_id: plan.paper_account_id ?? null },
+      );
+      onStaged(result.orders ?? []);
+      setPlan(null);
+      setMessage({
+        kind: "ok",
+        text:
+          "Staged " +
+          plural(result.staged_count, "order", "orders") +
+          " for approval. Nothing has been sent to IBKR.",
+      });
+    } catch (e) {
+      setMessage({ kind: "error", text: plain(e, "The plan could not be staged.") });
+    } finally {
+      setStaging(false);
+    }
+  }
+
+  const summary = plan?.summary;
+  const skipped = plan
+    ? [
+        ["Inside the deadband", plan.skipped_deadband],
+        ["No price", plan.skipped_no_price],
+        ["Below one share", plan.skipped_too_small],
+      ].filter((row): row is [string, SkippedLeg[]] => Array.isArray(row[1]) && row[1].length > 0)
+    : [];
+
+  return (
+    <section className="bot-section" aria-labelledby="broker-plan-title">
+      <h3 id="broker-plan-title">Rebalance plan</h3>
+      <form className="broker-form" onSubmit={(e) => void build(e)}>
+        <div className="form-grid">
+          <label className="field">
+            <span>Target source</span>
+            <select
+              name="source"
+              value={custom ? "custom" : source}
+              onChange={(e) => setSource(e.target.value)}
+            >
+              {papers.map((p) => (
+                <option key={p.id} value={"paper:" + p.id}>
+                  {(text(p.name) || "Paper bot") + (text(p.status) ? " (" + text(p.status) + ")" : "")}
+                </option>
+              ))}
+              <option value="custom">Custom weights</option>
+            </select>
+          </label>
+          {custom && (
+            <label className="field">
+              <span>Target weights</span>
+              <input
+                name="target_weights"
+                required
+                placeholder="XIU.TO=0.6, XEQT.TO=0.4"
+                autoComplete="off"
+                spellCheck={false}
+                aria-describedby="broker-plan-hint"
+              />
+            </label>
+          )}
+          <label className="field">
+            <span>Prices</span>
+            <input
+              name="prices"
+              placeholder="XIU.TO=35, XEQT.TO=30"
+              autoComplete="off"
+              spellCheck={false}
+              aria-describedby="broker-plan-hint"
+            />
+          </label>
+          <label className="field">
+            <span>Deadband (bps)</span>
+            <input
+              name="deadband_bps"
+              type="number"
+              min={0}
+              max={2500}
+              step="any"
+              defaultValue={100}
+              required
+            />
+          </label>
+          <label className="field">
+            <span>Plan order type</span>
+            <select name="order_type" defaultValue="LMT">
+              <option value="LMT">LMT (limit)</option>
+              <option value="MKT">MKT (market)</option>
+            </select>
+          </label>
+          <label className="field">
+            <span>Dry-run equity</span>
+            <input
+              name="cash_override"
+              type="number"
+              min={0.01}
+              step="any"
+              placeholder="Optional when offline"
+            />
+          </label>
+        </div>
+        <p className="bot-note" id="broker-plan-hint">
+          {custom
+            ? "Weights are fractions of equity, comma-separated, summing to at most 1. "
+            : "Targets come from the paper bot's latest weights. "}
+          Prices are optional overrides; with the gateway offline, enter a dry-run equity
+          and prices. Building a plan never places an order.
+        </p>
+        <button className="primary" disabled={building}>
+          {building ? "Building…" : "Build rebalance plan"}
+        </button>
+      </form>
+      {message && (
+        <p
+          className={message.kind === "error" ? "broker-alert" : "broker-ok"}
+          role={message.kind === "error" ? "alert" : "status"}
+        >
+          {message.text}
+        </p>
+      )}
+      {plan && summary && (
+        <div className="broker-plan" aria-label="Planned orders" role="group">
+          {plan.dry_run && (
+            <p className="broker-notice" role="note">
+              {plan.dry_run_warning || "Offline dry-run: live IBKR holdings were not read."}
+            </p>
+          )}
+          {summary.superficial_loss_warnings > 0 && (
+            <p className="broker-alert" role="alert">
+              CRA 30-day superficial-loss warning on{" "}
+              {plural(summary.superficial_loss_warnings, "sell leg", "sell legs")}.
+            </p>
+          )}
+          <dl className="bot-metrics broker-metrics">
+            <div>
+              <dt>Total equity</dt>
+              <dd>{money(plan.total_equity, plan.currency)}</dd>
+            </div>
+            <div>
+              <dt>Planned legs</dt>
+              <dd>
+                {plural(summary.sell_count, "sell", "sells")},{" "}
+                {plural(summary.buy_count, "buy", "buys")}
+              </dd>
+            </div>
+            <div>
+              <dt>Estimated turnover</dt>
+              <dd>{money(summary.total_turnover_dollars, plan.currency)}</dd>
+            </div>
+            <div>
+              <dt>Predicted Almgren impact ($)</dt>
+              <dd>{money(summary.total_predicted_impact_dollars, plan.currency)}</dd>
+            </div>
+          </dl>
+          {plan.legs.length ? (
+            <ul className="broker-orders" aria-label="Planned legs">
+              {plan.legs.map((leg, index) => {
+                const warnings = leg.preflight_warnings ?? [];
+                return (
+                  <li key={leg.side + leg.symbol + index} className="broker-order">
+                    <div className="broker-order-head">
+                      <span className={"bot-side " + (leg.side === "SELL" ? "sell" : "buy")}>
+                        {leg.side}
+                      </span>
+                      <strong>
+                        {qty(leg.quantity)} {leg.symbol}
+                      </strong>
+                      {leg.superficial_loss_risk && (
+                        <span className="bot-pill breaker-halt">Superficial loss</span>
+                      )}
+                    </div>
+                    <p className="broker-order-line">
+                      {leg.order_type === "LMT"
+                        ? "Limit " + money(leg.limit_price, leg.currency)
+                        : "Market, est. " + money(leg.estimated_price, leg.currency)}
+                      {" · Notional " + money(leg.notional, leg.currency)}
+                    </p>
+                    <p className="broker-order-line">
+                      {"Almgren impact " +
+                        bps(leg.predicted_impact_bps) +
+                        " · " +
+                        money(leg.predicted_impact_dollars, leg.currency)}
+                      {finite(leg.target_weight)
+                        ? " · Weight " +
+                          percent(leg.current_weight) +
+                          " to " +
+                          percent(leg.target_weight)
+                        : ""}
+                    </p>
+                    {leg.superficial_loss_risk && leg.tax_warning && (
+                      <p className="broker-alert">{leg.tax_warning}</p>
+                    )}
+                    {warnings.length > 0 && (
+                      <ul className="broker-warnings" aria-label="Safety checks">
+                        {warnings.map((line, i) => (
+                          <li key={i}>{line}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="bot-callout">
+              Every holding is already within the deadband; no orders are needed.
+            </p>
+          )}
+          {skipped.map(([label, rows]) => (
+            <p className="bot-note" key={label}>
+              {label}: {rows.map((r) => r.symbol).join(", ")}
+            </p>
+          ))}
+          {plan.fx_note && <p className="bot-note">{plan.fx_note}</p>}
+          {plan.note && <p className="bot-note">{plan.note}</p>}
+          <div className="bot-actions">
+            <button
+              type="button"
+              className="primary"
+              disabled={staging || plan.legs.length === 0}
+              onClick={() => void stage()}
+            >
+              {staging ? "Staging…" : "Stage plan for approval"}
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -917,6 +1462,11 @@ function Orders({
                   {order.broker_order_id ? " · Broker order " + order.broker_order_id : ""}
                   {order.broker_status ? " · IBKR status " + order.broker_status : ""}
                 </p>
+                {(finite(order.filled_qty) && order.filled_qty > 0) ||
+                finite(order.avg_fill_price) ||
+                finite(order.shortfall_bps) ? (
+                  <p className="broker-order-line">{fillWords(order)}</p>
+                ) : null}
                 {order.status === "submitted" && order.broker_order_id && (
                   <div className="bot-actions">
                     <button

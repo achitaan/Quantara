@@ -8,7 +8,10 @@ import type { Locator, Page, Route } from "@playwright/test";
  * caps, proposals, the kill switch and dismissal are all real. The second
  * mocks a signed-in gateway to exercise approval, the live two-step
  * confirmation and cancellation without touching IBKR. The third holds the
- * open panel to the soft-design rules.
+ * open panel to the soft-design rules. The fifth builds an offline dry-run
+ * rebalance plan against the real API and stages it for approval; the sixth
+ * mocks a connected gateway for the CRA superficial-loss shield, execution
+ * sync and the slippage drift alert, and holds them to the same rules.
  */
 
 type Order = {
@@ -608,4 +611,357 @@ test("the broker panel shows the not-signed-in state and refresh button when the
     panel.getByText("Sign in to the gateway at https://127.0.0.1:5000 in your browser, then refresh."),
   ).toBeVisible();
   await expect(panel.getByRole("button", { name: "Refresh" })).toBeVisible();
+});
+
+const planRegion = (panel: Locator) => panel.getByRole("region", { name: "Rebalance plan" });
+
+test("an offline dry-run rebalance plan is staged for approval without contacting IBKR", async ({
+  page,
+}) => {
+  test.setTimeout(120000);
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  // Anything that would reach IBKR: approval, cancellation or an execution sync.
+  const sends: string[] = [];
+  page.on("request", (r) => {
+    const path = new URL(r.url()).pathname;
+    if (/\/api\/broker\/(orders\/[^/]+\/(approve|cancel)|sync)$/.test(path)) sends.push(path);
+  });
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/#bot");
+  const panel = await openBroker(page);
+  await expect(panel.getByRole("list", { name: "Broker state" })).toContainText("Gateway offline");
+  const plan = planRegion(panel);
+  await plan
+    .getByRole("combobox", { name: "Target source", exact: true })
+    .selectOption({ label: "Custom weights" });
+  await plan.getByLabel("Target weights", { exact: true }).fill("XIU.TO=0.6, SPY=0.4");
+  await plan.getByLabel("Prices", { exact: true }).fill("XIU.TO=35, SPY=500");
+  await expect(plan.getByLabel("Deadband (bps)", { exact: true })).toHaveValue("100");
+  await plan.getByLabel("Dry-run equity", { exact: true }).fill("10000");
+  const built = page.waitForResponse(
+    (r) =>
+      r.request().method() === "POST" &&
+      new URL(r.url()).pathname === "/api/broker/rebalance-plan",
+  );
+  await plan.getByRole("button", { name: "Build rebalance plan" }).click();
+  const planResponse = await built;
+  expect(planResponse.ok()).toBeTruthy();
+  const sentPlan = planResponse.request().postDataJSON() as Record<string, unknown>;
+  expect(sentPlan.target_weights).toEqual({ "XIU.TO": 0.6, SPY: 0.4 });
+  expect(sentPlan.prices).toEqual({ "XIU.TO": 35, SPY: 500 });
+  expect(sentPlan.cash_override).toBe(10000);
+  expect(sentPlan.deadband_bps).toBe(100);
+  const body = (await planResponse.json()) as { dry_run: boolean; legs: unknown[] };
+  expect(body.dry_run).toBe(true);
+  expect(body.legs).toHaveLength(2);
+
+  await expect(
+    plan.getByText("Offline dry-run: live IBKR holdings were not read.", { exact: true }),
+  ).toBeVisible();
+  const legs = plan.getByRole("list", { name: "Planned legs" }).locator(":scope > li");
+  await expect(legs).toHaveCount(2);
+  for (const symbol of ["XIU.TO", "SPY"]) {
+    const leg = legs.filter({ hasText: symbol });
+    await expect(leg).toContainText("BUY");
+    await expect(leg).toContainText(/Almgren impact \d+\.\d\d bps/);
+    await expect(leg).toContainText("Notional");
+  }
+  await expect(plan).toContainText("0 sells, 2 buys");
+  await expect(plan).toContainText("10,000.00 CAD");
+  await expect(plan).toContainText("Predicted Almgren impact ($)");
+
+  // Staging posts only the order fields and records pending approvals.
+  const stagedResponse = page.waitForResponse(
+    (r) =>
+      r.request().method() === "POST" &&
+      new URL(r.url()).pathname === "/api/broker/rebalance-plan/stage",
+  );
+  await plan.getByRole("button", { name: "Stage plan for approval" }).click();
+  const stageResponse = await stagedResponse;
+  expect(stageResponse.ok()).toBeTruthy();
+  const stageBody = stageResponse.request().postDataJSON() as {
+    legs: Record<string, unknown>[];
+    source_paper_id: string | null;
+  };
+  expect(stageBody.source_paper_id).toBeNull();
+  expect(stageBody.legs).toHaveLength(2);
+  for (const leg of stageBody.legs)
+    expect(Object.keys(leg).sort()).toEqual(
+      [
+        "currency",
+        "estimated_price",
+        "limit_price",
+        "note",
+        "order_type",
+        "predicted_impact_bps",
+        "quantity",
+        "side",
+        "symbol",
+      ].sort(),
+    );
+  const staged = (await stageResponse.json()) as { staged_count: number; orders: Order[] };
+  expect(staged.staged_count).toBe(2);
+  await expect(
+    plan
+      .getByRole("status")
+      .filter({ hasText: "Staged 2 orders for approval. Nothing has been sent to IBKR." }),
+  ).toBeVisible();
+
+  const saved = (await (await page.request.get("/api/broker/orders")).json()) as Order[];
+  for (const order of staged.orders) {
+    expect(order.status).toBe("pending_approval");
+    const record = saved.find((o) => o.id === order.id)!;
+    expect(record.status).toBe("pending_approval");
+    expect(record.broker_order_id).toBeNull();
+    const item = pendingList(panel).getByRole("listitem").filter({ hasText: order.c_oid });
+    await expect(item).toHaveCount(1);
+    await expect(item).toContainText(order.symbol);
+    await expect(item).toContainText("Pending approval");
+  }
+  expect(staged.orders.map((o) => o.symbol).sort()).toEqual(["SPY", "XIU.TO"]);
+  expect(sends).toEqual([]);
+
+  // Clean up: dismiss both, still without sending anything.
+  for (const order of staged.orders) {
+    const item = pendingList(panel).getByRole("listitem").filter({ hasText: order.c_oid });
+    await item.getByRole("button", { name: "Dismiss", exact: true }).click();
+    await expect(
+      pendingList(panel).getByRole("listitem").filter({ hasText: order.c_oid }),
+    ).toHaveCount(0);
+  }
+  const after = (await (await page.request.get("/api/broker/orders")).json()) as Order[];
+  for (const order of staged.orders)
+    expect(after.find((o) => o.id === order.id)!.status).toBe("dismissed");
+  expect(sends).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+/** A plan from a connected gateway: a superficial-loss SELL before a blocked BUY. */
+const connectedPlan = {
+  as_of: "2026-12-08T15:00:00+00:00",
+  total_equity: 31234.56,
+  currency: "CAD",
+  deadband_bps: 100,
+  legs: [
+    {
+      symbol: "XIU.TO",
+      target_weight: 0.146,
+      current_weight: 0.199587,
+      delta_weight: -0.053587,
+      side: "SELL",
+      quantity: 50,
+      order_type: "LMT",
+      limit_price: 33.5,
+      estimated_price: 33.5,
+      reference_price: 33.5,
+      currency: "CAD",
+      current_qty: 150,
+      notional: 1675,
+      predicted_impact_bps: 0.12,
+      predicted_impact_dollars: 0.02,
+      avg_cost: 35.1,
+      last_buy_date: "2026-11-30",
+      superficial_loss_risk: true,
+      tax_warning:
+        "CRA 30-day superficial-loss warning: selling at a loss within 30 days of a buy on 2026-11-30 may deny the capital loss.",
+      note: "Rebalance XIU.TO from 19.96% to 14.60%",
+      preflight_warnings: [],
+    },
+    {
+      symbol: "SPY",
+      target_weight: 0.05,
+      current_weight: 0,
+      delta_weight: 0.05,
+      side: "BUY",
+      quantity: 3,
+      order_type: "LMT",
+      limit_price: 510.25,
+      estimated_price: 510.25,
+      reference_price: 510.25,
+      currency: "USD",
+      current_qty: 0,
+      notional: 1530.75,
+      predicted_impact_bps: 0.05,
+      predicted_impact_dollars: 0.01,
+      avg_cost: null,
+      last_buy_date: null,
+      superficial_loss_risk: false,
+      tax_warning: null,
+      note: "Rebalance SPY from 0.00% to 5.00%",
+      preflight_warnings: ["Daily buy notional 11530.75 would exceed the 10000.00 cap."],
+    },
+  ],
+  skipped_deadband: [{ symbol: "ZAG.TO" }],
+  skipped_no_price: [],
+  skipped_too_small: [],
+  fx_note:
+    "Some legs trade in a currency other than CAD; prices and equity were used as given, without currency conversion.",
+  note: "Research plan only: nothing was sent to IBKR. Every staged leg still needs your approval. Impact figures are Almgren et al. (2005) estimates; tax warnings are informational, not tax advice.",
+  summary: {
+    leg_count: 2,
+    buy_count: 1,
+    sell_count: 1,
+    total_turnover_dollars: 3205.75,
+    total_predicted_impact_dollars: 0.03,
+    superficial_loss_warnings: 1,
+    blocked_legs: 1,
+  },
+  dry_run: false,
+  dry_run_warning: null,
+  gateway_error: null,
+  target_source: "manual",
+  paper_account_id: null,
+  account_id: "DU7654321",
+  environment: "paper",
+};
+
+test("the CRA superficial-loss shield, execution sync and slippage drift alert are readable", async ({
+  page,
+}) => {
+  test.setTimeout(150000);
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  const working = pendingOrder("syncorder1", {
+    status: "submitted",
+    order_type: "LMT",
+    limit_price: 35.2,
+    estimated_price: 35,
+    quantity: 150,
+    estimated_notional: 5280,
+    broker_order_id: "9001",
+    broker_status: "Submitted",
+  });
+  const filled = {
+    ...working,
+    status: "filled",
+    broker_status: "Filled",
+    filled_qty: 150,
+    avg_fill_price: 35.1225,
+    commission: 1.5,
+    arrival_price: 35,
+    shortfall_bps: 35.0,
+    shortfall_dollars: 52.5,
+    predicted_impact_bps: 4.0,
+  };
+  let syncs = 0;
+  await page.route("**/api/broker/snapshot", (route: Route) =>
+    route.fulfill({
+      json: connectedSnapshot({
+        environment: "paper",
+        account: "DU7654321",
+        liveEnabled: false,
+        orders: [working],
+      }),
+    }),
+  );
+  await page.route("**/api/broker/rebalance-plan", (route: Route) =>
+    route.fulfill({ json: connectedPlan }),
+  );
+  await page.route("**/api/broker/sync", (route: Route) => {
+    syncs += 1;
+    return route.fulfill({
+      json: {
+        synced_at: "2026-12-08T15:05:00+00:00",
+        updated_count: 1,
+        orders: [filled],
+        execution_summary: {
+          fills_count: 1,
+          avg_shortfall_bps: 35.0,
+          total_shortfall_dollars: 52.5,
+          total_commission: 1.5,
+          avg_predicted_impact_bps: 4.0,
+          slippage_drift_alert: true,
+          alert_threshold_bps: 15.0,
+        },
+      },
+    });
+  });
+
+  for (const theme of ["light", "dark"] as const) {
+    // about:blank has no storage; the theme only matters on the app's own origin.
+    await page.addInitScript((t) => {
+      try {
+        localStorage.setItem("quantara-theme", t);
+      } catch {}
+    }, theme);
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 860 });
+      await page.goto("about:blank");
+      await page.goto("/#bot");
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      const panel = await openBroker(page);
+      await expect(panel.getByRole("list", { name: "Broker state" })).toContainText(
+        "Gateway connected",
+      );
+
+      // The plan: SELL before BUY, the superficial-loss pill and its warning in words.
+      const plan = planRegion(panel);
+      await plan
+        .getByRole("combobox", { name: "Target source", exact: true })
+        .selectOption({ label: "Custom weights" });
+      await plan.getByLabel("Target weights", { exact: true }).fill("XIU.TO=0.146, SPY=0.05");
+      await plan.getByRole("button", { name: "Build rebalance plan" }).click();
+      const legs = plan.getByRole("list", { name: "Planned legs" }).locator(":scope > li");
+      await expect(legs).toHaveCount(2);
+      await expect(legs.nth(0)).toContainText("SELL");
+      await expect(legs.nth(0)).toContainText("50 XIU.TO");
+      await expect(legs.nth(1)).toContainText("BUY");
+      await expect(legs.nth(1)).toContainText("3 SPY");
+      await expect(legs.nth(0).getByText("Superficial loss", { exact: true })).toBeVisible();
+      await expect(legs.nth(0)).toContainText(
+        "CRA 30-day superficial-loss warning: selling at a loss within 30 days of a buy on 2026-11-30 may deny the capital loss.",
+      );
+      await expect(legs.nth(1).getByText("Superficial loss", { exact: true })).toHaveCount(0);
+      await expect(
+        plan.getByRole("alert").filter({
+          hasText: "CRA 30-day superficial-loss warning on 1 sell leg",
+        }),
+      ).toBeVisible();
+      await expect(legs.nth(1).getByRole("list", { name: "Safety checks" })).toContainText(
+        "would exceed",
+      );
+      await expect(plan).toContainText("1 sell, 1 buy");
+      await expect(plan).not.toContainText("Offline dry-run");
+      await expect(plan.getByRole("button", { name: "Stage plan for approval" })).toBeEnabled();
+
+      // Sync executions: the drift alert, the shortfall strip and the filled order.
+      const before = syncs;
+      await panel.getByRole("button", { name: "Sync executions", exact: true }).click();
+      const quality = panel.getByRole("region", { name: "Execution quality" });
+      await expect(quality).toBeVisible();
+      expect(syncs).toBe(before + 1);
+      await expect(quality.getByText("Slippage drift alert", { exact: true })).toBeVisible();
+      await expect(quality.getByRole("alert")).toContainText(
+        "Live execution shortfall exceeded 2× the Almgren prediction.",
+      );
+      await expect(quality).toContainText("+35.0 bps");
+      await expect(quality).toContainText("$52.50");
+      await expect(quality).toContainText("$1.50");
+      await expect(quality).toContainText("4.00 bps");
+      await expect(
+        panel.getByRole("status").filter({ hasText: "1 order was updated from IBKR." }),
+      ).toBeVisible();
+      const done = recentList(panel).getByRole("listitem").filter({ hasText: "9001" });
+      await expect(done).toContainText("Filled");
+      await expect(done).toContainText("Filled 150 of 150 at avg 35.12 CAD");
+      await expect(done).toContainText("Shortfall +35.0 bps (52.50 CAD)");
+      await expect(done.getByRole("button", { name: "Cancel order" })).toHaveCount(0);
+
+      await panel.evaluate((el) =>
+        Promise.all(
+          el
+            .getAnimations({ subtree: true })
+            .filter((a) => a.effect?.getTiming().iterations !== Infinity)
+            .map((a) => a.finished.catch(() => undefined)),
+        ),
+      );
+      await page.waitForTimeout(250);
+      const { bad, checked } = await readability(panel);
+      expect(checked, `${theme} at ${width}px has text to check`).toBeGreaterThan(40);
+      expect(bad, `${theme} at ${width}px`).toEqual([]);
+    }
+  }
+  expect(errors).toEqual([]);
 });
