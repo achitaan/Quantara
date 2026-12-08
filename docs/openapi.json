@@ -3600,6 +3600,7 @@
     "/api/v1/broker/orders/{identifier}/approve": {
       "post": {
         "summary": "Broker Approve",
+        "description": "Send an approved order to IBKR. A live order also needs the owner's password.",
         "operationId": "broker_approve_api_v1_broker_orders__identifier__approve_post",
         "parameters": [
           {
@@ -3612,6 +3613,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/BrokerApproveRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -5233,6 +5251,58 @@
         "title": "BotEvalRequest",
         "description": "Read-only costed baseline and walk-forward evaluation of one saved strategy."
       },
+      "BrokerApproveRequest": {
+        "properties": {
+          "expected_account_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Account Id"
+          },
+          "expected_environment": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "paper",
+                  "live"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Environment"
+          },
+          "confirm_warnings": {
+            "type": "boolean",
+            "title": "Confirm Warnings",
+            "default": false
+          },
+          "password": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "BrokerApproveRequest",
+        "description": "Optional approval pins. Every field is optional, so an empty body still approves a\npaper order; a live order also needs the owner's Quantara password."
+      },
       "BrokerConfigUpdate": {
         "properties": {
           "account_id": {
@@ -5631,6 +5701,11 @@
               }
             ],
             "title": "Source Paper Id"
+          },
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run",
+            "default": false
           }
         },
         "additionalProperties": false,

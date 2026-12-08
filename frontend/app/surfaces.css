@@ -2063,6 +2063,24 @@
   background: var(--control);
   color: var(--text);
 }
+.broker-confirm .field {
+  margin: 0;
+  max-width: 360px;
+}
+.broker-confirm .field > span {
+  color: var(--error-text);
+  font-size: 14px;
+  font-weight: 600;
+}
+.broker-confirm .field input {
+  min-height: 44px;
+  font-size: 15px;
+}
+.broker-ibkr-warnings {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
 /* Rebalance plan and execution quality: soft tiles and notices, no rules. */
 .broker-plan {
   display: grid;

@@ -79,10 +79,14 @@ async function proxy(
       headers: output,
     });
   } catch {
+    // A write (an order approval, say) may have reached the API before the connection
+    // dropped, so never suggest simply retrying it.
+    const write = ["POST", "PUT", "DELETE", "PATCH"].includes(request.method);
     return Response.json(
       {
-        detail:
-          "The research backend is unavailable. Start the API service and retry.",
+        detail: write
+          ? "The local research API did not respond; for a write action, check its status before retrying."
+          : "The research backend is unavailable. Start the API service and retry.",
       },
       { status: 503 },
     );

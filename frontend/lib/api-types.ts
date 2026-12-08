@@ -1539,7 +1539,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Broker Approve */
+        /**
+         * Broker Approve
+         * @description Send an approved order to IBKR. A live order also needs the owner's password.
+         */
         post: operations["broker_approve_api_v1_broker_orders__identifier__approve_post"];
         delete?: never;
         options?: never;
@@ -2385,6 +2388,24 @@ export interface components {
             seed: number;
         };
         /**
+         * BrokerApproveRequest
+         * @description Optional approval pins. Every field is optional, so an empty body still approves a
+         *     paper order; a live order also needs the owner's Quantara password.
+         */
+        BrokerApproveRequest: {
+            /** Expected Account Id */
+            expected_account_id?: string | null;
+            /** Expected Environment */
+            expected_environment?: ("paper" | "live") | null;
+            /**
+             * Confirm Warnings
+             * @default false
+             */
+            confirm_warnings: boolean;
+            /** Password */
+            password?: string | null;
+        };
+        /**
          * BrokerConfigUpdate
          * @description Hard safety caps for the IBKR adapter; the kill switch has its own route.
          */
@@ -2569,6 +2590,11 @@ export interface components {
             legs: components["schemas"]["BrokerStageLeg"][];
             /** Source Paper Id */
             source_paper_id?: string | null;
+            /**
+             * Dry Run
+             * @default false
+             */
+            dry_run: boolean;
         };
         /** BuiltInSource */
         BuiltInSource: {
@@ -7765,7 +7791,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["BrokerApproveRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

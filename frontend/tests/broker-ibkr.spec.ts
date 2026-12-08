@@ -5,13 +5,16 @@ import type { Locator, Page, Route } from "@playwright/test";
  * The IBKR Canada broker panel at the foot of `#bot`. The first test runs
  * against the real API with no gateway listening (the e2e API points at the
  * default https://127.0.0.1:5000, where nothing runs), so the offline path,
- * caps, proposals, the kill switch and dismissal are all real. The second
- * mocks a signed-in gateway to exercise approval, the live two-step
- * confirmation and cancellation without touching IBKR. The third holds the
- * open panel to the soft-design rules. The fifth builds an offline dry-run
- * rebalance plan against the real API and stages it for approval; the sixth
- * mocks a connected gateway for the CRA superficial-loss shield, execution
- * sync and the slippage drift alert, and holds them to the same rules.
+ * caps, proposals, the kill switch (with its unverified sweep) and dismissal
+ * are all real. The second mocks a signed-in gateway to exercise pinned
+ * approval, the live two-step confirmation with the Quantara password, and
+ * cancellation through "cancelling" to a sync. The next pins an `unknown`
+ * order first (check only, never approve or dismiss) and walks an IBKR
+ * warning through "Confirm IBKR warnings & send". Another holds the open
+ * panel to the soft-design rules. The dry-run test builds an offline plan
+ * against the real API and checks it cannot be staged; the last mocks a
+ * connected gateway for the CRA superficial-loss shield, execution sync, the
+ * slippage drift alert and staging, and holds them to the same rules.
  */
 
 type Order = {
@@ -35,6 +38,9 @@ type Order = {
   environment: string;
   account_id: string | null;
   submitted_at?: string | null;
+  warnings?: string[];
+  filled_qty?: number | null;
+  avg_fill_price?: number | null;
 };
 
 async function openBroker(page: Page) {
@@ -146,6 +152,8 @@ test("the broker panel works against the real API with the gateway offline", asy
   await expect(item).toContainText("Pending approval");
   await expect(item).toContainText(order.c_oid);
   await expect(item).toContainText("350.00 CAD");
+  // The approval is pinned to the account and environment shown on the card.
+  await expect(item).toContainText("Account DU123456 · Paper");
   const saved = (
     (await (await page.request.get("/api/broker/orders")).json()) as Order[]
   ).find((o) => o.id === order.id)!;
@@ -154,7 +162,8 @@ test("the broker panel works against the real API with the gateway offline", asy
   expect(saved.submitted_at ?? null).toBeNull();
   expect(approvals).toEqual([]);
 
-  // The broker kill switch: on, then released.
+  // The broker kill switch: on, then released. With no gateway the sweep of open
+  // IBKR orders cannot be verified, and the panel says so.
   await again.getByRole("button", { name: "Broker kill switch", exact: true }).click();
   const brokerState = again.getByRole("list", { name: "Broker state" });
   await expect(brokerState).toContainText("Broker kill switch on");
@@ -162,8 +171,14 @@ test("the broker panel works against the real API with the gateway offline", asy
     again.getByText("New buys are blocked; sells remain allowed.", { exact: false }),
   ).toBeVisible();
   await expect(again.getByRole("status").filter({ hasText: "Broker kill switch engaged." })).toBeVisible();
+  const sweepAlert = again.getByRole("alert").filter({
+    hasText:
+      "Broker kill switch is on, but open IBKR orders could not be verified — check IBKR directly.",
+  });
+  await expect(sweepAlert).toBeVisible();
   await again.getByRole("button", { name: "Release kill switch", exact: true }).click();
   await expect(brokerState).not.toContainText("Broker kill switch on");
+  await expect(sweepAlert).toHaveCount(0);
   await expect(
     again.getByRole("button", { name: "Broker kill switch", exact: true }),
   ).toBeVisible();
@@ -216,6 +231,7 @@ function connectedSnapshot(options: {
   account: string;
   liveEnabled: boolean;
   killSwitch?: boolean;
+  sweepVerified?: boolean;
   orders: Order[];
 }) {
   return {
@@ -238,6 +254,8 @@ function connectedSnapshot(options: {
       kill_switch: Boolean(options.killSwitch),
       kill_switch_reason: options.killSwitch ? "Operator broker kill switch" : null,
       kill_switch_at: null,
+      kill_switch_sweep_verified:
+        options.sweepVerified === undefined ? null : options.sweepVerified,
     },
     live_env_enabled: options.liveEnabled,
     accounts: [{ id: options.account, type: "INDIVIDUAL", currency: "CAD", title: "Test" }],
@@ -277,15 +295,31 @@ function connectedSnapshot(options: {
 test("approval sends at once on paper and needs a second click on live", async ({
   page,
 }) => {
+  test.setTimeout(120000);
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   const mock = {
     environment: "paper" as "paper" | "live",
     account: "DU7654321",
-    orders: [pendingOrder("paperorder1")],
+    orders: [
+      pendingOrder("paperorder1"),
+      pendingOrder("partial3", {
+        symbol: "ZAG.TO",
+        quantity: 20,
+        limit_price: 14,
+        estimated_notional: 280,
+        status: "partially_filled",
+        broker_order_id: "7003",
+        broker_status: "Submitted",
+        filled_qty: 8,
+        avg_fill_price: 14,
+      }),
+    ],
   };
   const approved: string[] = [];
+  const approveBodies: Record<string, unknown>[] = [];
   const cancelled: string[] = [];
+  let syncs = 0;
   await page.route("**/api/broker/snapshot", (route: Route) =>
     route.fulfill({
       json: connectedSnapshot({
@@ -299,6 +333,7 @@ test("approval sends at once on paper and needs a second click on live", async (
   await page.route("**/api/broker/orders/*/approve", (route: Route) => {
     const id = new URL(route.request().url()).pathname.split("/").at(-2)!;
     approved.push(id);
+    approveBodies.push(route.request().postDataJSON() as Record<string, unknown>);
     const found = mock.orders.find((o) => o.id === id)!;
     const sent = {
       ...found,
@@ -310,13 +345,28 @@ test("approval sends at once on paper and needs a second click on live", async (
     mock.orders = mock.orders.map((o) => (o.id === id ? sent : o));
     return route.fulfill({ json: sent });
   });
+  // The hardened API answers a cancel with "cancelling" until a sync sees IBKR confirm.
   await page.route("**/api/broker/orders/*/cancel", (route: Route) => {
     const id = new URL(route.request().url()).pathname.split("/").at(-2)!;
     cancelled.push(id);
     const found = mock.orders.find((o) => o.id === id)!;
-    const done = { ...found, status: "cancelled" };
+    const done = { ...found, status: "cancelling" };
     mock.orders = mock.orders.map((o) => (o.id === id ? done : o));
     return route.fulfill({ json: done });
+  });
+  await page.route("**/api/broker/sync", (route: Route) => {
+    syncs += 1;
+    mock.orders = mock.orders.map((o) =>
+      o.status === "cancelling" ? { ...o, status: "cancelled", broker_status: "Cancelled" } : o,
+    );
+    return route.fulfill({
+      json: {
+        synced_at: new Date().toISOString(),
+        updated_count: 1,
+        orders: mock.orders,
+        execution_summary: { fills_count: 0 },
+      },
+    });
   });
 
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -345,15 +395,26 @@ test("approval sends at once on paper and needs a second click on live", async (
   await expect(xiu).toContainText("6,234.00");
   await expect(xiu).toContainText("CAD");
 
-  // Paper: Approve & send transmits immediately.
+  // A partially filled order can be cancelled too.
+  const partialItem = recentList(panel).getByRole("listitem").filter({ hasText: "7003" });
+  await expect(partialItem).toContainText("Partially filled");
+  await expect(partialItem.getByRole("button", { name: "Cancel order" })).toBeVisible();
+
+  // Paper: Approve & send transmits immediately, pinned to the card's account.
   const paperItem = pendingList(panel).getByRole("listitem").filter({ hasText: "XIU.TO" });
+  await expect(paperItem).toContainText("Account DU7654321 · Paper");
   const approveRequest = page.waitForRequest(
     (r) =>
       r.method() === "POST" &&
       new URL(r.url()).pathname === "/api/broker/orders/paperorder1/approve",
   );
   await paperItem.getByRole("button", { name: "Approve & send" }).click();
-  await approveRequest;
+  const paperBody = (await approveRequest).postDataJSON() as Record<string, unknown>;
+  expect(paperBody).toEqual({
+    expected_account_id: "DU7654321",
+    expected_environment: "paper",
+    confirm_warnings: false,
+  });
   expect(approved).toEqual(["paperorder1"]);
   await expect(panel.getByRole("button", { name: "Confirm live send" })).toHaveCount(0);
   await expect(panel.getByText("No orders are waiting for approval.")).toBeVisible();
@@ -361,7 +422,7 @@ test("approval sends at once on paper and needs a second click on live", async (
   await expect(sentItem).toContainText("Submitted");
   await expect(sentItem).toContainText("Broker order 7001");
 
-  // Cancel the submitted order at IBKR.
+  // Cancel the submitted order at IBKR: it shows Cancelling until a sync confirms it.
   const cancelRequest = page.waitForRequest(
     (r) =>
       r.method() === "POST" &&
@@ -370,10 +431,17 @@ test("approval sends at once on paper and needs a second click on live", async (
   await sentItem.getByRole("button", { name: "Cancel order" }).click();
   await cancelRequest;
   expect(cancelled).toEqual(["paperorder1"]);
-  await expect(sentItem).toContainText("Cancelled");
+  await expect(sentItem).toContainText("Cancelling");
   await expect(sentItem.getByRole("button", { name: "Cancel order" })).toHaveCount(0);
+  const check = sentItem.getByRole("button", { name: "Check at IBKR" });
+  await expect(check).toBeVisible();
+  await check.click();
+  await expect(sentItem).toContainText("Cancelled");
+  await expect(sentItem).not.toContainText("Cancelling");
+  expect(syncs).toBe(1);
+  await expect(sentItem.getByRole("button", { name: "Check at IBKR" })).toHaveCount(0);
 
-  // Live: the first click only asks; the second sends.
+  // Live: the first click only asks; the second needs the Quantara password.
   mock.environment = "live";
   mock.account = "U7654321";
   mock.orders = [
@@ -391,29 +459,200 @@ test("approval sends at once on paper and needs a second click on live", async (
   await panel.getByRole("button", { name: "Refresh", exact: true }).click();
   await expect(state).toContainText("Live (U)");
   const liveItem = pendingList(panel).getByRole("listitem").filter({ hasText: "SPY" });
+  await expect(liveItem).toContainText("Account U7654321 · Live");
   await liveItem.getByRole("button", { name: "Approve & send" }).click();
   const confirm = liveItem.getByRole("button", { name: "Confirm live send" });
   await expect(confirm).toBeVisible();
   await expect(liveItem).toContainText("real-money order");
-  await expect(liveItem.getByRole("button", { name: "Back" })).toBeFocused();
+  const password = liveItem.getByLabel("Quantara password", { exact: true });
+  await expect(password).toHaveAttribute("type", "password");
+  await expect(password).toBeFocused();
+  // Without the password nothing can be sent.
+  await expect(confirm).toBeDisabled();
+  await password.press("Enter");
   await page.waitForTimeout(300);
   expect(approved).toEqual(["paperorder1"]);
-  // Back returns to the first step, still without sending.
+  // The confirmation step is readable on desktop and phone.
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 860 });
+    await page.waitForTimeout(150);
+    const { bad } = await readability(liveItem);
+    expect(bad, `live confirmation at ${width}px`).toEqual([]);
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+  // Back returns to the first step, still without sending, and forgets the password.
+  await password.fill("typed then abandoned");
   await liveItem.getByRole("button", { name: "Back" }).click();
   await expect(confirm).toHaveCount(0);
   expect(approved).toEqual(["paperorder1"]);
   await liveItem.getByRole("button", { name: "Approve & send" }).click();
+  await expect(password).toHaveValue("");
+  await password.fill("owner-live-password");
+  await expect(confirm).toBeEnabled();
   const liveRequest = page.waitForRequest(
     (r) =>
       r.method() === "POST" &&
       new URL(r.url()).pathname === "/api/broker/orders/liveorder2/approve",
   );
-  await liveItem.getByRole("button", { name: "Confirm live send" }).click();
-  await liveRequest;
+  await confirm.click();
+  const liveBody = (await liveRequest).postDataJSON() as Record<string, unknown>;
+  expect(liveBody).toEqual({
+    expected_account_id: "U7654321",
+    expected_environment: "live",
+    confirm_warnings: false,
+    password: "owner-live-password",
+  });
   expect(approved).toEqual(["paperorder1", "liveorder2"]);
   await expect(
     recentList(panel).getByRole("listitem").filter({ hasText: "8002" }),
   ).toContainText("Submitted");
+  await expect(panel.getByLabel("Quantara password", { exact: true })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("unknown orders are pinned first and IBKR warnings need an explicit confirmation", async ({
+  page,
+}) => {
+  test.setTimeout(120000);
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  const ibkrWarning =
+    "The order size exceeds the precautionary size limit for XIU.TO. Are you sure you want to submit this order?";
+  const unknownError =
+    "The order may have reached IBKR but no reply was recorded (read timed out); it is marked unknown.";
+  const mock = {
+    orders: [
+      pendingOrder("warnorder1"),
+      pendingOrder("pendorder2", { symbol: "VFV.TO", limit_price: 120, estimated_notional: 1200 }),
+      // Listed last by the server, but pinned first on screen.
+      pendingOrder("lostorder3", {
+        symbol: "SPY",
+        currency: "USD",
+        quantity: 2,
+        limit_price: 500,
+        estimated_notional: 1000,
+        status: "unknown",
+        last_error: unknownError,
+      }),
+    ] as Order[],
+  };
+  const approveBodies: Record<string, unknown>[] = [];
+  const blocked: string[] = [];
+  let syncs = 0;
+  await page.route("**/api/broker/snapshot", (route: Route) =>
+    route.fulfill({
+      json: connectedSnapshot({
+        environment: "paper",
+        account: "DU7654321",
+        liveEnabled: false,
+        orders: mock.orders,
+      }),
+    }),
+  );
+  await page.route("**/api/broker/orders/*/approve", (route: Route) => {
+    const id = new URL(route.request().url()).pathname.split("/").at(-2)!;
+    const body = route.request().postDataJSON() as Record<string, unknown>;
+    approveBodies.push(body);
+    if (id === "lostorder3") blocked.push("approve");
+    const found = mock.orders.find((o) => o.id === id)!;
+    // First approval: IBKR asks to confirm a precautionary warning; nothing is sent.
+    const next: Order =
+      found.status === "pending_approval"
+        ? { ...found, status: "awaiting_confirmation", warnings: [ibkrWarning] }
+        : body.confirm_warnings === true
+          ? {
+              ...found,
+              status: "submitted",
+              broker_order_id: "9101",
+              broker_status: "PreSubmitted",
+            }
+          : found;
+    mock.orders = mock.orders.map((o) => (o.id === id ? next : o));
+    return route.fulfill({ json: next });
+  });
+  await page.route("**/api/broker/orders/*/dismiss", (route: Route) => {
+    blocked.push("dismiss");
+    return route.fulfill({ status: 409, json: { detail: "refused" } });
+  });
+  await page.route("**/api/broker/sync", (route: Route) => {
+    syncs += 1;
+    return route.fulfill({
+      json: {
+        synced_at: new Date().toISOString(),
+        updated_count: 0,
+        orders: mock.orders,
+        execution_summary: { fills_count: 0 },
+      },
+    });
+  });
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/#bot");
+  const panel = await openBroker(page);
+  const cards = pendingList(panel).locator(":scope > li");
+  await expect(cards).toHaveCount(3);
+
+  // The unknown order: pinned first, its error and client order ID in words, and
+  // only a way to check it at IBKR.
+  const lost = cards.nth(0);
+  await expect(lost).toContainText("2 SPY");
+  await expect(lost.getByText("Unknown — check at IBKR", { exact: true })).toBeVisible();
+  await expect(lost).toContainText(unknownError);
+  await expect(lost).toContainText(mock.orders[2].c_oid);
+  await expect(lost).toContainText("Account DU7654321 · Paper");
+  await expect(lost.getByRole("button", { name: /Approve|Confirm/ })).toHaveCount(0);
+  await expect(lost.getByRole("button", { name: "Dismiss" })).toHaveCount(0);
+  const syncRequest = page.waitForRequest(
+    (r) => r.method() === "POST" && new URL(r.url()).pathname === "/api/broker/sync",
+  );
+  await lost.getByRole("button", { name: "Check at IBKR" }).click();
+  await syncRequest;
+  expect(syncs).toBe(1);
+  await expect(cards.nth(0)).toContainText("Unknown — check at IBKR");
+
+  // First approval of XIU.TO: IBKR's warning comes back and nothing was sent.
+  const warnItem = cards.filter({ hasText: "XIU.TO" });
+  await warnItem.getByRole("button", { name: "Approve & send" }).click();
+  await expect(warnItem).toContainText("Awaiting IBKR confirmation");
+  await expect(warnItem.getByRole("list", { name: "IBKR warnings" })).toContainText(ibkrWarning);
+  await expect(warnItem).toContainText("Nothing has been sent yet.");
+  await expect(
+    panel.getByRole("status").filter({ hasText: "IBKR asked to confirm 1 warning" }),
+  ).toBeVisible();
+  expect(approveBodies[0]).toEqual({
+    expected_account_id: "DU7654321",
+    expected_environment: "paper",
+    confirm_warnings: false,
+  });
+  // Pinned below the unknown order and above the plain proposal.
+  await expect(cards.nth(0)).toContainText("Unknown — check at IBKR");
+  await expect(cards.nth(1)).toContainText("Awaiting IBKR confirmation");
+  await expect(cards.nth(2)).toContainText("VFV.TO");
+  await expect(cards.nth(2)).toContainText("Pending approval");
+  await expect(warnItem.getByRole("button", { name: "Dismiss" })).toBeVisible();
+
+  // The page holds the open panel to the soft-design rules with these states on it.
+  const { bad } = await readability(panel);
+  expect(bad, "unknown and awaiting-confirmation cards").toEqual([]);
+
+  // Confirming the warnings sends confirm_warnings: true.
+  const confirmRequest = page.waitForRequest(
+    (r) =>
+      r.method() === "POST" &&
+      new URL(r.url()).pathname === "/api/broker/orders/warnorder1/approve",
+  );
+  await warnItem.getByRole("button", { name: "Confirm IBKR warnings & send" }).click();
+  const confirmBody = (await confirmRequest).postDataJSON() as Record<string, unknown>;
+  expect(confirmBody).toEqual({
+    expected_account_id: "DU7654321",
+    expected_environment: "paper",
+    confirm_warnings: true,
+  });
+  await expect(
+    recentList(panel).getByRole("listitem").filter({ hasText: "9101" }),
+  ).toContainText("Submitted");
+  await expect(cards).toHaveCount(2);
+  expect(blocked).toEqual([]);
   expect(errors).toEqual([]);
 });
 
@@ -512,7 +751,40 @@ test("the open broker panel is readable with AA contrast, light and dark, deskto
         account: "DU7654321",
         liveEnabled: false,
         killSwitch: true,
+        sweepVerified: false,
         orders: [
+          pendingOrder("contrast5", {
+            symbol: "VFV.TO",
+            status: "unknown",
+            last_error:
+              "The order may have reached IBKR but no reply was recorded; it is marked unknown.",
+          }),
+          pendingOrder("contrast6", {
+            symbol: "XEQT.TO",
+            status: "awaiting_confirmation",
+            warnings: [
+              "The order size exceeds the precautionary size limit. Are you sure you want to submit this order?",
+            ],
+          }),
+          pendingOrder("contrast7", {
+            symbol: "ZSP.TO",
+            status: "partially_filled",
+            broker_order_id: "7007",
+            broker_status: "Submitted",
+            filled_qty: 4,
+            avg_fill_price: 35.05,
+          }),
+          pendingOrder("contrast8", {
+            symbol: "XBB.TO",
+            status: "cancelling",
+            broker_order_id: "7008",
+            broker_status: "PendingCancel",
+          }),
+          pendingOrder("contrast9", {
+            symbol: "XIC.TO",
+            status: "rejected",
+            last_error: "IBKR refused the order: outside regular trading hours.",
+          }),
           pendingOrder("contrast1", {
             note: "Rebalance toward the TSX core",
             preflight_warnings: [
@@ -555,6 +827,18 @@ test("the open broker panel is readable with AA contrast, light and dark, deskto
       await expect(panel.getByRole("list", { name: "Broker state" })).toContainText(
         "Broker kill switch on",
       );
+      await expect(
+        panel.getByRole("alert").filter({
+          hasText: "open IBKR orders could not be verified — check IBKR directly.",
+        }),
+      ).toBeVisible();
+      await expect(
+        pendingList(panel).locator(":scope > li").first(),
+      ).toContainText("Unknown — check at IBKR");
+      await expect(panel.getByRole("list", { name: "IBKR warnings" })).toBeVisible();
+      await expect(
+        recentList(panel).getByRole("listitem").filter({ hasText: "7008" }),
+      ).toContainText("Cancelling");
       await expect(panel.getByRole("region", { name: "IBKR positions" })).toBeVisible();
       // Measure settled colours, not a control halfway through its transition.
       await panel.evaluate((el) =>
@@ -615,7 +899,7 @@ test("the broker panel shows the not-signed-in state and refresh button when the
 
 const planRegion = (panel: Locator) => panel.getByRole("region", { name: "Rebalance plan" });
 
-test("an offline dry-run rebalance plan is staged for approval without contacting IBKR", async ({
+test("an offline dry-run rebalance plan cannot be staged and never contacts IBKR", async ({
   page,
 }) => {
   test.setTimeout(120000);
@@ -623,9 +907,12 @@ test("an offline dry-run rebalance plan is staged for approval without contactin
   page.on("pageerror", (e) => errors.push(e.message));
   // Anything that would reach IBKR: approval, cancellation or an execution sync.
   const sends: string[] = [];
+  // Any attempt to stage the dry-run plan.
+  const stages: string[] = [];
   page.on("request", (r) => {
     const path = new URL(r.url()).pathname;
     if (/\/api\/broker\/(orders\/[^/]+\/(approve|cancel)|sync)$/.test(path)) sends.push(path);
+    if (path === "/api/broker/rebalance-plan/stage") stages.push(path);
   });
 
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -672,68 +959,19 @@ test("an offline dry-run rebalance plan is staged for approval without contactin
   await expect(plan).toContainText("10,000.00 CAD");
   await expect(plan).toContainText("Predicted Almgren impact ($)");
 
-  // Staging posts only the order fields and records pending approvals.
-  const stagedResponse = page.waitForResponse(
-    (r) =>
-      r.request().method() === "POST" &&
-      new URL(r.url()).pathname === "/api/broker/rebalance-plan/stage",
-  );
-  await plan.getByRole("button", { name: "Stage plan for approval" }).click();
-  const stageResponse = await stagedResponse;
-  expect(stageResponse.ok()).toBeTruthy();
-  const stageBody = stageResponse.request().postDataJSON() as {
-    legs: Record<string, unknown>[];
-    source_paper_id: string | null;
-  };
-  expect(stageBody.source_paper_id).toBeNull();
-  expect(stageBody.legs).toHaveLength(2);
-  for (const leg of stageBody.legs)
-    expect(Object.keys(leg).sort()).toEqual(
-      [
-        "currency",
-        "estimated_price",
-        "limit_price",
-        "note",
-        "order_type",
-        "predicted_impact_bps",
-        "quantity",
-        "side",
-        "symbol",
-      ].sort(),
-    );
-  const staged = (await stageResponse.json()) as { staged_count: number; orders: Order[] };
-  expect(staged.staged_count).toBe(2);
+  // A dry-run plan never read IBKR holdings, so it cannot be staged: the button is
+  // disabled, the reason is in words, and no staging request is ever sent.
+  const stageButton = plan.getByRole("button", { name: "Stage plan for approval" });
+  await expect(stageButton).toBeDisabled();
   await expect(
-    plan
-      .getByRole("status")
-      .filter({ hasText: "Staged 2 orders for approval. Nothing has been sent to IBKR." }),
+    plan.getByText("Dry-run plans cannot be staged; connect IBKR Gateway to stage orders.", {
+      exact: true,
+    }),
   ).toBeVisible();
-
-  const saved = (await (await page.request.get("/api/broker/orders")).json()) as Order[];
-  for (const order of staged.orders) {
-    expect(order.status).toBe("pending_approval");
-    const record = saved.find((o) => o.id === order.id)!;
-    expect(record.status).toBe("pending_approval");
-    expect(record.broker_order_id).toBeNull();
-    const item = pendingList(panel).getByRole("listitem").filter({ hasText: order.c_oid });
-    await expect(item).toHaveCount(1);
-    await expect(item).toContainText(order.symbol);
-    await expect(item).toContainText("Pending approval");
-  }
-  expect(staged.orders.map((o) => o.symbol).sort()).toEqual(["SPY", "XIU.TO"]);
-  expect(sends).toEqual([]);
-
-  // Clean up: dismiss both, still without sending anything.
-  for (const order of staged.orders) {
-    const item = pendingList(panel).getByRole("listitem").filter({ hasText: order.c_oid });
-    await item.getByRole("button", { name: "Dismiss", exact: true }).click();
-    await expect(
-      pendingList(panel).getByRole("listitem").filter({ hasText: order.c_oid }),
-    ).toHaveCount(0);
-  }
-  const after = (await (await page.request.get("/api/broker/orders")).json()) as Order[];
-  for (const order of staged.orders)
-    expect(after.find((o) => o.id === order.id)!.status).toBe("dismissed");
+  await expect(stageButton).toHaveAttribute("aria-describedby", "broker-plan-dry-run");
+  await stageButton.click({ force: true });
+  await page.waitForTimeout(400);
+  expect(stages).toEqual([]);
   expect(sends).toEqual([]);
   expect(errors).toEqual([]);
 });
@@ -919,6 +1157,11 @@ test("the CRA superficial-loss shield, execution sync and slippage drift alert a
           hasText: "CRA 30-day superficial-loss warning on 1 sell leg",
         }),
       ).toBeVisible();
+      await expect(
+        plan.getByRole("alert").filter({
+          hasText: "Checks prior 30-day buys only; CRA rules also cover 30 days after a sale.",
+        }),
+      ).toBeVisible();
       await expect(legs.nth(1).getByRole("list", { name: "Safety checks" })).toContainText(
         "would exceed",
       );
@@ -962,6 +1205,82 @@ test("the CRA superficial-loss shield, execution sync and slippage drift alert a
       expect(checked, `${theme} at ${width}px has text to check`).toBeGreaterThan(40);
       expect(bad, `${theme} at ${width}px`).toEqual([]);
     }
+  }
+
+  // Staging a connected (not dry-run) plan posts only the nine BrokerStageLeg
+  // fields per leg, says it is not a dry run, and contacts no one but the API.
+  const stagedOrders = connectedPlan.legs.map((leg, index) =>
+    pendingOrder("staged" + index, {
+      symbol: leg.symbol,
+      side: leg.side as "BUY" | "SELL",
+      quantity: leg.quantity,
+      limit_price: leg.limit_price,
+      currency: leg.currency,
+      estimated_notional: leg.notional,
+      note: leg.note,
+    }),
+  );
+  await page.route("**/api/broker/rebalance-plan/stage", (route: Route) =>
+    route.fulfill({ json: { staged_count: stagedOrders.length, orders: stagedOrders } }),
+  );
+  await page.route("**/api/broker/orders", (route: Route) =>
+    route.fulfill({ json: [...stagedOrders, filled] }),
+  );
+  const panel = page.getByRole("region", { name: "IBKR Canada broker" });
+  const plan = planRegion(panel);
+  await plan.getByRole("button", { name: "Build rebalance plan" }).click();
+  const stageButton = plan.getByRole("button", { name: "Stage plan for approval" });
+  await expect(stageButton).toBeEnabled();
+  await expect(
+    plan.getByText("Dry-run plans cannot be staged; connect IBKR Gateway to stage orders."),
+  ).toHaveCount(0);
+  const stageRequest = page.waitForRequest(
+    (r) =>
+      r.method() === "POST" &&
+      new URL(r.url()).pathname === "/api/broker/rebalance-plan/stage",
+  );
+  await stageButton.click();
+  const stageBody = (await stageRequest).postDataJSON() as {
+    legs: Record<string, unknown>[];
+    source_paper_id: string | null;
+    dry_run: boolean;
+  };
+  expect(stageBody.source_paper_id).toBeNull();
+  expect(stageBody.dry_run).toBe(false);
+  expect(stageBody.legs).toHaveLength(2);
+  for (const leg of stageBody.legs)
+    expect(Object.keys(leg).sort()).toEqual(
+      [
+        "currency",
+        "estimated_price",
+        "limit_price",
+        "note",
+        "order_type",
+        "predicted_impact_bps",
+        "quantity",
+        "side",
+        "symbol",
+      ].sort(),
+    );
+  expect(stageBody.legs[0]).toMatchObject({
+    symbol: "XIU.TO",
+    side: "SELL",
+    quantity: 50,
+    order_type: "LMT",
+    limit_price: 33.5,
+    currency: "CAD",
+    predicted_impact_bps: 0.12,
+  });
+  expect(stageBody.legs[1]).toMatchObject({ symbol: "SPY", side: "BUY", currency: "USD" });
+  await expect(
+    plan
+      .getByRole("status")
+      .filter({ hasText: "Staged 2 orders for approval. Nothing has been sent to IBKR." }),
+  ).toBeVisible();
+  for (const order of stagedOrders) {
+    const item = pendingList(panel).getByRole("listitem").filter({ hasText: order.c_oid });
+    await expect(item).toHaveCount(1);
+    await expect(item).toContainText("Pending approval");
   }
   expect(errors).toEqual([]);
 });

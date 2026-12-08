@@ -11,7 +11,11 @@ import { useWorkspace } from "./workspace-provider";
  * it. Every figure is what the API returned (`broker/snapshot`, which reads
  * the gateway); nothing here computes a balance or decides to trade. An order
  * is only ever proposed, then sent when the owner approves it; a live
- * (real-money) account needs a second, explicit confirmation.
+ * (real-money) account needs a second, explicit confirmation with the owner's
+ * Quantara password. Every approval is pinned to the account and environment
+ * shown on the card. An order whose submission ended without a reply is
+ * `unknown`: it is pinned first and can only be checked at IBKR (a sync),
+ * never approved or dismissed again.
  *
  * The rebalance planner shows what `broker/rebalance-plan` computed (legs,
  * Almgren estimates, CRA superficial-loss flags) and stages the legs as
@@ -39,6 +43,7 @@ type BrokerConfig = {
   kill_switch: boolean;
   kill_switch_reason?: string | null;
   kill_switch_at?: string | null;
+  kill_switch_sweep_verified?: boolean | null;
 };
 
 type BrokerOrder = {
@@ -56,6 +61,8 @@ type BrokerOrder = {
   c_oid?: string;
   estimated_notional?: number | null;
   preflight_warnings?: string[];
+  /** IBKR's precautionary warnings, which an `awaiting_confirmation` order waits on. */
+  warnings?: string[];
   last_error?: string | null;
   broker_order_id?: string | null;
   broker_status?: string | null;
@@ -161,6 +168,7 @@ type KillResult = {
   kill_switch: boolean;
   cancelled_broker_orders?: unknown[];
   cancel_errors?: string[];
+  sweep_verified?: boolean;
   config: BrokerConfig;
 };
 
@@ -210,13 +218,42 @@ function plain(error: unknown, fallback: string) {
 
 const statusNames: Record<string, string> = {
   pending_approval: "Pending approval",
-  submitting: "Sending",
+  awaiting_confirmation: "Awaiting IBKR confirmation",
+  submitting: "Submitting",
+  unknown: "Unknown — check at IBKR",
   submitted: "Submitted",
   partially_filled: "Partially filled",
+  cancelling: "Cancelling",
   filled: "Filled",
   cancelled: "Cancelled",
+  rejected: "Rejected",
   dismissed: "Dismissed",
 };
+
+/**
+ * Orders that need the owner, in the order they are pinned: an `unknown` order
+ * (IBKR may already hold it) first, then one waiting on IBKR's warnings, then proposals.
+ */
+const attentionRank: Record<string, number> = {
+  unknown: 0,
+  awaiting_confirmation: 1,
+  pending_approval: 2,
+};
+
+/** Working orders that can be cancelled at IBKR. */
+const cancellable = (status: string) =>
+  status === "submitted" || status === "partially_filled";
+
+/** "Account DU7654321 · Paper": what an approval is pinned to. */
+const pinWords = (order: BrokerOrder, account: string | null, environment: string) =>
+  "Account " +
+  (order.account_id || account || "not set") +
+  " · " +
+  ((order.environment || environment) === "live" ? "Live" : "Paper");
+
+const SWEEP_UNVERIFIED =
+  "Broker kill switch is on, but open IBKR orders could not be verified — check IBKR directly.";
+const CRA_SCOPE = "Checks prior 30-day buys only; CRA rules also cover 30 days after a sale.";
 
 const finite = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
@@ -403,19 +440,33 @@ function BrokerBody() {
           ? "Operator released broker kill switch"
           : "Operator broker kill switch",
       });
-      setSnap((current) => (current ? { ...current, config: result.config } : current));
+      setSnap((current) =>
+        current
+          ? {
+              ...current,
+              config: {
+                ...result.config,
+                kill_switch_sweep_verified:
+                  typeof result.sweep_verified === "boolean"
+                    ? result.sweep_verified
+                    : result.config.kill_switch_sweep_verified,
+              },
+            }
+          : current,
+      );
       const cancelled = result.cancelled_broker_orders?.length ?? 0;
       const problems = result.cancel_errors ?? [];
       setNotice({
         kind: "ok",
         text: result.kill_switch
-          ? "Broker kill switch engaged. " +
-            cancelled +
-            (cancelled === 1 ? " open buy order" : " open buy orders") +
-            " cancelled at IBKR." +
+          ? "Broker kill switch engaged. Cancellation requested at IBKR for " +
+            plural(cancelled, "open buy order", "open buy orders") +
+            "." +
             (problems.length ? " " + problems.join(" ") : "")
           : "Broker kill switch released. New buys may be approved within the safety caps.",
       });
+      // Engaging moves swept orders to "cancelling"; show the server's own list.
+      if (result.kill_switch) void reloadOrders();
     } catch (e) {
       setNotice({ kind: "error", text: plain(e, "The kill switch could not be changed.") });
     } finally {
@@ -519,6 +570,11 @@ function BrokerBody() {
             : ""}
         </p>
       )}
+      {killSwitch && config.kill_switch_sweep_verified === false && (
+        <p className="broker-alert" role="alert">
+          {SWEEP_UNVERIFIED}
+        </p>
+      )}
       {notice && (
         <p
           className={notice.kind === "error" ? "broker-alert" : "broker-ok"}
@@ -611,6 +667,9 @@ function BrokerBody() {
         orders={snap.orders ?? []}
         live={live}
         account={config.account_id}
+        environment={config.environment}
+        syncing={syncing}
+        onSync={syncExecutions}
         onChanged={replaceOrder}
         onRefused={reloadOrders}
       />
@@ -719,7 +778,7 @@ function RebalancePlanner({ onStaged }: { onStaged: (orders: BrokerOrder[]) => v
   }
 
   async function stage() {
-    if (!plan || !plan.legs.length) return;
+    if (!plan || !plan.legs.length || plan.dry_run) return;
     setStaging(true);
     setMessage(null);
     try {
@@ -739,7 +798,7 @@ function RebalancePlanner({ onStaged }: { onStaged: (orders: BrokerOrder[]) => v
       }));
       const result = await api<{ staged_count: number; orders: BrokerOrder[] }>(
         "broker/rebalance-plan/stage",
-        { legs, source_paper_id: plan.paper_account_id ?? null },
+        { legs, source_paper_id: plan.paper_account_id ?? null, dry_run: false },
       );
       onStaged(result.orders ?? []);
       setPlan(null);
@@ -868,7 +927,7 @@ function RebalancePlanner({ onStaged }: { onStaged: (orders: BrokerOrder[]) => v
           {summary.superficial_loss_warnings > 0 && (
             <p className="broker-alert" role="alert">
               CRA 30-day superficial-loss warning on{" "}
-              {plural(summary.superficial_loss_warnings, "sell leg", "sell legs")}.
+              {plural(summary.superficial_loss_warnings, "sell leg", "sell legs")}. {CRA_SCOPE}
             </p>
           )}
           <dl className="bot-metrics broker-metrics">
@@ -953,11 +1012,17 @@ function RebalancePlanner({ onStaged }: { onStaged: (orders: BrokerOrder[]) => v
           ))}
           {plan.fx_note && <p className="bot-note">{plan.fx_note}</p>}
           {plan.note && <p className="bot-note">{plan.note}</p>}
+          {plan.dry_run && (
+            <p className="bot-note" id="broker-plan-dry-run">
+              Dry-run plans cannot be staged; connect IBKR Gateway to stage orders.
+            </p>
+          )}
           <div className="bot-actions">
             <button
               type="button"
               className="primary"
-              disabled={staging || plan.legs.length === 0}
+              disabled={staging || plan.legs.length === 0 || Boolean(plan.dry_run)}
+              aria-describedby={plan.dry_run ? "broker-plan-dry-run" : undefined}
               onClick={() => void stage()}
             >
               {staging ? "Staging…" : "Stage plan for approval"}
@@ -1279,48 +1344,96 @@ function Orders({
   orders,
   live,
   account,
+  environment,
+  syncing,
+  onSync,
   onChanged,
   onRefused,
 }: {
   orders: BrokerOrder[];
   live: boolean;
   account: string | null;
+  environment: "paper" | "live";
+  syncing: boolean;
+  onSync: () => Promise<void>;
   onChanged: (order: BrokerOrder) => void;
   onRefused: () => Promise<void>;
 }) {
   const [working, setWorking] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
+  const [password, setPassword] = useState("");
   const [message, setMessage] = useState<Message | null>(null);
-  const back = useRef<HTMLButtonElement>(null);
-  const pending = orders.filter((o) => o.status === "pending_approval");
-  const recent = orders.filter((o) => o.status !== "pending_approval").slice(0, 12);
+  const passwordField = useRef<HTMLInputElement>(null);
+  // Unknown orders first, then those waiting on IBKR's warnings, then proposals;
+  // the sort is stable, so the server's order holds within each group.
+  const attention = orders
+    .filter((o) => attentionRank[o.status] !== undefined)
+    .sort((a, b) => attentionRank[a.status] - attentionRank[b.status]);
+  const recent = orders.filter((o) => attentionRank[o.status] === undefined).slice(0, 12);
 
   useEffect(() => {
-    if (confirming) back.current?.focus();
+    if (confirming) passwordField.current?.focus();
   }, [confirming]);
 
+  function back() {
+    setConfirming(null);
+    setPassword("");
+  }
+
   async function act(order: BrokerOrder, action: "approve" | "dismiss" | "cancel") {
+    const confirmWarnings = order.status === "awaiting_confirmation";
+    const orderLive = live || order.environment === "live";
+    // An approval is pinned to the account and environment the owner saw; a live
+    // one also carries the owner's password, which is dropped from state at once.
+    const body: Record<string, unknown> =
+      action === "approve"
+        ? {
+            expected_account_id: order.account_id ?? account,
+            expected_environment: order.environment ?? environment,
+            confirm_warnings: confirmWarnings,
+            ...(orderLive ? { password } : {}),
+          }
+        : {};
+    setPassword("");
     setWorking(order.id);
     setMessage(null);
     try {
       const updated = await api<BrokerOrder>(
         "broker/orders/" + encodeURIComponent(order.id) + "/" + action,
-        {},
+        body,
       );
       onChanged(updated);
       setConfirming(null);
+      const ibkrWarnings = updated.warnings?.length ?? 0;
       setMessage({
         kind: "ok",
         text:
           action === "approve"
-            ? "Sent " +
-              orderWords(order) +
-              " to IBKR" +
-              (updated.broker_order_id ? " as broker order " + updated.broker_order_id : "") +
-              "."
+            ? updated.status === "awaiting_confirmation"
+              ? "IBKR asked to confirm " +
+                plural(ibkrWarnings, "warning", "warnings") +
+                " before it accepts " +
+                orderWords(order) +
+                ". Nothing was sent; read them below."
+              : updated.status === "submitted" ||
+                  updated.status === "partially_filled" ||
+                  updated.status === "filled"
+                ? "Sent " +
+                  orderWords(order) +
+                  " to IBKR" +
+                  (updated.broker_order_id
+                    ? " as broker order " + updated.broker_order_id
+                    : "") +
+                  "."
+                : orderWords(order) +
+                  " is now " +
+                  (statusNames[updated.status] ?? updated.status) +
+                  "."
             : action === "dismiss"
               ? "Dismissed " + orderWords(order) + "; nothing was sent."
-              : "Cancelled " + orderWords(order) + " at IBKR.",
+              : "Cancellation of " +
+                orderWords(order) +
+                " requested at IBKR. It shows Cancelling until Check at IBKR confirms it.",
       });
     } catch (e) {
       setConfirming(null);
@@ -1328,10 +1441,40 @@ function Orders({
         kind: "error",
         text: plain(e, "IBKR did not accept this request."),
       });
+      // The server may have moved the order (to unknown or rejected, say).
       await onRefused();
     } finally {
       setWorking(null);
     }
+  }
+
+  function checkButton(primary: boolean) {
+    return (
+      <button
+        type="button"
+        className={primary ? "primary" : undefined}
+        disabled={syncing || working !== null}
+        onClick={() => void onSync()}
+      >
+        {syncing ? "Checking…" : "Check at IBKR"}
+      </button>
+    );
+  }
+
+  function head(order: BrokerOrder, pillClass: string) {
+    return (
+      <div className="broker-order-head">
+        <span className={"bot-side " + (order.side === "SELL" ? "sell" : "buy")}>
+          {order.side === "SELL" ? "Sell" : "Buy"}
+        </span>
+        <strong>
+          {qty(order.quantity)} {order.symbol}
+        </strong>
+        <span className={"bot-pill" + (pillClass ? " " + pillClass : "")}>
+          {statusNames[order.status] ?? order.status}
+        </span>
+      </div>
+    );
   }
 
   return (
@@ -1346,90 +1489,127 @@ function Orders({
             {message.text}
           </p>
         )}
-        {pending.length ? (
+        {attention.length ? (
           <ul className="broker-orders" aria-label="Pending approvals">
-            {pending.map((order) => {
+            {attention.map((order) => {
               const orderLive = live || order.environment === "live";
               const busy = working === order.id;
               const warnings = order.preflight_warnings ?? [];
+              const unknown = order.status === "unknown";
+              const awaiting = order.status === "awaiting_confirmation";
+              const ibkrWarnings = order.warnings ?? [];
               return (
                 <li key={order.id} className="broker-order">
-                  <div className="broker-order-head">
-                    <span className={"bot-side " + (order.side === "SELL" ? "sell" : "buy")}>
-                      {order.side === "SELL" ? "Sell" : "Buy"}
-                    </span>
-                    <strong>
-                      {qty(order.quantity)} {order.symbol}
-                    </strong>
-                    <span className="bot-pill">Pending approval</span>
-                  </div>
+                  {head(order, unknown ? "breaker-halt" : awaiting ? "stale" : "")}
                   <p className="broker-order-line">
                     {priceWords(order)} · Est. notional{" "}
                     {money(order.estimated_notional, order.currency)}
                   </p>
+                  <p className="broker-order-line">{pinWords(order, account, environment)}</p>
                   <p className="bot-note">
                     Client order ID {order.c_oid || "—"}
                     {order.note ? " · " + order.note : ""}
                   </p>
-                  {warnings.length > 0 && (
-                    <ul className="broker-warnings" aria-label="Safety checks">
-                      {warnings.map((line, index) => (
-                        <li key={index}>{line}</li>
-                      ))}
-                    </ul>
-                  )}
-                  {order.last_error && (
-                    <p className="broker-alert">Last attempt: {order.last_error}</p>
-                  )}
-                  {confirming === order.id ? (
-                    <div
-                      className="broker-confirm"
-                      role="group"
-                      aria-label={"Live send of " + orderWords(order)}
-                    >
-                      <p>
-                        Live account {order.account_id || account || ""}: this sends a
-                        real-money order to IBKR.
+                  {unknown ? (
+                    <>
+                      <p className="broker-alert">
+                        IBKR may already hold this order, so it cannot be approved or dismissed
+                        here. Check its status at IBKR before doing anything else.
+                        {order.last_error ? " Last error: " + order.last_error : ""}
                       </p>
-                      <div className="bot-actions">
-                        <button
-                          type="button"
-                          className="primary"
-                          disabled={busy}
-                          onClick={() => void act(order, "approve")}
-                        >
-                          Confirm live send
-                        </button>
-                        <button
-                          type="button"
-                          ref={back}
-                          disabled={busy}
-                          onClick={() => setConfirming(null)}
-                        >
-                          Back
-                        </button>
-                      </div>
-                    </div>
+                      <div className="bot-actions">{checkButton(true)}</div>
+                    </>
                   ) : (
-                    <div className="bot-actions">
-                      <button
-                        type="button"
-                        className="primary"
-                        disabled={busy || working !== null}
-                        onClick={() =>
-                          orderLive ? setConfirming(order.id) : void act(order, "approve")
-                        }
-                      >
-                        {"Approve & send"}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy || working !== null}
-                        onClick={() => void act(order, "dismiss")}
-                      >
-                        Dismiss
-                      </button>
-                    </div>
+                    <>
+                      {awaiting && (
+                        <div className="broker-ibkr-warnings">
+                          <p className="broker-notice">
+                            IBKR asked you to confirm{" "}
+                            {ibkrWarnings.length
+                              ? plural(ibkrWarnings.length, "warning", "warnings")
+                              : "its warnings"}{" "}
+                            before it accepts this order. Nothing has been sent yet.
+                          </p>
+                          {ibkrWarnings.length > 0 && (
+                            <ul className="broker-warnings" aria-label="IBKR warnings">
+                              {ibkrWarnings.map((line, index) => (
+                                <li key={index}>{line}</li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      )}
+                      {warnings.length > 0 && (
+                        <ul className="broker-warnings" aria-label="Safety checks">
+                          {warnings.map((line, index) => (
+                            <li key={index}>{line}</li>
+                          ))}
+                        </ul>
+                      )}
+                      {order.last_error && (
+                        <p className="broker-alert">Last attempt: {order.last_error}</p>
+                      )}
+                      {confirming === order.id ? (
+                        <form
+                          className="broker-confirm"
+                          aria-label={"Live send of " + orderWords(order)}
+                          onSubmit={(event) => {
+                            event.preventDefault();
+                            if (password) void act(order, "approve");
+                          }}
+                        >
+                          <p>
+                            Live account {order.account_id || account || ""}: this sends a
+                            real-money order to IBKR
+                            {awaiting ? " and confirms IBKR's warnings" : ""}.
+                          </p>
+                          <label className="field">
+                            <span>Quantara password</span>
+                            <input
+                              ref={passwordField}
+                              type="password"
+                              name="password"
+                              required
+                              maxLength={200}
+                              autoComplete="current-password"
+                              value={password}
+                              onChange={(event) => setPassword(event.target.value)}
+                            />
+                          </label>
+                          <div className="bot-actions">
+                            <button type="submit" className="primary" disabled={busy || !password}>
+                              Confirm live send
+                            </button>
+                            <button type="button" disabled={busy} onClick={back}>
+                              Back
+                            </button>
+                          </div>
+                        </form>
+                      ) : (
+                        <div className="bot-actions">
+                          <button
+                            type="button"
+                            className="primary"
+                            disabled={busy || working !== null}
+                            onClick={() => {
+                              if (orderLive) {
+                                setPassword("");
+                                setConfirming(order.id);
+                              } else void act(order, "approve");
+                            }}
+                          >
+                            {awaiting ? "Confirm IBKR warnings & send" : "Approve & send"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy || working !== null}
+                            onClick={() => void act(order, "dismiss")}
+                          >
+                            Dismiss
+                          </button>
+                        </div>
+                      )}
+                    </>
                   )}
                 </li>
               );
@@ -1446,17 +1626,14 @@ function Orders({
           <ul className="broker-orders" aria-label="Recent orders">
             {recent.map((order) => (
               <li key={order.id} className="broker-order">
-                <div className="broker-order-head">
-                  <span className={"bot-side " + (order.side === "SELL" ? "sell" : "buy")}>
-                    {order.side === "SELL" ? "Sell" : "Buy"}
-                  </span>
-                  <strong>
-                    {qty(order.quantity)} {order.symbol}
-                  </strong>
-                  <span className="bot-pill">
-                    {statusNames[order.status] ?? order.status}
-                  </span>
-                </div>
+                {head(
+                  order,
+                  order.status === "rejected"
+                    ? "breaker-halt"
+                    : order.status === "cancelling" || order.status === "submitting"
+                      ? "stale"
+                      : "",
+                )}
                 <p className="broker-order-line">
                   {priceWords(order)}
                   {order.broker_order_id ? " · Broker order " + order.broker_order_id : ""}
@@ -1467,7 +1644,15 @@ function Orders({
                 finite(order.shortfall_bps) ? (
                   <p className="broker-order-line">{fillWords(order)}</p>
                 ) : null}
-                {order.status === "submitted" && order.broker_order_id && (
+                {order.status === "rejected" && order.last_error && (
+                  <p className="broker-alert">IBKR refused it: {order.last_error}</p>
+                )}
+                {order.status === "cancelling" && (
+                  <p className="bot-note">
+                    Cancellation requested; IBKR has not confirmed it yet.
+                  </p>
+                )}
+                {cancellable(order.status) && (
                   <div className="bot-actions">
                     <button
                       type="button"
@@ -1477,6 +1662,9 @@ function Orders({
                       Cancel order
                     </button>
                   </div>
+                )}
+                {order.status === "cancelling" && (
+                  <div className="bot-actions">{checkButton(false)}</div>
                 )}
               </li>
             ))}
