@@ -17,6 +17,7 @@ export const quantToolIds = [
   "regime",
   "monte-carlo",
   "hrp",
+  "adaptive-allocation",
   "sec-filings",
   "fred-series",
   "arxiv-papers",
@@ -186,6 +187,38 @@ const specs: Record<QuantToolId, Spec> = {
     build: (d) => ({
       dataset_id: get(d, "dataset_id"),
       symbols: symbolsOrNone(d),
+    }),
+  },
+  "adaptive-allocation": {
+    path: "quant/adaptive-allocation",
+    button: "Compare allocations",
+    inputs: [
+      dataset,
+      optionalSymbols,
+      {
+        name: "condition_threshold",
+        title: "Condition number limit",
+        kind: "number",
+        value: 50,
+        min: 1,
+        max: 1000000,
+        step: "any",
+      },
+      {
+        name: "min_ratio_tn",
+        title: "Minimum observations per asset (T/N)",
+        kind: "number",
+        value: 60,
+        min: 1,
+        max: 5000,
+        step: "any",
+      },
+    ],
+    build: (d) => ({
+      dataset_id: get(d, "dataset_id"),
+      symbols: symbolsOrNone(d),
+      condition_threshold: num(d, "condition_threshold"),
+      min_ratio_tn: num(d, "min_ratio_tn"),
     }),
   },
   "sec-filings": {
@@ -440,6 +473,101 @@ function Linked({ href, text }: { href: string | undefined; text: string }) {
   );
 }
 
+/** One allocation weight as a percentage, or a dash when it was not recorded. */
+const weightText = (w: Json | undefined) =>
+  typeof w === "number" && Number.isFinite(w) ? (w * 100).toFixed(1) + "%" : "—";
+const strings = (value: Json | undefined) =>
+  Array.isArray(value)
+    ? value.filter((v): v is string => typeof v === "string")
+    : [];
+
+/** HRP against Ledoit-Wolf shrunk GMV: the recommendation, why, and both weight sets. */
+function AdaptiveAllocation({ data }: { data: Record<string, Json> }) {
+  const method = data.recommended_method === "hrp" ? "HRP" : "Shrunk GMV";
+  const recommended = record(data.recommended_weights);
+  const hrp = record(data.hrp_weights);
+  const gmv = record(data.shrunk_gmv_weights);
+  const symbols = Array.isArray(data.symbols)
+    ? data.symbols.filter((s): s is string => typeof s === "string")
+    : Object.keys(recommended);
+  const fig = (v: Json | undefined) =>
+    typeof v === "number" ? show(v) : "—";
+  const stats: [string, string][] = [
+    ["Recommended", method],
+    ["Condition number", fig(data.condition_number)],
+    ["T/N", fig(data.t_over_n)],
+    ["Observations", fig(data.observations)],
+    ["Condition number limit", fig(data.condition_threshold)],
+    ["Minimum T/N", fig(data.min_ratio_tn)],
+    ["Shrinkage intensity", fig(data.shrinkage_intensity)],
+    ["HRP volatility", weightText(data.hrp_volatility)],
+    ["Shrunk GMV volatility", weightText(data.shrunk_gmv_volatility)],
+  ];
+  const assumptions = strings(data.assumptions);
+  const limitations = strings(data.limitations);
+  return (
+    <>
+      <div className="metric-strip quant-metrics">
+        {stats.map(([name, value]) => (
+          <div key={name}>
+            <small>{name}</small>
+            <strong>{value}</strong>
+          </div>
+        ))}
+      </div>
+      {symbols.length > 0 && (
+        <Group title="Weights">
+          <div
+            className="table-scroll"
+            role="region"
+            aria-label="Allocation weights"
+            tabIndex={0}
+          >
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Symbol</th>
+                  <th scope="col">Recommended</th>
+                  <th scope="col">HRP</th>
+                  <th scope="col">Shrunk GMV</th>
+                </tr>
+              </thead>
+              <tbody>
+                {symbols.map((symbol) => (
+                  <tr key={symbol}>
+                    <th scope="row">{symbol}</th>
+                    <td>{weightText(recommended[symbol])}</td>
+                    <td>{weightText(hrp[symbol])}</td>
+                    <td>{weightText(gmv[symbol])}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Group>
+      )}
+      {assumptions.length > 0 && (
+        <Group title="Assumptions">
+          <ul>
+            {assumptions.map((line, i) => (
+              <li key={i}>{line}</li>
+            ))}
+          </ul>
+        </Group>
+      )}
+      {limitations.length > 0 && (
+        <Group title="Limitations">
+          <ul>
+            {limitations.map((line, i) => (
+              <li key={i}>{line}</li>
+            ))}
+          </ul>
+        </Group>
+      )}
+    </>
+  );
+}
+
 /** What a finished statistical or data-source job returned, led by its takeaways. */
 export function QuantResult({
   tool,
@@ -467,6 +595,7 @@ export function QuantResult({
   const papers = rows(obj.papers);
   const fundamentals = record(obj.fundamentals);
   const compared = Boolean(obj.bootstrap && obj.normal);
+  const adaptive = tool === "adaptive-allocation";
   return (
     <div className="result quant-result" data-tool={tool}>
       {takeaways.length > 0 && (
@@ -489,7 +618,7 @@ export function QuantResult({
           <strong>{obj.title}</strong>
         </p>
       )}
-      <Metrics data={obj} />
+      {adaptive ? <AdaptiveAllocation data={obj} /> : <Metrics data={obj} />}
       {Object.keys(fundamentals).length > 0 && (
         <Group title="Fundamentals">
           <Metrics data={fundamentals} />

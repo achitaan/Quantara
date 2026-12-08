@@ -567,6 +567,8 @@ function eventName(decision: Record<string, Json>) {
       return "Blocked: stale data";
     case "reset_breaker":
       return "Breaker reset";
+    case "kill_switch_block":
+      return "Blocked new buys (kill switch)";
     default:
       return label(action || text(decision.stage) || "decision");
   }
@@ -758,6 +760,9 @@ function BotCard({ account }: { account: RecordData }) {
   );
   const capital = finite(config.capital);
   const halted = hasPolicy && breaker === "halt";
+  // The operator kill switch, as the server recorded it on the account.
+  const killSwitch = Boolean(account.kill_switch);
+  const killReason = text(account.kill_switch_reason);
 
   // Each held symbol at its recorded mark; the last fill price stands in only
   // when no mark was recorded for it.
@@ -839,10 +844,15 @@ function BotCard({ account }: { account: RecordData }) {
               : "No risk gate"}
           </li>
           {stale && <li className="bot-pill stale">Stale feed</li>}
+          {killSwitch && <li className="bot-pill breaker-halt">Kill switch on</li>}
         </ul>
       </div>
 
-      <p className={"bot-story" + (halted ? " halted" : "")}>
+      <p className={"bot-story" + (halted || killSwitch ? " halted" : "")}>
+        {killSwitch &&
+          "Kill switch is active — new buys are blocked while sells remain allowed." +
+            (killReason ? " Reason: " + killReason.replace(/\.$/, "") + "." : "") +
+            " "}
         {story({
           status,
           steps: number(state.steps),
@@ -928,6 +938,22 @@ function BotCard({ account }: { account: RecordData }) {
         {status !== "stopped" && (
           <button type="button" disabled={busy} onClick={() => control("stop")}>
             Stop
+          </button>
+        )}
+        {status !== "stopped" && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              void submit(
+                "paper-accounts/" + id + "/kill-switch",
+                killSwitch
+                  ? { active: false, reason: "Operator released kill switch" }
+                  : { active: true, reason: "Operator kill switch" },
+              )
+            }
+          >
+            {killSwitch ? "Release kill switch" : "Kill switch"}
           </button>
         )}
         {halted && (
@@ -1157,6 +1183,7 @@ function baselineRow(
 /** M2b: the newest recorded `bot_eval` report for this bot's strategy and history. */
 function BaselinesView({ account }: { account: RecordData }) {
   const { reports, active, submit, busy } = useWorkspace();
+  const [impactModel, setImpactModel] = useState<"fixed" | "almgren">("fixed");
   const config = record(account.config);
   const datasetId = text(config.dataset_id);
   const strategyId = text(config.strategy_id);
@@ -1186,6 +1213,7 @@ function BaselinesView({ account }: { account: RecordData }) {
       dataset_id: datasetId,
       strategy_id: strategyId,
       capital: finite(config.capital) ?? 100000,
+      impact_model: impactModel,
     };
     if (policy && typeof policy === "object" && !Array.isArray(policy))
       body.risk_policy = policy;
@@ -1225,6 +1253,18 @@ function BaselinesView({ account }: { account: RecordData }) {
       <section className="bot-section">
         <div className="bot-section-head">
           <h3>Costed baselines</h3>
+          <label className="bot-select">
+            <span>Impact model</span>
+            <select
+              value={impactModel}
+              onChange={(e) =>
+                setImpactModel(e.target.value === "almgren" ? "almgren" : "fixed")
+              }
+            >
+              <option value="fixed">Fixed bps</option>
+              <option value="almgren">Almgren (2005) nonlinear</option>
+            </select>
+          </label>
           <button
             type="button"
             className="primary"
@@ -1257,6 +1297,9 @@ function BaselinesView({ account }: { account: RecordData }) {
             {costs.risk_policy_applied === true ? "Risk gate applied" : "No risk gate"}
             {typeof costs.slippage_bps === "number"
               ? " · " + costs.slippage_bps + " bps slippage"
+              : ""}
+            {text(costs.impact_model) === "almgren"
+              ? " · Almgren (2005) impact"
               : ""}
           </p>
         )}

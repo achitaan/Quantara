@@ -4,6 +4,11 @@ import { api } from "@/lib/client";
 import type { components } from "@/lib/api-types";
 type Memory = components["schemas"]["SavedPreference"];
 type Watch = components["schemas"]["SavedWatch"];
+/** A recorded UTC time as its date (YYYY-MM-DD), or "" when absent or unreadable. */
+const day = (value: string | null | undefined) => {
+  const time = value ? Date.parse(value) : NaN;
+  return Number.isFinite(time) ? new Date(time).toISOString().slice(0, 10) : "";
+};
 export function FieldTools({
   mode,
   preset = {},
@@ -23,16 +28,26 @@ export function FieldTools({
     [editing, setEditing] = useState("");
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
+  const [showHistory, setShowHistory] = useState(false),
+    [notice, setNotice] = useState("");
   const load = useCallback(async () => {
-    if (mode === "Memory") setMemories(await api<Memory[]>("companion/memory"));
+    if (mode === "Memory")
+      setMemories(
+        await api<Memory[]>(
+          showHistory
+            ? "companion/memory?include_history=true"
+            : "companion/memory",
+        ),
+      );
     else setWatches(await api<Watch[]>("companion/watches"));
-  }, [mode]);
+  }, [mode, showHistory]);
   useEffect(() => {
     void load().catch((e) => setError(e.message));
   }, [load]);
   async function change(operation: () => Promise<unknown>) {
     setBusy(true);
     setError("");
+    setNotice("");
     try {
       await operation();
       await load();
@@ -47,31 +62,91 @@ export function FieldTools({
       {error && <p role="alert">{error}</p>}
       {mode === "Memory" ? (
         <>
-          {memories.map((m) => (
-            <div className="field-item" key={m.id}>
-              <span>
-                <strong>{m.name}</strong> {m.value}
-              </span>
-              <button
-                onClick={() => {
-                  setName(m.name);
-                  setValue(m.value);
-                }}
+          <label className="memory-history">
+            <input
+              type="checkbox"
+              checked={showHistory}
+              onChange={(e) => {
+                setNotice("");
+                setShowHistory(e.target.checked);
+              }}
+            />
+            <span>Show history</span>
+          </label>
+          {notice && (
+            <p className="memory-notice" role="status">
+              {notice}
+            </p>
+          )}
+          {memories.map((m) => {
+            const superseded = Boolean(m.invalid_at);
+            const since = day(m.valid_from);
+            const until = day(m.invalid_at);
+            return (
+              <div
+                className={"field-item" + (superseded ? " superseded" : "")}
+                key={m.id}
               >
-                Edit
-              </button>
-              <button
-                disabled={busy}
-                onClick={() =>
-                  void change(() =>
-                    api("companion/memory/" + m.id, undefined, "DELETE"),
-                  )
-                }
-              >
-                Forget
-              </button>
-            </div>
-          ))}
+                <span>
+                  <strong>{m.name}</strong> {m.value}
+                  {showHistory && (
+                    <>
+                      {" "}
+                      <small className="memory-status">
+                        {superseded ? "Superseded" : "Active"}
+                      </small>
+                      {(since || until) && (
+                        <small className="memory-dates">
+                          {superseded
+                            ? [since && "From " + since, until && "replaced " + until]
+                                .filter(Boolean)
+                                .join(", ")
+                            : "Since " + since}
+                        </small>
+                      )}
+                    </>
+                  )}
+                </span>
+                {!superseded && (
+                  <button
+                    onClick={() => {
+                      setName(m.name);
+                      setValue(m.value);
+                    }}
+                  >
+                    Edit
+                  </button>
+                )}
+                {!superseded && (
+                  <button
+                    disabled={busy}
+                    onClick={() =>
+                      void change(() =>
+                        api("companion/memory/" + m.id, undefined, "DELETE"),
+                      )
+                    }
+                  >
+                    Forget
+                  </button>
+                )}
+                <button
+                  disabled={busy}
+                  onClick={() =>
+                    void change(async () => {
+                      await api(
+                        "companion/memory/" + m.id + "/erase",
+                        undefined,
+                        "POST",
+                      );
+                      setNotice("Erased preference and all earlier versions.");
+                    })
+                  }
+                >
+                  Erase all
+                </button>
+              </div>
+            );
+          })}
           <form
             onSubmit={(e) => {
               e.preventDefault();

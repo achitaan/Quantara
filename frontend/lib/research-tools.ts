@@ -210,6 +210,12 @@ export const tools = [
     description: "Clustered HRP, no matrix inversion.",
   },
   {
+    id: "adaptive-allocation",
+    name: "Adaptive allocation",
+    group: "Quant & statistics",
+    description: "HRP vs shrunk GMV by condition number.",
+  },
+  {
     id: "sec-filings",
     name: "SEC EDGAR filings",
     group: "Data sources",

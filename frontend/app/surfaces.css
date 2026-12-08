@@ -1984,3 +1984,40 @@
 .lab-result details {
   margin-top: 16px;
 }
+
+/* Memory history: a checkbox switch and plain-word version labels. */
+.field-tools .memory-history {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  min-height: 40px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.field-tools .memory-history input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+}
+.field-tools .field-item small.memory-status {
+  display: inline-flex;
+  margin-left: 4px;
+  padding: 2px 10px;
+  border-radius: var(--r-pill);
+  background: var(--tint);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+.field-tools .field-item small.memory-dates {
+  font-size: 13.5px;
+}
+.field-tools > p.memory-notice {
+  margin: 4px 0 0;
+  color: var(--text);
+  font-size: 14px;
+}

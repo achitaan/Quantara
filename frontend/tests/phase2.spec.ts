@@ -854,7 +854,7 @@ test.describe("statistical tools and data sources", () => {
     const stats = page.locator(
       'section[aria-labelledby="group-Quant & statistics"]',
     );
-    await expect(stats.locator(".tool-row")).toHaveCount(6);
+    await expect(stats.locator(".tool-row")).toHaveCount(7);
     await expect(stats.locator(".tool-row strong")).toHaveText([
       "Covariance & PCA",
       "Return distribution",
@@ -862,6 +862,7 @@ test.describe("statistical tools and data sources", () => {
       "Volatility regime",
       "Monte Carlo stress",
       "Hierarchical weights",
+      "Adaptive allocation",
     ]);
     const data = page.locator('section[aria-labelledby="group-Data sources"]');
     await expect(data.locator(".tool-row strong")).toHaveText([

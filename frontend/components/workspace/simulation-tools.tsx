@@ -65,6 +65,8 @@ export function SimulationTools() {
                   participation: num(d, "participation"),
                   benchmark: get(d, "benchmark"),
                   evaluation: get(d, "evaluation"),
+                  impact_model:
+                    get(d, "impact_model") === "almgren" ? "almgren" : "fixed",
                 }),
               )}
             >
@@ -94,6 +96,15 @@ export function SimulationTools() {
                 <summary>Execution settings</summary>
                 <div className="form-grid">
                   <ExecutionCosts />
+                  <Field
+                    name="impact_model"
+                    title="Impact model"
+                    value="fixed"
+                    options={[
+                      { value: "fixed", label: "Fixed bps" },
+                      { value: "almgren", label: "Almgren (2005) nonlinear" },
+                    ]}
+                  />
                 </div>
               </details>{" "}
               <button
