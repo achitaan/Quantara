@@ -21,6 +21,7 @@ import {
   type MarketBar,
   type Slice,
 } from "./bot-charts";
+import { BrokerPanel } from "./broker-panel";
 
 type DatasetView = components["schemas"]["DatasetView"];
 
@@ -132,6 +133,7 @@ export function BotSurface() {
           </details>
         </>
       )}
+      <BrokerPanel />
     </div>
   );
 }

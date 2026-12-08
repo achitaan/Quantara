@@ -965,7 +965,8 @@
   font-size: 13.5px;
   line-height: 1.5;
 }
-.bot-new > summary {
+.bot-new > summary,
+.bot-disclosure > summary {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -975,10 +976,12 @@
   cursor: pointer;
   list-style: none;
 }
-.bot-new > summary::-webkit-details-marker {
+.bot-new > summary::-webkit-details-marker,
+.bot-disclosure > summary::-webkit-details-marker {
   display: none;
 }
-.bot-new > summary::before {
+.bot-new > summary::before,
+.bot-disclosure > summary::before {
   content: "+";
   display: inline-grid;
   place-items: center;
@@ -989,7 +992,8 @@
   font-size: 18px;
   font-weight: 500;
 }
-.bot-new[open] > summary::before {
+.bot-new[open] > summary::before,
+.bot-disclosure[open] > summary::before {
   content: "−";
 }
 .bot-new:not([open]) {
@@ -1913,6 +1917,151 @@
 }
 .bot-manage-row span {
   overflow-wrap: anywhere;
+}
+
+/* IBKR broker: a disclosure at the foot of Bot, soft sections inside, no rules. */
+.bot-broker {
+  min-width: 0;
+}
+.bot-disclosure {
+  min-width: 0;
+}
+.broker-body {
+  display: grid;
+  gap: 14px;
+  margin-top: 16px;
+  min-width: 0;
+}
+.broker-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+.broker-status .bot-actions button:not(.primary) {
+  background: var(--control);
+}
+.broker-body > .bot-hint {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.broker-form {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.broker-form .form-grid {
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+}
+.broker-form .field {
+  margin-bottom: 12px;
+}
+.broker-form .field input,
+.broker-form .field select {
+  min-height: 44px;
+  font-size: 15px;
+}
+.broker-form > .primary {
+  justify-self: start;
+  min-height: 46px;
+  padding: 10px 22px;
+  margin-top: 4px;
+}
+.broker-alert,
+.broker-ok {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: var(--r-md);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.broker-alert {
+  background: var(--error-bg);
+  color: var(--error-text);
+}
+.broker-ok {
+  background: var(--tint);
+  color: var(--text);
+}
+.broker-body > .broker-ok {
+  background: var(--control);
+}
+.broker-notes {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 10px 14px 10px 30px;
+  border-radius: var(--r-md);
+  background: var(--notice-bg);
+  color: var(--notice-text);
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+.broker-orders {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.broker-order {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--r-md);
+  background: var(--tint);
+  min-width: 0;
+}
+.broker-order-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.broker-order-line {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.broker-order .bot-actions button:not(.primary) {
+  background: var(--control);
+}
+.broker-warnings {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 8px 14px 8px 30px;
+  border-radius: var(--r-md);
+  background: var(--notice-bg);
+  color: var(--notice-text);
+  font-size: 13.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.broker-confirm {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--r-md);
+  background: var(--error-bg);
+  color: var(--error-text);
+}
+.broker-confirm p {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.broker-confirm .bot-actions button:not(.primary) {
+  background: var(--control);
+  color: var(--text);
 }
 
 /* Research lab: soft rows, notes and plain lists, no divider rules. */
