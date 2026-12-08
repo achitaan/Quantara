@@ -220,8 +220,8 @@ class FakeGateway:
             return httpx.Response(200, json=[{"id": PAPER, "accountId": PAPER}])
         if method == "GET" and path.endswith("/ledger"):
             return httpx.Response(200, json=self.ledger)
-        if method == "GET" and path.endswith("/positions/0"):
-            return httpx.Response(200, json=self.positions)
+        if method == "GET" and "/positions/" in path:
+            return httpx.Response(200, json=self.positions if path.endswith("/positions/0") else [])
         if (method, path) == ("GET", "/iserver/account/orders"):
             return httpx.Response(200, json={"orders": self.open_orders})
         if (method, path) == ("GET", "/iserver/account/trades"):
@@ -458,6 +458,138 @@ def test_stage_creates_pending_orders_and_never_contacts_ibkr(make_api):
     assert gateway.calls == []
 
 
+MULTI_CURRENCY_LEDGER = {
+    "BASE": {"netliquidationvalue": 50000.0, "currency": "BASE"},
+    "CAD": {"netliquidationvalue": 36500.0, "exchangerate": 1.0, "currency": "CAD"},
+    "USD": {"netliquidationvalue": 10000.0, "exchangeRate": 1.35, "currency": "USD"},
+}
+SPY_POSITION = {"conid": 756733, "contractDesc": "SPY", "position": 10, "mktPrice": 500.0, "currency": "USD"}
+
+
+@pytest.mark.parametrize("currency, equity", [("CAD", 50000.0), ("USD", 50000.0 / 1.35)])
+def test_plan_uses_base_equity_and_converts_foreign_positions_at_ledger_rates(make_api, currency, equity):
+    client, gateway = make_api()
+    configure(client)
+    gateway.ledger = MULTI_CURRENCY_LEDGER
+    gateway.positions = [SPY_POSITION, XIU_POSITION]
+    response = client.post(
+        "/api/v1/broker/rebalance-plan",
+        json={"target_weights": {"SPY": 0.2, "XIU.TO": 0.06}, "currency": currency},
+    )
+    assert response.status_code == 200, response.text
+    plan = response.json()
+    # BASE net liquidation (50,000 CAD) is the equity, not the 36,500 CAD sub-ledger.
+    assert plan["total_equity"] == pytest.approx(equity) and plan["currency"] == currency
+    # SPY: 10 x 500 USD x 1.35 = 6,750 CAD = 13.5% of equity in either reporting currency.
+    (leg,) = plan["legs"]
+    assert (leg["symbol"], leg["side"], leg["currency"]) == ("SPY", "BUY", "USD")
+    assert leg["current_weight"] == pytest.approx(0.135)
+    # 6.5% of 50,000 CAD = 3,250 CAD = 2,407.41 USD = 4.81 shares at 500 USD -> 4 shares.
+    assert leg["quantity"] == 4 and leg["limit_price"] == 500.0
+    assert leg["fx_rate"] == pytest.approx(1.35 if currency == "CAD" else 1.0)
+    # XIU: 100 x 30 CAD = 3,000 CAD = 6% held, on target.
+    assert [s["symbol"] for s in plan["skipped_deadband"]] == ["XIU.TO"]
+    assert plan["skipped_deadband"][0]["current_weight"] == pytest.approx(0.06)
+    if currency == "CAD":
+        assert "converted" in plan["fx_note"] and plan["fx_rates"] == {"CAD": 1.0, "USD": 1.35}
+    assert gateway.placements() == []
+
+
+def test_plan_refuses_a_foreign_position_without_a_ledger_exchange_rate(make_api):
+    client, gateway = make_api()
+    configure(client)
+    gateway.ledger = {
+        "BASE": {"netliquidationvalue": 50000.0, "currency": "BASE"},
+        "CAD": {"netliquidationvalue": 50000.0, "exchangerate": 1.0, "currency": "CAD"},
+    }
+    gateway.positions = [SPY_POSITION]
+    response = client.post("/api/v1/broker/rebalance-plan", json={"target_weights": {"SPY": 0.2}})
+    assert response.status_code == 400
+    assert "no exchangeRate for USD" in response.json()["detail"]
+    # Without any rate at all (a single-currency ledger) a USD holding is refused the same way.
+    gateway.ledger = {"CAD": {"netliquidationvalue": 31000.0, "currency": "CAD"}}
+    refused = client.post("/api/v1/broker/rebalance-plan", json={"target_weights": {"SPY": 0.2}})
+    assert refused.status_code == 400 and "exchangeRate" in refused.json()["detail"]
+
+
+def test_ledger_equity_prefers_base_and_reexpresses_rates():
+    equity, currency, rates = broker_ibkr._ledger_equity(MULTI_CURRENCY_LEDGER, "USD")
+    assert equity == pytest.approx(50000.0 / 1.35) and currency == "USD"
+    assert rates == {"CAD": pytest.approx(1 / 1.35), "USD": 1.0}
+    # No rate for the requested currency: the sub-ledger at rate 1 names the base currency.
+    no_usd = {k: v for k, v in MULTI_CURRENCY_LEDGER.items() if k != "USD"}
+    assert broker_ibkr._ledger_equity(no_usd, "USD") == (50000.0, "CAD", {"CAD": 1.0})
+    # Without BASE the requested sub-ledger is used; without any value nothing is returned.
+    assert broker_ibkr._ledger_equity({"CAD": {"netliquidationvalue": 100.0}}, "CAD") == (100.0, "CAD", {"CAD": 1.0})
+    assert broker_ibkr._ledger_equity({"CAD": {"cashbalance": 1.0}}, "CAD") == (None, "CAD", {})
+    assert broker_ibkr._ledger_equity({"BASE": {"netliquidationvalue": float("nan")}}, "CAD")[0] is None
+
+
+def test_dry_run_plans_cannot_be_staged(make_api):
+    client, gateway = make_api(FakeGateway(online=False))
+    configure(client)
+    plan = client.post(
+        "/api/v1/broker/rebalance-plan",
+        json={"target_weights": {"XIU.TO": 0.5}, "prices": {"XIU.TO": 25.0}, "cash_override": 10000},
+    ).json()
+    assert plan["dry_run"] is True
+    refused = client.post("/api/v1/broker/rebalance-plan/stage", json={"legs": stage_legs(plan)})
+    assert refused.status_code == 400 and "dry-run" in refused.json()["detail"]
+    clean_leg = {"symbol": "XIU.TO", "side": "BUY", "quantity": 1, "order_type": "LMT", "limit_price": 25.0}
+    flagged = client.post("/api/v1/broker/rebalance-plan/stage", json={"legs": [clean_leg], "dry_run": True})
+    assert flagged.status_code == 400 and "dry-run" in flagged.json()["detail"]
+    assert client.get("/api/v1/broker/orders").json() == []
+
+
+def test_staging_the_same_plan_twice_returns_the_pending_orders_instead_of_duplicates(make_api):
+    client, gateway = make_api()
+    configure(client)
+    gateway.positions = [XIU_POSITION]
+    plan = client.post(
+        "/api/v1/broker/rebalance-plan",
+        json={"target_weights": {"XEQT.TO": 0.5}, "prices": {"XEQT.TO": 31.0}},
+    ).json()
+    first = client.post("/api/v1/broker/rebalance-plan/stage", json={"legs": stage_legs(plan)}).json()
+    assert first["staged_count"] == 2 and first["existing_count"] == 0
+    again = client.post("/api/v1/broker/rebalance-plan/stage", json={"legs": stage_legs(plan)}).json()
+    assert again["staged_count"] == 0 and again["existing_count"] == 2
+    assert [o["id"] for o in again["orders"]] == [o["id"] for o in first["orders"]]
+    assert len(client.get("/api/v1/broker/orders").json()) == 2
+    # Once one of them is dismissed (no longer pending), staging creates a fresh order for it.
+    client.post(f"/api/v1/broker/orders/{first['orders'][0]['id']}/dismiss").raise_for_status()
+    third = client.post("/api/v1/broker/rebalance-plan/stage", json={"legs": stage_legs(plan)}).json()
+    assert third["staged_count"] == 1 and third["existing_count"] == 1
+    assert third["orders"][1]["id"] == first["orders"][1]["id"]
+    # A different limit price is a different order.
+    changed = stage_legs(plan)[1] | {"limit_price": 31.5}
+    assert client.post("/api/v1/broker/rebalance-plan/stage", json={"legs": [changed]}).json()["staged_count"] == 1
+    assert gateway.placements() == []
+
+
+def test_recent_buys_include_fills_on_cancelled_orders_and_use_the_fill_date():
+    store = Store("sqlite://")
+    rows = [
+        {"symbol": "AAA.TO", "status": "cancelled", "filled_qty": 3, "filled_at": None,
+         "submitted_at": "2026-12-01T15:00:00+00:00"},
+        {"symbol": "BBB.TO", "status": "cancelled", "filled_qty": 0, "submitted_at": "2026-12-01T15:00:00+00:00"},
+        {"symbol": "CCC.TO", "status": "cancelling", "filled_qty": 2, "submitted_at": "2026-12-02T15:00:00+00:00"},
+        {"symbol": "DDD.TO", "status": "filled", "filled_qty": 5, "filled_at": "2026-12-05T15:00:00+00:00",
+         "submitted_at": "2026-11-01T15:00:00+00:00"},  # filled inside the window though sent before it
+        {"symbol": "EEE.TO", "status": "dismissed", "created_at": "2026-12-03T15:00:00+00:00"},
+        {"symbol": "FFF.TO", "status": "submitted", "created_at": "2026-12-04T15:00:00+00:00"},
+    ]
+    for row in rows:
+        store.create("broker_order", "team", {"side": "BUY", "quantity": 5, **row})
+    store.create("broker_order", "team", {"side": "SELL", "symbol": "GGG.TO", "status": "filled",
+                                          "submitted_at": "2026-12-04T15:00:00+00:00"})
+    assert broker_ibkr.collect_recent_buys(store, "team", AS_OF) == {
+        "AAA.TO": ["2026-12-01"],
+        "CCC.TO": ["2026-12-02"],
+        "DDD.TO": ["2026-12-05"],
+        "FFF.TO": ["2026-12-04"],
+    }
+
+
 # --- Implementation shortfall and execution sync ----------------------------------------------
 
 
@@ -627,7 +759,7 @@ def test_broker_readiness_facts_are_owner_scoped_and_deterministic():
     assert facts == {
         "as_of": AS_OF.isoformat(),
         "environment": "paper",
-        "account_id": PAPER,
+        "account_id": "DU****56",  # masked: the assistant never sees the account number
         "live_env_enabled": False,
         "kill_switch": False,
         "max_order_notional": 1500.0,
@@ -640,9 +772,21 @@ def test_broker_readiness_facts_are_owner_scoped_and_deterministic():
         "pending_approvals_count": 2,
         "submitted_orders_count": 2,
         "filled_orders_count": 2,
+        "awaiting_confirmation_count": 0,
+        "unknown_orders_count": 0,
         "avg_shortfall_bps": pytest.approx((8.0 + 12.0 - 2.0) / 3),
     }
     assert broker_ibkr.readiness(store, "nobody", live_env_enabled=True, at=AS_OF)["orders_today"] == 0
+    assert broker_ibkr.readiness(store, "nobody", live_env_enabled=True, at=AS_OF)["account_id"] is None
+
+
+@pytest.mark.parametrize(
+    "account, masked",
+    [("DU123456", "DU****56"), ("U7654321", "U****21"), ("du1234567", "DU****67"), ("U12", "U****"),
+     ("F1234567", "F****67"), (None, None), ("", None)],
+)
+def test_account_masking_shows_at_most_the_prefix_and_last_two_characters(account, masked):
+    assert broker_ibkr.mask_account(account) == masked
 
 
 class Ollama:
@@ -712,7 +856,8 @@ def test_broker_readiness_tool_is_read_only_and_never_contacts_ibkr(tmp_path, mo
     assert facts["orders_today"] == 3 and facts["remaining_daily_orders"] == 2
     assert facts["buy_notional_today"] == 500.0 and facts["remaining_daily_buy_notional"] == 500.0
     assert facts["pending_approvals_count"] == 2 and facts["submitted_orders_count"] == 2
-    assert facts["filled_orders_count"] == 2 and facts["account_id"] == PAPER
+    assert facts["filled_orders_count"] == 2 and facts["account_id"] == "DU****56"
+    assert PAPER not in json.dumps(fake.requests[1]["messages"])  # the raw account never reaches the model
     # Nothing was written: no order changed, no report saved, no settings touched.
     assert {kind: len(store.list(kind, "team")) for kind in before} == before
     assert sorted(o["status"] for o in store.list("broker_order", "team")) == sorted(

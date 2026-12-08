@@ -497,6 +497,20 @@ class BrokerStagePlanRequest(Schema):
 
     legs: list[BrokerStageLeg] = Field(min_length=1, max_length=50)
     source_paper_id: str | None = Field(default=None, max_length=80)
+    # A plan built offline (cash_override) never read IBKR holdings, so it is refused for staging.
+    dry_run: bool = False
+
+
+class BrokerApproveRequest(Schema):
+    """Optional approval pins. Every field is optional, so an empty body still approves a
+    paper order; a live order also needs the owner's Quantara password."""
+
+    # Refuse unless the order was proposed for exactly this account and environment.
+    expected_account_id: str | None = Field(default=None, max_length=32)
+    expected_environment: BrokerEnvironment | None = None
+    # Second approval of an order IBKR held for precautionary warnings the owner has now read.
+    confirm_warnings: bool = False
+    password: str | None = Field(default=None, max_length=200)
 
 
 class BrokerReadinessTool(Schema):

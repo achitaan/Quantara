@@ -3,6 +3,7 @@ the telemetry route, SSE stream headers and heartbeats, and memory-mapped FAISS 
 
 import asyncio
 from dataclasses import replace
+import json
 import os
 from threading import Timer
 import time
@@ -50,7 +51,8 @@ def pragmas(store):
         }
 
 
-def test_file_sqlite_uses_wal_normal_sync_busy_timeout_and_foreign_keys(tmp_path):
+def test_file_sqlite_uses_wal_normal_sync_busy_timeout_and_foreign_keys(tmp_path, monkeypatch):
+    monkeypatch.setenv("IBKR_LIVE_ENABLED", "false")
     store = Store("sqlite:///" + str(tmp_path / "wal.db"))
     assert pragmas(store) == {"journal_mode": "wal", "synchronous": 1, "busy_timeout": 5000, "foreign_keys": 1}
     # Every pooled connection gets them, not just the first.
@@ -58,6 +60,19 @@ def test_file_sqlite_uses_wal_normal_sync_busy_timeout_and_foreign_keys(tmp_path
     assert store.get("portfolio", store.list("portfolio", "alice")[0]["id"], "alice")["name"] == "a"
     assert pragmas(store)["journal_mode"] == "wal"
     store.engine.dispose()
+
+
+@pytest.mark.parametrize("value", ["true", "TRUE", " True "])
+def test_file_sqlite_syncs_fully_when_live_ibkr_trading_is_enabled(tmp_path, monkeypatch, value):
+    monkeypatch.setenv("IBKR_LIVE_ENABLED", value)
+    store = Store("sqlite:///" + str(tmp_path / "live.db"))
+    # synchronous=FULL (2): an acknowledged broker-order write survives a power loss.
+    assert pragmas(store) == {"journal_mode": "wal", "synchronous": 2, "busy_timeout": 5000, "foreign_keys": 1}
+    store.engine.dispose()
+    monkeypatch.setenv("IBKR_LIVE_ENABLED", "yes")  # only the exact word true turns it on
+    relaxed = Store("sqlite:///" + str(tmp_path / "relaxed.db"))
+    assert pragmas(relaxed)["synchronous"] == 1
+    relaxed.engine.dispose()
 
 
 def test_in_memory_sqlite_is_left_untouched():
@@ -116,6 +131,23 @@ def test_reset_clears_everything():
         "spans": {},
         "event_loop": {"samples": 0, "stalls_over_100ms": 0, "max_lag_ms": 0.0, "recent_stalls": []},
     }
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf"), "fast", None])
+def test_non_finite_span_durations_and_loop_lags_are_ignored(bad):
+    telemetry.record_span("unit", "guarded", 12.5)
+    telemetry.record_span("unit", "guarded", bad)
+    telemetry.record_span("unit", "only_bad", bad)
+    telemetry.record_loop_lag(150.0)
+    telemetry.record_loop_lag(bad)
+    metrics = telemetry.snapshot_metrics()
+    span = metrics["spans"]["unit:guarded"]
+    # The bad sample neither counts nor poisons the percentiles.
+    assert span["count"] == 1 and span["max_ms"] == 12.5 and span["p99_ms"] == 12.5
+    assert "unit:only_bad" not in metrics["spans"]
+    loop = metrics["event_loop"]
+    assert loop["samples"] == 1 and loop["max_lag_ms"] == 150.0 and loop["stalls_over_100ms"] == 1
+    json.dumps(metrics, allow_nan=False)  # still strict-JSON safe
 
 
 # Event loop ---------------------------------------------------------------------------------

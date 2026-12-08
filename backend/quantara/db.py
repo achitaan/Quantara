@@ -64,13 +64,20 @@ class Store:
             # A file database is shared by the API, research workers and the scheduler:
             # WAL lets readers proceed during a write, and busy_timeout waits for a lock
             # instead of failing at once with "database is locked".
+            # With live IBKR trading enabled, an acknowledged broker-order write must survive a
+            # power loss, so commits are fully synced; otherwise NORMAL is enough under WAL.
+            synchronous = (
+                "FULL" if os.getenv("IBKR_LIVE_ENABLED", "false").strip().lower() == "true" else "NORMAL"
+            )
+            self.sqlite_synchronous = synchronous
+
             @event.listens_for(self.engine, "connect")
             def _sqlite_pragmas(dbapi_connection, _record):
                 cursor = dbapi_connection.cursor()
                 try:
                     cursor.execute("PRAGMA busy_timeout=5000")
                     cursor.execute("PRAGMA journal_mode=WAL")
-                    cursor.execute("PRAGMA synchronous=NORMAL")
+                    cursor.execute(f"PRAGMA synchronous={synchronous}")
                     cursor.execute("PRAGMA foreign_keys=ON")
                 finally:
                     cursor.close()
@@ -236,6 +243,11 @@ class Store:
         return token
 
     def authenticate(self, token):
+        return self.session_info(token)["username"]
+
+    def session_info(self, token):
+        """The live session record for a token (`username`, `expires`, `auto`); KeyError when
+        missing or expired."""
         if not token:
             raise KeyError("Authentication required")
         value = self.get(
@@ -243,7 +255,19 @@ class Store:
         )
         if value["expires"] < datetime.now(timezone.utc).timestamp():
             raise KeyError("Session expired")
-        return value["username"]
+        return value
+
+    def verify_user(self, username, password):
+        """True when `password` is the account's current password (PBKDF2, constant time).
+        Unknown accounts take the same hashing path and return False."""
+        try:
+            user = self.get("user", "user:" + str(username), "system")
+        except KeyError:
+            user = {"salt": "unknown", "digest": "0" * 64}
+        digest = pbkdf2_hmac(
+            "sha256", str(password or "").encode(), str(user["salt"]).encode(), 600000
+        ).hex()
+        return hmac.compare_digest(digest, str(user["digest"]))
 
     def rotate_password(self, username, password):
         """Replace an existing user's password and revoke that user's sessions."""

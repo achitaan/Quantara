@@ -1021,7 +1021,11 @@ def adaptive_allocation(dataset, symbols=None, *, condition_threshold=50.0, min_
     values = returns.to_numpy()
     sample_cov = returns.cov().to_numpy()
     eig = np.linalg.eigvalsh((sample_cov + sample_cov.T) / 2)
-    condition = float(eig.max() / max(float(eig.min()), 1e-18))
+    # A relative floor: an eigenvalue below 1e-12 of the largest is numerical noise, whatever
+    # the units of the returns, so the condition number stays finite and scale-invariant.
+    max_eig = float(eig.max())
+    floor = max(1e-18, 1e-12 * max_eig)
+    condition = float(max_eig / max(float(eig.min()), floor))
     t_over_n = t / n
     centered = values - values.mean(axis=0)
     sample, target, intensity = _ledoit_wolf(centered)
@@ -1032,7 +1036,8 @@ def adaptive_allocation(dataset, symbols=None, *, condition_threshold=50.0, min_
     gmv_vector, converged = _long_only_gmv(shrunk)
     short_sample = t_over_n < min_ratio_tn
     ill_conditioned = condition > condition_threshold
-    method = "hrp" if short_sample or ill_conditioned else "shrunk_gmv"
+    # An optimizer that did not converge gives weights nobody should act on: fall back to HRP.
+    method = "hrp" if short_sample or ill_conditioned or not converged else "shrunk_gmv"
     recommended = hrp_vector if method == "hrp" else gmv_vector
 
     def vol(w):
@@ -1046,6 +1051,9 @@ def adaptive_allocation(dataset, symbols=None, *, condition_threshold=50.0, min_
                 f"the sample covariance condition number {condition:,.1f} exceeds "
                 f"{condition_threshold:g}"
                 if ill_conditioned
+                else "",
+                "the shrunk minimum-variance optimizer (SLSQP) did not converge"
+                if not converged
                 else "",
             )
             if part
@@ -1091,8 +1099,10 @@ def adaptive_allocation(dataset, symbols=None, *, condition_threshold=50.0, min_
             "statistical_takeaways": takeaways,
             "assumptions": [
                 "Daily simple returns of aligned closes; covariance estimated over the whole sample",
-                "Condition number of the unbiased sample covariance: largest over max(smallest, 1e-18) eigenvalue",
-                "Shrunk GMV minimizes w' Sigma_LW w subject to sum w = 1 and w >= 0 (SLSQP)",
+                "Condition number of the unbiased sample covariance: largest over max(smallest, "
+                "1e-18, 1e-12 x largest) eigenvalue",
+                "Shrunk GMV minimizes w' Sigma_LW w subject to sum w = 1 and w >= 0 (SLSQP); "
+                "HRP is recommended instead when SLSQP does not converge",
                 "HRP uses single-linkage clustering on sqrt((1 - correlation) / 2) and recursive bisection",
                 f"Rule: HRP when T/N < {min_ratio_tn:g} or condition number > {condition_threshold:g}, "
                 "else shrunk GMV",

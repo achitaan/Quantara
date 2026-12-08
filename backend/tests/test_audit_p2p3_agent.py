@@ -313,6 +313,31 @@ def test_atomic_erasure_purges_the_chain_and_its_chat_entries_for_one_owner_only
     assert client.get(MEMORY).json() == [keep]
 
 
+def test_forget_in_chat_erases_the_whole_memory_chain_and_its_remember_entries(workspace):
+    from quantara.commands import command
+
+    client, store = workspace
+    other = second_client(client, store)
+    client.put(MEMORY, json={"name": "Salary", "value": "90000"})
+    client.put(MEMORY, json={"name": "Salary", "value": "95000"})
+    keep = client.put(MEMORY, json={"name": "Tone", "value": "brief"}).json()
+    other.put(MEMORY, json={"name": "Salary", "value": "50000"})
+    with store.sessions.begin() as session:
+        timeline.append(session, "demo", "ask:turn-salary", "user", "Remember my salary is 95000", {})
+    assert len(client.get(MEMORY + "?include_history=true").json()) == 3
+
+    reply = command(store, "demo", Chat(message="Forget my salary.", turn_id="turn-forget-1"))
+    assert reply["content"] == "Removed the saved preference for salary." and reply["memory_command"] is True
+    # No stale version is left behind, and neither is the chat entry that held the value.
+    assert client.get(MEMORY + "?include_history=true").json() == [keep]
+    assert store.list(companion.MEMORY_HISTORY_KIND, "demo") == []
+    assert "95000" not in json.dumps(timeline.page(store, "demo", limit=100)["entries"])
+    # Forgetting again finds nothing; the other account keeps its own item.
+    again = command(store, "demo", Chat(message="forget salary", turn_id="turn-forget-2"))
+    assert again["content"].startswith("I couldn") and "salary" in again["content"]
+    assert [m["value"] for m in other.get(MEMORY).json()] == ["50000"]
+
+
 def test_erasure_refuses_other_record_kinds_and_anonymous_callers(workspace):
     client, store = workspace
     report = store.create("report", "demo", {"name": "risk", "result": {}})

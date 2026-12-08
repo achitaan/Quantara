@@ -4,7 +4,7 @@ import re
 from uuid import uuid4
 
 from . import timeline
-from .companion import Preference, Watch, remember_preference
+from .companion import Preference, Watch, erase_memory, remember_preference
 from .db import now
 
 
@@ -205,11 +205,9 @@ def command(store, owner, request):
     if forget:
         name = forget[1].strip().rstrip(".")
         try:
-            store.delete(
-                "preference",
-                timeline.stable_key(owner, "preference", name.casefold()),
-                owner,
-            )
+            # Erase the whole supersession chain (and the "remember" entries that held it), so
+            # forgetting in chat leaves no earlier version behind, exactly like the Memory tool.
+            erase_memory(store, owner, timeline.stable_key(owner, "preference", name.casefold()))
         except KeyError:
             return reply(
                 f"I couldn’t find a saved preference named {name}.",

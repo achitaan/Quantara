@@ -10,26 +10,38 @@ Safety rules, in the order they are checked:
 * The gateway URL must be loopback (`validate_gateway_url`), so the session cookie the gateway
   holds can never be sent to another machine, and HTTP redirects and proxy variables are ignored.
 * A `paper` configuration accepts only paper accounts (`DU...`); a `live` configuration needs
-  `IBKR_LIVE_ENABLED=true` in the environment and refuses paper accounts.
-* The broker kill switch blocks new buys and, when engaged, cancels every open buy at IBKR.
-  Sells are never blocked by it and never cancelled by it (cancel-exempt), so risk can always
-  be reduced.
+  `IBKR_LIVE_ENABLED=true` in the environment, accepts only live accounts (`U...`), needs a
+  non-empty symbol allowlist, refuses market orders and refuses Canadian-exchange tickers
+  (`.TO`/`.V`/`.NE`, plan-only under IBKR Canada's API restriction).
+* The broker kill switch blocks new buys and, when engaged, cancels every open buy of the
+  configured account at IBKR. Sells are never blocked by it and never cancelled by it
+  (cancel-exempt), so risk can always be reduced.
 * Symbol allowlist, per-order notional cap, daily order count (buys and any sell that could
-  open a short) and daily buy notional cap.
-* With `allow_short=False` a sell may not exceed the quantity IBKR reports as held.
+  open a short) and daily buy notional cap, counted per America/Toronto trading day.
+* With `allow_short=False` a sell may not exceed the quantity IBKR reports as held minus the
+  quantity already committed to this account's open local sell orders.
 
 Approval claims the order atomically (`pending_approval` -> `submitting`) before any network
-call, so a second approval is refused. A refused or failed submission returns the order to
-`pending_approval` with `last_error`; the client order id (`cOID`) is derived from the record
-id, so IBKR itself rejects a duplicate if a retried approval follows a submission whose reply
-was lost. Every figure here comes from the owner's inputs and IBKR's own responses.
+call, so a second approval is refused. A refusal or failure *before* anything was sent to IBKR
+returns the order to `pending_approval` with `last_error`. A failure *after* the order (or a
+warning reply) was sent - a timeout, a dropped connection, a 5xx or a failed local write -
+leaves the order `unknown`: it still counts against the daily caps, cannot be approved or
+dismissed again, and `sync_orders` reconciles it with IBKR by broker order id or `cOID`.
+
+IBKR's precautionary warnings are never confirmed automatically: the order waits in
+`awaiting_confirmation` with the warnings until the owner approves it a second time with
+`confirm_warnings`. An approval is pinned to the account, environment and 24-hour expiry the
+proposal was made under. Every figure here comes from the owner's inputs and IBKR's own
+responses.
 """
 
 from datetime import date, datetime, timedelta, timezone
 import math
 import re
+import threading
 from urllib.parse import urlsplit
 from uuid import uuid4
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 
@@ -70,19 +82,57 @@ DEFAULT_CONFIG = {
     "kill_switch_at": None,
 }
 EPSILON = 1e-9
-# Local orders still working at IBKR: the execution sync reconciles exactly these.
+# Local orders still working at IBKR that the owner can cancel.
 WORKING_STATUSES = ("submitted", "partially_filled")
+# Local orders the execution sync reconciles with IBKR (matched by broker order id or cOID).
+SYNC_STATUSES = (
+    "submitted", "partially_filled", "submitting", "cancelling", "awaiting_confirmation", "unknown",
+)
+# Sell orders that may still execute at IBKR, so their quantity is no longer available to sell.
+OPEN_SELL_STATUSES = (
+    "submitted", "partially_filled", "submitting", "unknown", "awaiting_confirmation", "cancelling",
+)
+# Claimed for transmission but not (known to be) accepted by IBKR: counted by claim time.
+IN_FLIGHT_STATUSES = ("submitting", "awaiting_confirmation", "unknown")
 SUPERFICIAL_LOSS_DAYS = 30
 SHORTFALL_ALERT_FLOOR_BPS = 15.0
+PROPOSAL_TTL = timedelta(hours=24)
+MAX_POSITION_PAGES = 20
+TRADES_DAYS = 7
+CANADIAN_LIVE_VIOLATION = (
+    "Live API orders for Canadian-exchange tickers (.TO/.V/.NE) are blocked by default "
+    "(CIRO DMR 3200 / IBKR Canada restriction); keep Canadian legs plan-only."
+)
+LIVE_MARKET_VIOLATION = (
+    "Market orders are disabled in live mode; use a limit (LMT) order so notional caps are exact."
+)
+LIVE_ALLOWLIST_VIOLATION = "Live mode requires a non-empty allowed_symbols list."
+# Held by every transmission's final kill-switch check and send, and by the kill-switch sweep,
+# so a buy in flight can never slip past a kill switch that is being engaged.
+_TRANSMIT_LOCK = threading.RLock()
+
+try:
+    TRADING_TZ = ZoneInfo("America/Toronto")
+except ZoneInfoNotFoundError:  # pragma: no cover - tzdata missing; fall back to UTC days
+    TRADING_TZ = timezone.utc
+
+
+def trading_day(moment):
+    """The America/Toronto calendar day of a datetime (naive values are read as UTC)."""
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(TRADING_TZ).date()
 
 
 class GatewayError(RuntimeError):
     """The gateway could not be reached, refused the call, or answered something unusable."""
 
-    def __init__(self, message, *, status=None, reachable=True):
+    def __init__(self, message, *, status=None, reachable=True, rejected=False):
         super().__init__(message)
         self.status = status
         self.reachable = reachable
+        # True when IBKR answered and explicitly refused, so nothing is working there.
+        self.rejected = rejected
 
 
 class BrokerSafetyError(ValueError):
@@ -95,6 +145,11 @@ class BrokerSafetyError(ValueError):
 
 class OrderStateError(ValueError):
     """The order is not in a state that allows the requested transition."""
+
+
+class ConflictError(OrderStateError):
+    """The request conflicts with the order's pinned account, environment, expiry or state
+    (HTTP 409)."""
 
 
 def validate_gateway_url(url: str) -> str:
@@ -175,7 +230,7 @@ class IbkrClient:
         self.transport = transport
         self.timeout = timeout
 
-    def _request(self, method, path, body=None):
+    def _request(self, method, path, body=None, params=None):
         try:
             with httpx.Client(
                 base_url=self.base_url,
@@ -185,7 +240,7 @@ class IbkrClient:
                 trust_env=False,
                 follow_redirects=False,
             ) as http:
-                response = http.request(method, path, json=body)
+                response = http.request(method, path, json=body, params=params)
         except httpx.TransportError as exc:
             raise GatewayError(
                 f"IBKR gateway is not reachable at {self.base_url} ({exc.__class__.__name__})",
@@ -246,18 +301,38 @@ class IbkrClient:
         return data if isinstance(data, dict) else {}
 
     def positions(self, account_id):
-        data = self._request("GET", f"/portfolio/{_segment(account_id, 'account')}/positions/0")
-        return [p for p in data if isinstance(p, dict)] if isinstance(data, list) else []
+        """Every position line of the account: IBKR serves them 100 per page, so pages 0, 1, ...
+        are read until an empty page (at most `MAX_POSITION_PAGES`). A page that repeats lines
+        already seen also ends the walk, in case a gateway ignores the page number."""
+        account = _segment(account_id, "account")
+        result, seen = [], set()
+        for page in range(MAX_POSITION_PAGES):
+            data = self._request("GET", f"/portfolio/{account}/positions/{page}")
+            rows = [p for p in data if isinstance(p, dict)] if isinstance(data, list) else []
+            if not rows:
+                break
+            fresh = []
+            for row in rows:
+                key = row.get("conid")
+                if key not in (None, "") and key in seen:
+                    continue
+                if key not in (None, ""):
+                    seen.add(key)
+                fresh.append(row)
+            if not fresh:
+                break
+            result.extend(fresh)
+        return result
 
     def open_orders(self):
         data = self._request("GET", "/iserver/account/orders")
         orders = data.get("orders") if isinstance(data, dict) else data
         return [o for o in orders or [] if isinstance(o, dict)] if isinstance(orders, list) else []
 
-    def trades(self):
-        """Recent executions of the signed-in session (`/iserver/account/trades`), normalised.
-        IBKR reports one row per execution; several rows can belong to one order."""
-        data = self._request("GET", "/iserver/account/trades")
+    def trades(self, days=TRADES_DAYS):
+        """Recent executions of the signed-in session (`/iserver/account/trades?days=N`),
+        normalised. IBKR reports one row per execution; several rows can belong to one order."""
+        data = self._request("GET", "/iserver/account/trades", params={"days": int(days)})
         rows = data.get("trades") if isinstance(data, dict) else data
         result, seen = [], set()
         for t in rows if isinstance(rows, list) else []:
@@ -294,9 +369,9 @@ class IbkrClient:
         for item in candidates:
             if not isinstance(item, dict) or item.get("conid") in (None, "", -1):
                 continue
-            listed = str(item.get("symbol") or base).upper()
-            if listed != base:
-                continue
+            listed = str(item.get("symbol") or "").strip().upper()
+            if not listed or listed != base:
+                continue  # a result without a symbol is never taken as a match
             names = _exchange_names(item)
             primary = str(item.get("description") or "").strip().upper()
             item_currency = str(item.get("currency") or "").upper()
@@ -342,8 +417,12 @@ class IbkrClient:
         tif,
         c_oid,
         limit_price=None,
-        auto_confirm_warnings=True,
+        auto_confirm_warnings=False,
     ):
+        """Submit one order ticket. When IBKR answers with precautionary warnings (a reply id
+        and messages) and `auto_confirm_warnings` is False (the default), nothing is confirmed:
+        the result has `needs_confirmation=True`, the `reply_id` and the `warnings`, and the
+        owner must confirm them with `confirm_reply`."""
         account = _segment(account_id, "account")
         ticket = {
             "acctId": account,
@@ -359,16 +438,31 @@ class IbkrClient:
                 raise ValueError("A limit order needs limit_price")
             ticket["price"] = float(limit_price)
         data = self._request("POST", f"/iserver/account/{account}/orders", {"orders": [ticket]})
+        return self._follow(data, c_oid, auto_confirm_warnings)
+
+    def confirm_reply(self, reply_id, *, c_oid=None, auto_confirm_warnings=False):
+        """Confirm one precautionary warning (`POST /iserver/reply/{id}`, `confirmed: true`).
+        Returns the same shape as `place_order`: a broker order id, or another set of warnings
+        that again needs the owner's confirmation."""
+        reply = _segment(reply_id, "reply id")
+        data = self._request("POST", f"/iserver/reply/{reply}", {"confirmed": True})
+        return self._follow(data, c_oid, auto_confirm_warnings)
+
+    def _follow(self, data, c_oid, auto_confirm_warnings):
         raw, warnings = [data], []
         for hop in range(MAX_REPLY_HOPS + 1):
             item = data[0] if isinstance(data, list) and data else data
             if not isinstance(item, dict):
                 raise GatewayError("IBKR returned an empty or unrecognised order response")
             if item.get("error"):
-                raise GatewayError(f"IBKR rejected the order: {str(item['error'])[:240]}")
+                raise GatewayError(
+                    f"IBKR rejected the order: {str(item['error'])[:240]}", rejected=True
+                )
             broker_id = item.get("order_id") or item.get("orderId")
             if broker_id is not None:
                 return {
+                    "needs_confirmation": False,
+                    "reply_id": None,
                     "broker_order_id": str(broker_id),
                     "order_status": item.get("order_status") or item.get("status"),
                     "c_oid": c_oid,
@@ -378,17 +472,23 @@ class IbkrClient:
             if item.get("id") is not None and "message" in item:
                 messages = item["message"] if isinstance(item["message"], list) else [item["message"]]
                 warnings.extend(str(m) for m in messages)
+                reply = _segment(item["id"], "reply id")
                 if not auto_confirm_warnings:
-                    raise GatewayError(
-                        "IBKR asked for confirmation and the order was not transmitted: "
-                        + " ".join(str(m) for m in messages)
-                    )
+                    return {
+                        "needs_confirmation": True,
+                        "reply_id": reply,
+                        "broker_order_id": None,
+                        "order_status": None,
+                        "c_oid": c_oid,
+                        "warnings": warnings,
+                        "raw": raw,
+                    }
                 if hop >= MAX_REPLY_HOPS:
                     raise GatewayError(
                         f"IBKR asked for more than {MAX_REPLY_HOPS} confirmations; "
-                        "the order was not transmitted"
+                        "the order was not transmitted",
+                        rejected=True,
                     )
-                reply = _segment(item["id"], "reply id")
                 data = self._request("POST", f"/iserver/reply/{reply}", {"confirmed": True})
                 raw.append(data)
                 continue
@@ -417,9 +517,27 @@ def reference_price(order):
     return value if value > 0 and value == value and value != float("inf") else None
 
 
+def _position_qty(value, symbol):
+    """A position quantity as a finite float; a missing quantity is zero. NaN, infinities and
+    unreadable text raise ValueError so they can never slip past the no-short check."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return 0.0
+    if isinstance(value, bool):
+        raise ValueError(f"IBKR reported an unreadable position quantity for {symbol}.")
+    text = value.replace(",", "").strip() if isinstance(value, str) else value
+    try:
+        qty = float(text)
+    except (TypeError, ValueError):
+        raise ValueError(f"IBKR reported an unreadable position quantity for {symbol}.") from None
+    if math.isnan(qty) or math.isinf(qty):
+        raise ValueError(f"IBKR reported a non-finite position quantity for {symbol}.")
+    return qty
+
+
 def current_held_qty(positions, symbol, conid=None):
     """Quantity held in IBKR positions: matched by contract id when known, else by ticker
-    and listing currency (CAD for .TO/.V/.NE, otherwise not CAD)."""
+    and listing currency (CAD for .TO/.V/.NE, otherwise not CAD). A matching line with a
+    non-finite or unreadable quantity raises ValueError."""
     base, suffix = split_symbol(symbol)
     total = 0.0
     for p in positions or []:
@@ -439,15 +557,34 @@ def current_held_qty(positions, symbol, conid=None):
             currency = str(p.get("currency") or "").upper()
             if currency and (currency == "CAD") != bool(suffix):
                 continue
-        try:
-            total += float(p.get("position") or 0)
-        except (TypeError, ValueError):
-            continue
+        total += _position_qty(p.get("position"), symbol)
     return total
 
 
-def check_order_safety(config, order, *, live_env_enabled, daily_stats=None, broker_positions=None):
-    """Every hard rule for one order; returns violation messages (empty means safe)."""
+def open_sell_quantity(orders, symbol, exclude=None):
+    """Shares of `symbol` still committed to local sell orders that may execute at IBKR
+    (their unfilled remainder; an order IBKR has closed no longer counts)."""
+    symbol = str(symbol or "").strip().upper()
+    total = 0.0
+    for o in orders or []:
+        if o.get("id") == exclude or str(o.get("side") or "").upper() != "SELL":
+            continue
+        if str(o.get("symbol") or "").strip().upper() != symbol:
+            continue
+        if o.get("status") not in OPEN_SELL_STATUSES or o.get("broker_closed"):
+            continue
+        quantity = _number(o.get("quantity")) or 0.0
+        filled = _number(o.get("filled_qty")) or 0.0
+        total += max(0.0, quantity - max(0.0, filled))
+    return total
+
+
+def check_order_safety(
+    config, order, *, live_env_enabled, daily_stats=None, broker_positions=None, open_sell_qty=0.0
+):
+    """Every hard rule for one order; returns violation messages (empty means safe).
+    `open_sell_qty` is the quantity of the same symbol already committed to other open sells,
+    subtracted from the IBKR holding before the no-short check."""
     violations = []
     account = str(config.get("account_id") or "").strip().upper()
     side = str(order.get("side") or "").upper()
@@ -468,6 +605,12 @@ def check_order_safety(config, order, *, live_env_enabled, daily_stats=None, bro
             violations.append(
                 f"The live environment only accepts live accounts (U...); {account} is not one."
             )
+        if split_symbol(symbol)[1]:
+            violations.append(CANADIAN_LIVE_VIOLATION)
+        if str(order.get("order_type") or "").upper() == "MKT":
+            violations.append(LIVE_MARKET_VIOLATION)
+        if not config.get("allowed_symbols"):
+            violations.append(LIVE_ALLOWLIST_VIOLATION)
     elif environment == "paper":
         if account and not account.startswith(PAPER_PREFIX):
             violations.append(
@@ -502,13 +645,20 @@ def check_order_safety(config, order, *, live_env_enabled, daily_stats=None, bro
                 f"Order notional {notional:,.2f} exceeds the per-order cap of {cap:,.2f}."
             )
     stats = daily_stats or {}
-    allow_short = bool(config.get("allow_short"))
-    held = None
+    # While the kill switch is active, only risk-reducing sells are permitted — never open a short.
+    allow_short = bool(config.get("allow_short")) and not bool(config.get("kill_switch"))
+    held = available = None
     if broker_positions is not None:
-        held = current_held_qty(broker_positions, symbol, order.get("conid"))
+        try:
+            held = current_held_qty(broker_positions, symbol, order.get("conid"))
+        except ValueError as exc:
+            violations.append(f"{exc} The order was not checked against holdings and is refused.")
+        else:
+            committed = _number(open_sell_qty) or 0.0
+            available = held - max(0.0, committed) if side == "SELL" else held
     # A sell that cannot open a short only reduces risk, so it skips the daily order count.
     risk_reducing = side == "SELL" and (
-        not allow_short or (held is not None and quantity <= held + EPSILON)
+        not allow_short or (available is not None and quantity <= available + EPSILON)
     )
     max_orders = int(config.get("max_daily_orders", DEFAULT_CONFIG["max_daily_orders"]))
     if not risk_reducing and int(stats.get("orders_today") or 0) >= max_orders:
@@ -520,27 +670,38 @@ def check_order_safety(config, order, *, live_env_enabled, daily_stats=None, bro
             violations.append(
                 f"Buys today would total {spent + notional:,.2f}, above the daily cap of {limit:,.2f}."
             )
-    if side == "SELL" and not allow_short and held is not None and quantity > held + EPSILON:
+    if side == "SELL" and not allow_short and available is not None and quantity > available + EPSILON:
+        committed = held - available
         violations.append(
-            f"Short selling is disabled: selling {quantity:g} {symbol} exceeds the {held:g} held at IBKR."
+            f"Short selling is disabled: selling {quantity:g} {symbol} exceeds the {available:g} "
+            f"available at IBKR ({held:g} held"
+            + (f", {committed:g} already in open sell orders" if committed > EPSILON else "")
+            + ")."
         )
     return violations
 
 
+def _stamp_day(stamp):
+    try:
+        moment = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return trading_day(moment)
+
+
 def daily_stats(orders, day, exclude=None):
-    """Orders transmitted (or being transmitted) on a UTC day, and their buy notional."""
+    """Orders transmitted, being transmitted or in an unknown state at IBKR on one trading day
+    (America/Toronto), and their buy notional. `day` is a date from `trading_day`."""
     count, buys = 0, 0.0
     for o in orders:
         if o.get("id") == exclude:
             continue
-        stamp = o.get("submitted_at") or (o.get("claimed_at") if o.get("status") == "submitting" else None)
+        stamp = o.get("submitted_at") or (
+            o.get("claimed_at") if o.get("status") in IN_FLIGHT_STATUSES else None
+        )
         if not stamp:
             continue
-        try:
-            when = datetime.fromisoformat(str(stamp)).astimezone(timezone.utc).date()
-        except ValueError:
-            continue
-        if when != day:
+        if _stamp_day(stamp) != day:
             continue
         count += 1
         if o.get("side") == "BUY":
@@ -587,19 +748,76 @@ def list_orders(store, owner):
     return list(reversed(store.list("broker_order", owner)))
 
 
+def mask_account(account):
+    """`DU1234567` -> `DU****67`, `U7654321` -> `U****21`: the letter prefix (at most two
+    characters) and the last two characters, so a model or a log never sees the full number."""
+    text = str(account or "").strip().upper()
+    if not text:
+        return None
+    prefix = re.match(r"^[A-Z]*", text).group(0)[:2]
+    tail = text[-2:] if len(text) > len(prefix) + 2 else ""
+    return f"{prefix}****{tail}"
+
+
+def _parse_stamp(value):
+    try:
+        moment = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
+
+def _expiry(order):
+    """When an approval of this proposal stops being accepted: its `expires_at`, else 24 hours
+    after `created_at`; an unreadable expiry counts as already expired (fail closed)."""
+    if order.get("expires_at"):
+        return _parse_stamp(order["expires_at"]) or datetime.min.replace(tzinfo=timezone.utc)
+    created = _parse_stamp(order["created_at"]) if order.get("created_at") else None
+    return created + PROPOSAL_TTL if created else None
+
+
+def _check_pins(order, config, moment, expected_account_id=None, expected_environment=None):
+    """Refuse (409) an approval whose proposal expired, was made for another account or
+    environment than the broker settings now name, or differs from what the caller pinned."""
+    expiry = _expiry(order)
+    if expiry is not None and moment > expiry:
+        raise ConflictError(
+            f"The proposal expired at {expiry.isoformat()}; propose the order again."
+        )
+    order_account = str(order.get("account_id") or "").strip().upper() or None
+    config_account = str(config.get("account_id") or "").strip().upper() or None
+    if order_account != config_account or order.get("environment") != config.get("environment"):
+        raise ConflictError(
+            f"The order was proposed for the {order.get('environment')} account "
+            f"{mask_account(order_account)}, but the broker settings now name the "
+            f"{config.get('environment')} account {mask_account(config_account)}; "
+            "propose it again under the current settings."
+        )
+    if expected_account_id is not None and str(expected_account_id).strip().upper() != order_account:
+        raise ConflictError("The order is not for the account the approval expected.")
+    if expected_environment is not None and expected_environment != order.get("environment"):
+        raise ConflictError(
+            f"The order is for the {order.get('environment')} environment, "
+            f"not {expected_environment}."
+        )
+
+
 def propose_order(store, owner, body, *, live_env_enabled, at=None, extra=None):
-    """Record an order for approval. Never contacts IBKR. `extra` adds planner context
-    (such as the Almgren estimate) to the record."""
+    """Record an order for approval. Never contacts IBKR. The proposal is pinned to the
+    account and environment of the current settings and expires after 24 hours. `extra`
+    adds planner context (such as the Almgren estimate) to the record."""
     if body.order_type == "LMT" and body.limit_price is None:
         raise ValueError("A limit order needs limit_price")
     if body.order_type == "MKT" and body.estimated_price is None:
         raise ValueError("A market order needs estimated_price for the notional cap")
     moment = at or datetime.now(timezone.utc)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
     order_id = str(uuid4())
     draft = body.model_dump(mode="json")
     price = reference_price(draft)
     config = get_config(store, owner)
-    stats = daily_stats(store.list("broker_order", owner), moment.date())
+    stats = daily_stats(store.list("broker_order", owner), trading_day(moment))
     stamp = now()
     record = {
         **draft,
@@ -612,6 +830,7 @@ def propose_order(store, owner, body, *, live_env_enabled, at=None, extra=None):
         ),
         "environment": config["environment"],
         "account_id": config["account_id"],
+        "expires_at": (moment.astimezone(timezone.utc) + PROPOSAL_TTL).isoformat(),
         "created_at": stamp,
         "updated_at": stamp,
         "last_error": None,
@@ -619,15 +838,28 @@ def propose_order(store, owner, body, *, live_env_enabled, at=None, extra=None):
         "broker_status": None,
         "conid": None,
         "submitted_at": None,
+        "pending_reply_id": None,
         "warnings": [],
         **(extra or {}),
     }
     return store.create("broker_order", owner, record, order_id)
 
 
-def _transmit(store, owner, order, client, live_env_enabled, moment):
+def _transmit(store, owner, order, client, live_env_enabled, moment, mode, sent):
+    """Re-check every cap with fresh broker data, then send the order (`place`) or the owner's
+    confirmation of IBKR's warnings (`confirm`). `sent[0]` turns True immediately before the
+    request that could reach IBKR, so the caller knows whether a failure leaves the order's
+    state at IBKR unknown."""
+    order_id = order["id"]
     config = get_config(store, owner)
-    stats = daily_stats(store.list("broker_order", owner), moment.date(), exclude=order["id"])
+    _check_pins(order, config, moment)
+    if mode == "confirm" and not order.get("pending_reply_id"):
+        raise OrderStateError("The order has no IBKR confirmation pending; approve it again.")
+    orders = store.list("broker_order", owner)
+    stats = daily_stats(orders, trading_day(moment), exclude=order_id)
+    open_sells = (
+        open_sell_quantity(orders, order["symbol"], exclude=order_id) if order["side"] == "SELL" else 0.0
+    )
     first = check_order_safety(config, order, live_env_enabled=live_env_enabled, daily_stats=stats)
     if first:
         raise BrokerSafetyError(first)
@@ -636,10 +868,12 @@ def _transmit(store, owner, order, client, live_env_enabled, moment):
         raise BrokerSafetyError(
             [f"Account {account} is not available in the signed-in IBKR gateway session."]
         )
-    conid = client.resolve_conid(order["symbol"], order.get("currency", "CAD"))
+    conid = order.get("conid") if mode == "confirm" and order.get("conid") else None
+    if conid is None:
+        conid = client.resolve_conid(order["symbol"], order.get("currency", "CAD"))
     draft = {**order, "conid": conid}
     positions = None
-    if order["side"] == "SELL" and not config.get("allow_short"):
+    if order["side"] == "SELL" and (not config.get("allow_short") or config.get("kill_switch")):
         client.accounts()  # IBKR serves /portfolio data only after the account list
         positions = client.positions(account)
     final = check_order_safety(
@@ -648,61 +882,105 @@ def _transmit(store, owner, order, client, live_env_enabled, moment):
         live_env_enabled=live_env_enabled,
         daily_stats=stats,
         broker_positions=positions,
+        open_sell_qty=open_sells,
     )
     if final:
         raise BrokerSafetyError(final)
-    with telemetry.span_timer("broker", "ibkr_place_order"):
-        placed = client.place_order(
-            account,
-            conid=conid,
-            side=order["side"],
-            quantity=order["quantity"],
-            order_type=order["order_type"],
-            tif=order["tif"],
-            c_oid=order["c_oid"],
-            limit_price=order.get("limit_price") if order["order_type"] == "LMT" else None,
-        )
-    return config, conid, placed
+    with _TRANSMIT_LOCK:
+        # The last word belongs to the settings as they are now: a kill switch engaged (or an
+        # account switched) while the checks above ran stops the order before it is sent.
+        latest = get_config(store, owner)
+        _check_pins(order, latest, moment)
+        if latest.get("kill_switch") and order["side"] == "BUY":
+            raise BrokerSafetyError([KILL_SWITCH_VIOLATION])
+        if mode == "place":
+            with telemetry.span_timer("broker", "ibkr_place_order"):
+                sent[0] = True
+                placed = client.place_order(
+                    account,
+                    conid=conid,
+                    side=order["side"],
+                    quantity=order["quantity"],
+                    order_type=order["order_type"],
+                    tif=order["tif"],
+                    c_oid=order["c_oid"],
+                    limit_price=order.get("limit_price") if order["order_type"] == "LMT" else None,
+                    auto_confirm_warnings=False,
+                )
+        else:
+            with telemetry.span_timer("broker", "ibkr_confirm_reply"):
+                sent[0] = True
+                placed = client.confirm_reply(
+                    order["pending_reply_id"], c_oid=order["c_oid"], auto_confirm_warnings=False
+                )
+        return _record_transmission(store, owner, order, latest, conid, placed, moment)
 
 
-def approve_order(store, owner, order_id, client, *, live_env_enabled, at=None):
-    """Human approval: re-check every cap with fresh broker data, then transmit once."""
-    moment = at or datetime.now(timezone.utc)
-    with store.edit("broker_order", order_id, owner) as saved:
-        if saved.get("status") != "pending_approval":
-            raise OrderStateError(
-                f"Order is {saved.get('status')}; only a pending_approval order can be approved"
-            )
-        saved.update(status="submitting", claimed_at=moment.isoformat(), updated_at=now())
-        order = {"id": order_id, **saved}
-    try:
-        config, conid, placed = _transmit(store, owner, order, client, live_env_enabled, moment)
-    except Exception as exc:
-        with store.edit("broker_order", order_id, owner) as saved:
-            saved.update(status="pending_approval", claimed_at=None, last_error=str(exc), updated_at=now())
-        if isinstance(exc, (ValueError, GatewayError)):
-            raise
-        raise GatewayError(f"IBKR submission failed: {exc}") from exc
+def _record_transmission(store, owner, order, config, conid, placed, moment):
+    order_id = order["id"]
     account, environment = config["account_id"], config["environment"]
+    warnings = list(order.get("warnings") or []) + list(placed["warnings"])
+    if placed["needs_confirmation"]:
+        hops = int(order.get("confirmation_hops") or 0)
+        if hops >= MAX_REPLY_HOPS:
+            raise GatewayError(
+                f"IBKR asked for more than {MAX_REPLY_HOPS} confirmations; the order was not transmitted",
+                rejected=True,
+            )
+        text = (
+            f"IBKR asked to confirm {len(placed['warnings'])} warning(s) before it accepts "
+            f"{order['side']} {order['quantity']:g} {order['symbol']} on the {environment} account "
+            f"{mask_account(account)}: " + " ".join(placed["warnings"])[:400]
+            + " Nothing was sent; read the warnings and approve again to confirm them."
+        )
+        with store.edit("broker_order", order_id, owner, with_session=True) as (saved, session):
+            saved.update(
+                status="awaiting_confirmation",
+                pending_reply_id=placed["reply_id"],
+                warnings=warnings,
+                conid=conid,
+                confirmation_hops=hops + 1,
+                awaiting_since=now(),
+                last_error=None,
+                updated_at=now(),
+            )
+            timeline.append(
+                session,
+                owner,
+                f"broker_order_warnings:{order_id}:{hops}",
+                "action",
+                text,
+                {
+                    "operation": "broker_order_awaiting_confirmation",
+                    "order_id": order_id,
+                    "symbol": order["symbol"],
+                    "side": order["side"],
+                    "warnings": placed["warnings"],
+                    "environment": environment,
+                },
+            )
+        return store.get("broker_order", order_id, owner)
     price = order.get("limit_price") if order["order_type"] == "LMT" else None
     text = (
-        f"Approved order sent to IBKR {environment} account {account}: {order['side']} "
+        f"Approved order sent to IBKR {environment} account {mask_account(account)}: {order['side']} "
         f"{order['quantity']:g} {order['symbol']} {order['order_type']}"
         + (f" at {price:g}" if price else "")
         + f" ({order['tif']}). Broker order {placed['broker_order_id']}, "
         f"status {placed['order_status'] or 'unknown'}."
-        + (f" IBKR warnings confirmed: {len(placed['warnings'])}." if placed["warnings"] else "")
+        + (f" IBKR warnings confirmed by you: {len(warnings)}." if warnings else "")
     )
     with store.edit("broker_order", order_id, owner, with_session=True) as (saved, session):
+        if saved.get("status") == "submitting":
+            saved["status"] = "submitted"
         saved.update(
-            status="submitted",
             broker_order_id=placed["broker_order_id"],
             broker_status=placed["order_status"],
             conid=conid,
             submitted_at=moment.isoformat(),
-            warnings=placed["warnings"],
+            warnings=warnings,
             account_id=account,
             environment=environment,
+            pending_reply_id=None,
             last_error=None,
             updated_at=now(),
         )
@@ -720,24 +998,143 @@ def approve_order(store, owner, order_id, client, *, live_env_enabled, at=None):
                 "side": order["side"],
                 "quantity": order["quantity"],
                 "environment": environment,
-                "account_id": account,
-                "warnings": placed["warnings"],
+                "account_id": mask_account(account),
+                "warnings": warnings,
             },
         )
     return store.get("broker_order", order_id, owner)
 
 
+def _definitive_rejection(exc):
+    """IBKR answered and refused (an error reply or HTTP 4xx), so nothing is working there."""
+    if getattr(exc, "rejected", False):
+        return True
+    status = getattr(exc, "status", None)
+    return isinstance(exc, GatewayError) and status is not None and 400 <= int(status) < 500
+
+
+def _record_failure(store, owner, order_id, exc, sent):
+    """Settle a failed approval: back to `pending_approval` when nothing reached IBKR,
+    `rejected` when IBKR answered with a refusal, otherwise `unknown`."""
+    message = str(exc)[:500]
+    try:
+        with store.edit("broker_order", order_id, owner, with_session=True) as (saved, session):
+            if saved.get("status") != "submitting":
+                return None
+            stamp = now()
+            if not sent:
+                saved.update(
+                    status="pending_approval", claimed_at=None, pending_reply_id=None,
+                    last_error=message, updated_at=stamp,
+                )
+                return "pending_approval"
+            if _definitive_rejection(exc):
+                saved.update(
+                    status="rejected", rejected_at=stamp, pending_reply_id=None,
+                    last_error=message, updated_at=stamp,
+                )
+                return "rejected"
+            saved.update(status="unknown", unknown_at=stamp, last_error=message, updated_at=stamp)
+            timeline.append(
+                session,
+                owner,
+                f"broker_order_unknown:{order_id}",
+                "watch",
+                f"IBKR may have received {saved.get('side')} {saved.get('quantity')} "
+                f"{saved.get('symbol')}, but the reply was lost ({message[:200]}). The order is "
+                "marked unknown, still counts against today's caps and cannot be approved again; "
+                "run a broker sync to reconcile it, or check it in IBKR directly.",
+                {"operation": "broker_order_unknown", "order_id": order_id, "error": message},
+            )
+            return "unknown"
+    except Exception:  # noqa: BLE001 - the original failure is what the caller must see
+        return None
+
+
+def approve_order(
+    store,
+    owner,
+    order_id,
+    client,
+    *,
+    live_env_enabled,
+    at=None,
+    expected_account_id=None,
+    expected_environment=None,
+    confirm_warnings=False,
+):
+    """Human approval: re-check every cap with fresh broker data, then transmit once.
+
+    A `pending_approval` order is sent to IBKR; if IBKR answers with precautionary warnings
+    the order waits in `awaiting_confirmation`, and a second approval with
+    `confirm_warnings=True` confirms exactly those warnings. Expired proposals, a changed
+    account or environment, and orders in an `unknown` state are refused with ConflictError."""
+    moment = at or datetime.now(timezone.utc)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    config = get_config(store, owner)
+    with store.edit("broker_order", order_id, owner) as saved:
+        status = saved.get("status")
+        if status == "unknown":
+            raise ConflictError(
+                "IBKR may already hold this order (its last submission ended without a reply), "
+                "so it cannot be approved again; run a broker sync to reconcile it."
+            )
+        if status == "awaiting_confirmation":
+            if not confirm_warnings:
+                raise ConflictError(
+                    "IBKR asked to confirm warnings for this order; read them and approve again "
+                    "with confirm_warnings=true."
+                )
+            mode = "confirm"
+        elif status == "pending_approval":
+            mode = "place"
+        else:
+            raise OrderStateError(
+                f"Order is {status}; only a pending_approval order (or one awaiting confirmation "
+                "of IBKR warnings) can be approved"
+            )
+        _check_pins(saved, config, moment, expected_account_id, expected_environment)
+        saved.update(
+            status="submitting",
+            claimed_at=(saved.get("claimed_at") if mode == "confirm" else None) or moment.isoformat(),
+            updated_at=now(),
+        )
+        order = {"id": order_id, **saved}
+    sent = [False]
+    try:
+        return _transmit(store, owner, order, client, live_env_enabled, moment, mode, sent)
+    except Exception as exc:
+        outcome = _record_failure(store, owner, order_id, exc, sent[0])
+        if outcome == "unknown":
+            raise GatewayError(
+                f"The order may have reached IBKR but no reply was recorded ({exc}); it is marked "
+                "unknown and still counts against today's caps. Run a broker sync to reconcile it."
+            ) from exc
+        if isinstance(exc, (ValueError, GatewayError)):
+            raise
+        raise GatewayError(f"IBKR submission failed: {exc}") from exc
+
+
 def dismiss_order(store, owner, order_id):
     with store.edit("broker_order", order_id, owner) as saved:
-        if saved.get("status") != "pending_approval":
-            raise OrderStateError(
-                f"Order is {saved.get('status')}; only a pending_approval order can be dismissed"
+        status = saved.get("status")
+        if status == "unknown":
+            raise ConflictError(
+                "IBKR may already hold this order, so it cannot be dismissed; run a broker sync "
+                "to reconcile it first."
             )
-        saved.update(status="dismissed", dismissed_at=now(), updated_at=now())
+        if status not in ("pending_approval", "awaiting_confirmation"):
+            raise OrderStateError(
+                f"Order is {status}; only a pending_approval order can be dismissed"
+            )
+        saved.update(status="dismissed", pending_reply_id=None, dismissed_at=now(), updated_at=now())
     return store.get("broker_order", order_id, owner)
 
 
 def cancel_order(store, owner, order_id, client):
+    """Ask IBKR to cancel a working order. The order stays `cancelling` until a sync sees
+    IBKR confirm the cancellation (or a late fill)."""
     order = store.get("broker_order", order_id, owner)
     if order.get("status") not in WORKING_STATUSES or not order.get("broker_order_id"):
         raise OrderStateError(
@@ -746,8 +1143,8 @@ def cancel_order(store, owner, order_id, client):
     response = client.cancel_order(order["account_id"], order["broker_order_id"])
     with store.edit("broker_order", order_id, owner) as saved:
         saved.update(
-            status="cancelled",
-            cancelled_at=now(),
+            status="cancelling",
+            cancel_requested_at=now(),
             cancel_response={k: v for k, v in response.items() if k in ("msg", "order_id", "conid")},
             updated_at=now(),
         )
@@ -764,9 +1161,34 @@ def _side(order):
     return {"B": "BUY", "S": "SELL"}.get(side, side)
 
 
+def recover_interrupted(store, owner):
+    """At startup, move any broker order left in ``submitting`` by a crash to ``unknown``."""
+    recovered = 0
+    for row in store.list("broker_order", owner):
+        if row.get("status") != "submitting":
+            continue
+        with store.edit("broker_order", row["id"], owner) as saved:
+            if saved.get("status") != "submitting":
+                continue
+            saved["status"] = "unknown"
+            saved["last_error"] = (
+                "API restarted while order submission was in flight; "
+                "run Sync executions to check status at IBKR."
+            )
+            recovered += 1
+    return recovered
+
+
 def set_kill_switch(store, owner, active, reason, client):
-    """Engage or release the broker kill switch. Engaging cancels every open BUY at IBKR and
-    never touches a SELL; new buys stay blocked until it is released."""
+    """Engage or release the broker kill switch.
+
+    The switch is saved first, so new buys are blocked even if the sweep below fails. Engaging
+    then holds the transmit lock (no approval can send a buy meanwhile), reads IBKR's open
+    orders twice (the first call primes the gateway's cache), and asks IBKR to cancel every
+    open BUY of the configured account only; sells and other accounts' orders are never
+    touched. Local orders become `cancelling` until a sync sees IBKR confirm. `sweep_verified`
+    is True only when the gateway was reachable and signed in, the list was read and every
+    cancel request was accepted."""
     stamp = now()
     with _edit_config(store, owner) as saved:
         saved.update(
@@ -774,57 +1196,86 @@ def set_kill_switch(store, owner, active, reason, client):
             kill_switch_reason=reason if active else None,
             kill_switch_at=stamp,
         )
-        account = saved.get("account_id")
-    cancelled, errors = [], []
+        account = str(saved.get("account_id") or "").strip().upper() or None
+    cancelled, errors, verified = [], [], False
     if active:
-        status = client.auth_status()
-        if not (status["reachable"] and status["authenticated"]):
-            errors.append(
-                "IBKR gateway is not reachable or not signed in, so open orders could not be "
-                "checked; cancel any open buys in IBKR directly."
-            )
-        else:
-            try:
-                client.iserver_accounts()
-                open_orders = client.open_orders()
-            except GatewayError as exc:
-                open_orders = []
-                errors.append(f"Could not list open IBKR orders: {exc}")
-            for item in open_orders:
-                if _side(item) != "BUY" or not _is_open(item):
-                    continue
-                broker_id = item.get("orderId") or item.get("order_id")
-                target = item.get("acct") or item.get("account") or account
-                try:
-                    client.cancel_order(target, broker_id)
-                    cancelled.append(
-                        {
-                            "broker_order_id": str(broker_id),
-                            "symbol": item.get("ticker") or item.get("symbol"),
-                            "account_id": target,
-                        }
-                    )
-                except GatewayError as exc:
-                    errors.append(f"Order {broker_id}: {exc}")
-    cancelled_ids = {c["broker_order_id"] for c in cancelled}
-    for order in store.list("broker_order", owner):
-        if order.get("status") in WORKING_STATUSES and order.get("broker_order_id") in cancelled_ids:
-            with store.edit("broker_order", order["id"], owner) as saved:
-                saved.update(
-                    status="cancelled",
-                    cancelled_at=stamp,
-                    cancel_reason=f"Kill switch: {reason}",
-                    updated_at=now(),
+        with _TRANSMIT_LOCK:
+            status = client.auth_status()
+            if not (status["reachable"] and status["authenticated"]):
+                errors.append(
+                    "IBKR gateway is not reachable or not signed in, so open orders could not be "
+                    "checked; cancel any open buys in IBKR directly."
                 )
+            elif not account:
+                errors.append(
+                    "No IBKR account is configured, so no open orders were cancelled; cancel any "
+                    "open buys in IBKR directly."
+                )
+            else:
+                listed = False
+                try:
+                    client.iserver_accounts()
+                    client.open_orders()  # IBKR's first answer can be a stale, partial snapshot
+                    open_orders = client.open_orders()
+                    listed = True
+                except GatewayError as exc:
+                    open_orders = []
+                    errors.append(f"Could not list open IBKR orders: {exc}")
+                for item in open_orders:
+                    if _side(item) != "BUY" or not _is_open(item):
+                        continue
+                    broker_id = item.get("orderId") if item.get("orderId") is not None else item.get("order_id")
+                    target = str(item.get("acct") or item.get("account") or "").strip().upper()
+                    if not target:
+                        errors.append(
+                            f"Order {broker_id}: IBKR did not say which account it belongs to, so "
+                            "it was not cancelled; check it in IBKR directly."
+                        )
+                        continue
+                    if target != account:
+                        continue  # another account's order is never touched
+                    try:
+                        client.cancel_order(account, broker_id)
+                        cancelled.append(
+                            {
+                                "broker_order_id": str(broker_id),
+                                "c_oid": item.get("order_ref") or item.get("cOID"),
+                                "symbol": item.get("ticker") or item.get("symbol"),
+                                "account_id": target,
+                            }
+                        )
+                    except GatewayError as exc:
+                        errors.append(f"Order {broker_id}: {exc}")
+                verified = listed and not errors
+            cancelled_ids = {c["broker_order_id"] for c in cancelled}
+            cancelled_refs = {str(c["c_oid"]) for c in cancelled if c["c_oid"]}
+            for order in store.list("broker_order", owner):
+                if order.get("status") not in WORKING_STATUSES + ("unknown", "submitting"):
+                    continue
+                match_id = order.get("broker_order_id") in cancelled_ids
+                match_ref = str(order.get("c_oid") or "") in cancelled_refs
+                if not (match_id or match_ref):
+                    continue
+                with store.edit("broker_order", order["id"], owner) as saved:
+                    if saved.get("status") not in WORKING_STATUSES + ("unknown", "submitting"):
+                        continue
+                    saved.update(
+                        status="cancelling",
+                        cancel_requested_at=stamp,
+                        cancel_reason=f"Kill switch: {reason}",
+                        updated_at=now(),
+                    )
     text = (
-        f"Broker kill switch engaged: {reason}. {len(cancelled)} open IBKR buy order(s) "
-        "cancelled and new buys are blocked; sells remain allowed and were not cancelled."
+        f"Broker kill switch engaged: {reason}. Cancellation requested for {len(cancelled)} open "
+        "IBKR buy order(s) and new buys are blocked; sells remain allowed and were not cancelled."
+        + (" The sweep was verified." if verified else " The sweep could not be verified.")
         + (f" {len(errors)} problem(s) need attention." if errors else "")
         if active
         else "Broker kill switch released; new buy approvals may resume within the hard caps."
     )
     with _edit_config(store, owner, with_session=True) as (saved, session):
         saved["kill_switch_last_cancelled"] = len(cancelled)
+        saved["kill_switch_sweep_verified"] = bool(verified)
         timeline.append(
             session,
             owner,
@@ -837,6 +1288,7 @@ def set_kill_switch(store, owner, active, reason, client):
                 "reason": reason if active else None,
                 "buys_cancelled": len(cancelled),
                 "cancel_errors": errors,
+                "sweep_verified": bool(verified),
                 "at": stamp,
             },
         )
@@ -846,6 +1298,7 @@ def set_kill_switch(store, owner, active, reason, client):
         "at": stamp,
         "cancelled_broker_orders": cancelled,
         "cancel_errors": errors,
+        "sweep_verified": bool(verified),
         "config": get_config(store, owner),
     }
 
@@ -993,6 +1446,7 @@ def compute_rebalance_plan(
     as_of=None,
     daily_vol_default=0.015,
     adv_default=500_000.0,
+    fx_rates=None,
 ):
     """Deterministic order legs that move `positions` toward `target_weights` of `total_equity`.
 
@@ -1000,8 +1454,12 @@ def compute_rebalance_plan(
     prices. Legs inside the deadband are skipped, sells come before buys (each side by symbol)
     so freed cash funds the purchases, and each leg carries its Almgren pre-trade impact, a CRA
     30-day superficial-loss flag and the broker safety pre-flight, checked against the daily
-    counters as if the earlier legs had been sent. Prices and equity are used as given, with
-    no currency conversion."""
+    counters as if the earlier legs had been sent.
+
+    Without `fx_rates`, prices and equity are used as given, with no currency conversion. With
+    `fx_rates` (listing currency -> units of `currency` per unit, as in IBKR's ledger
+    `exchangeRate`), `total_equity` is in `currency` and every value is converted into it; a
+    symbol whose listing currency has no rate refuses the plan with ValueError."""
     moment = as_of or datetime.now(timezone.utc)
     today = _as_date(moment)
     equity = float(total_equity)
@@ -1009,6 +1467,23 @@ def compute_rebalance_plan(
         raise ValueError("total_equity must be a positive number")
     config = {**DEFAULT_CONFIG, **(config or {})}
     threshold = float(deadband_bps) / 10000.0
+    base_currency = str(currency).upper()
+    rates = None
+    if fx_rates is not None:
+        rates = {str(k).upper(): _number(v) for k, v in fx_rates.items()}
+        rates[base_currency] = 1.0
+
+    def fx(symbol):
+        if rates is None:
+            return 1.0
+        listing = _symbol_currency(symbol)
+        rate = rates.get(listing)
+        if not rate or rate <= 0:
+            raise ValueError(
+                f"IBKR reported no exchangeRate for {listing}, so {symbol} cannot be valued in "
+                f"{base_currency}; the plan was not built."
+            )
+        return rate
     held, position_prices, costs = {}, {}, {}
     for p in positions or []:
         symbol = str(p.get("symbol") or "").strip().upper()
@@ -1045,7 +1520,8 @@ def compute_rebalance_plan(
             skipped_no_price.append({"symbol": symbol, "target_weight": round(target_w, 6),
                                      "current_qty": qty_held})
             continue
-        current_w = qty_held * price / equity
+        rate = fx(symbol)
+        current_w = qty_held * price * rate / equity
         delta = target_w - current_w
         view = {"symbol": symbol, "target_weight": round(target_w, 6),
                 "current_weight": round(current_w, 6), "delta_weight": round(delta, 6)}
@@ -1053,7 +1529,7 @@ def compute_rebalance_plan(
             skipped_deadband.append(view)
             continue
         side = "BUY" if delta > 0 else "SELL"
-        raw = round(abs(delta) * equity / price, 6)
+        raw = round(abs(delta) * equity / (price * rate), 6)
         if side == "SELL" and qty_held > 0:
             raw = min(raw, qty_held)  # a rebalance never sells more than is held
         qty = float(int(raw)) if raw >= 1 else round(raw, 4)
@@ -1077,6 +1553,7 @@ def compute_rebalance_plan(
                 "estimated_price": price,  # the decision (arrival) price, for LMT and MKT alike
                 "reference_price": reference,
                 "currency": _symbol_currency(symbol),
+                "fx_rate": rate,
                 "current_qty": qty_held,
                 "notional": round(notional, 6),
                 "predicted_impact_bps": round(impact_bps, 6),
@@ -1117,7 +1594,10 @@ def compute_rebalance_plan(
     fx_note = None
     if any(leg["currency"] != currency for leg in legs):
         fx_note = (
-            f"Some legs trade in a currency other than {currency}; prices and equity were used "
+            f"Some legs trade in a currency other than {currency}; their values were converted to "
+            f"{currency} at IBKR's ledger exchange rates (order prices stay in the listing currency)."
+            if rates is not None
+            else f"Some legs trade in a currency other than {currency}; prices and equity were used "
             "as given, without currency conversion."
         )
     return {
@@ -1214,8 +1694,18 @@ def collect_recent_buys(store, owner, as_of, days=SUPERFICIAL_LOSS_DAYS):
             found.setdefault(str(symbol).upper(), set()).add(day.isoformat())
 
     for order in store.list("broker_order", owner):
-        if order.get("side") == "BUY" and order.get("status") in ("submitted", "filled", "partially_filled"):
-            add(order.get("symbol"), order.get("submitted_at") or order.get("created_at"))
+        if order.get("side") != "BUY":
+            continue
+        status = order.get("status")
+        filled = _number(order.get("filled_qty")) or 0.0
+        working = status in ("submitted", "filled", "partially_filled")
+        # A cancelled (or cancelling) buy still bought whatever filled before the cancel.
+        closed_with_fill = status in ("cancelling", "cancelled") and filled > 0
+        if working or closed_with_fill:
+            add(
+                order.get("symbol"),
+                order.get("filled_at") or order.get("submitted_at") or order.get("created_at"),
+            )
     for portfolio in store.list("portfolio", owner):
         for item in portfolio.get("transactions") or []:
             if isinstance(item, dict) and item.get("type") == "buy":
@@ -1257,13 +1747,52 @@ def _plan_positions(raw_positions, candidates):
     return positions
 
 
-def _ledger_equity(ledger, currency):
-    for key in (currency, "BASE"):
-        row = (ledger or {}).get(key)
-        value = _number(row.get("netliquidationvalue")) if isinstance(row, dict) else None
-        if value and value > 0:
-            return value
+def _ledger_rate(row):
+    for key in ("exchangerate", "exchangeRate", "exchange_rate"):
+        if isinstance(row, dict) and key in row:
+            value = _number(row.get(key))
+            return value if value and value > 0 else None
     return None
+
+
+def _ledger_equity(ledger, currency):
+    """Net liquidation value, its currency and per-currency exchange rates from IBKR's ledger.
+
+    The `BASE` sub-ledger (the whole account, in its base currency) is preferred and expressed
+    in `currency` through that currency's `exchangeRate` (units of base per unit); when
+    `currency` has no rate, the sub-ledger whose rate is 1 names the base currency. Without a
+    `BASE` row the `currency` sub-ledger is used. The returned rates map each currency to units
+    of the returned currency. Returns (None, currency, {}) when no positive net liquidation
+    value is reported."""
+    ledger = ledger if isinstance(ledger, dict) else {}
+    wanted = str(currency).upper()
+    raw_rates = {
+        str(key).upper(): _ledger_rate(row)
+        for key, row in ledger.items()
+        if str(key).upper() != "BASE" and isinstance(row, dict)
+    }
+    raw_rates = {c: r for c, r in raw_rates.items() if r is not None}
+    base_row = ledger.get("BASE")
+    base_value = _number(base_row.get("netliquidationvalue")) if isinstance(base_row, dict) else None
+    if base_value and base_value > 0:
+        own = raw_rates.get(wanted)
+        if own:
+            rates = {c: r / own for c, r in raw_rates.items()}
+            rates[wanted] = 1.0
+            return base_value / own, wanted, rates
+        unit = sorted(c for c, r in raw_rates.items() if abs(r - 1.0) < 1e-9)
+        base_currency = unit[0] if unit else wanted
+        rates = dict(raw_rates)
+        rates[base_currency] = 1.0
+        return base_value, base_currency, rates
+    row = ledger.get(wanted)
+    value = _number(row.get("netliquidationvalue")) if isinstance(row, dict) else None
+    if not (value and value > 0):
+        return None, wanted, {}
+    own = raw_rates.get(wanted)
+    rates = {c: r / own for c, r in raw_rates.items()} if own else {}
+    rates[wanted] = 1.0
+    return value, wanted, rates
 
 
 def build_rebalance_plan(store, owner, body, client, *, live_env_enabled, at=None):
@@ -1286,6 +1815,7 @@ def build_rebalance_plan(store, owner, body, client, *, live_env_enabled, at=Non
         "IBKR gateway is offline; connect the gateway or provide cash_override for a dry-run plan."
     )
     raw_positions, equity, gateway_error = [], None, None
+    plan_currency, fx_rates = body.currency, None
     account = config.get("account_id")
     status = client.auth_status()
     if not (status["reachable"] and status["authenticated"]):
@@ -1297,7 +1827,7 @@ def build_rebalance_plan(store, owner, body, client, *, live_env_enabled, at=Non
         # read its balances or holdings refuses the plan (GatewayError -> 502) rather than
         # silently planning from empty holdings with cash_override.
         client.accounts()  # IBKR serves /portfolio data only after the account list
-        equity = _ledger_equity(client.ledger(account), body.currency)
+        equity, plan_currency, fx_rates = _ledger_equity(client.ledger(account), body.currency)
         if equity is None:
             raise GatewayError(
                 f"IBKR reported no net liquidation value in {body.currency} or BASE; "
@@ -1309,7 +1839,7 @@ def build_rebalance_plan(store, owner, body, client, *, live_env_enabled, at=Non
         if body.cash_override is None:
             raise ValueError(offline if not status["reachable"] or not status["authenticated"]
                              else f"{gateway_error} Provide cash_override for a dry-run plan.")
-        equity, raw_positions = float(body.cash_override), []
+        equity, raw_positions, plan_currency, fx_rates = float(body.cash_override), [], body.currency, None
     positions = _plan_positions(raw_positions, set(targets) | set(prices))
     for p in positions:
         if p["mkt_price"] and p["mkt_price"] > 0:
@@ -1323,14 +1853,15 @@ def build_rebalance_plan(store, owner, body, client, *, live_env_enabled, at=Non
         prices,
         deadband_bps=body.deadband_bps,
         order_type=body.order_type,
-        currency=body.currency,
+        currency=plan_currency,
         recent_buys=collect_recent_buys(store, owner, moment),
         config=config,
-        daily_stats=daily_stats(orders, _as_date(moment)),
+        daily_stats=daily_stats(orders, trading_day(moment)),
         live_env_enabled=live_env_enabled,
         as_of=moment,
         daily_vol_default=body.daily_vol_default,
         adv_default=body.adv_default,
+        fx_rates=fx_rates,
     )
     if dry_run:
         for leg in plan["legs"]:
@@ -1346,6 +1877,7 @@ def build_rebalance_plan(store, owner, body, client, *, live_env_enabled, at=Non
         "target_weights": {s: round(w, 6) for s, w in sorted(targets.items())},
         "account_id": account,
         "environment": config.get("environment"),
+        "fx_rates": {c: round(r, 10) for c, r in sorted((fx_rates or {}).items())} or None,
         "assumptions": {
             "daily_vol": body.daily_vol_default,
             "adv_shares": body.adv_default,
@@ -1354,9 +1886,30 @@ def build_rebalance_plan(store, owner, body, client, *, live_env_enabled, at=Non
     }
 
 
+def _same_order(existing, request):
+    def num(value):
+        value = _number(value)
+        return None if value is None else round(value, 8)
+
+    return (
+        str(existing.get("symbol") or "").upper() == request.symbol.upper()
+        and existing.get("side") == request.side
+        and num(existing.get("quantity")) == num(request.quantity)
+        and existing.get("order_type") == request.order_type
+        and num(existing.get("limit_price")) == num(request.limit_price)
+    )
+
+
 def stage_rebalance_plan(store, owner, body, *, live_env_enabled, at=None):
     """Turn reviewed plan legs into `pending_approval` orders. Never contacts IBKR: each one
-    still needs the owner's approval. Every leg is validated before any is recorded."""
+    still needs the owner's approval. Every leg is validated before any is recorded. A dry-run
+    plan (built without IBKR holdings) is refused, and a leg identical to an order already
+    pending approval returns that order instead of a duplicate."""
+    if getattr(body, "dry_run", False) or any(DRY_RUN_WARNING in (leg.note or "") for leg in body.legs):
+        raise ValueError(
+            "This plan is an offline dry-run (IBKR holdings were not read), so its legs cannot be "
+            "staged; connect the gateway and build the plan again."
+        )
     requests = []
     for leg in body.legs:
         values = leg.model_dump(mode="json")
@@ -1369,18 +1922,41 @@ def stage_rebalance_plan(store, owner, body, *, live_env_enabled, at=None):
                 predicted,
             )
         )
-    orders = [
-        propose_order(
-            store,
-            owner,
-            request,
-            live_env_enabled=live_env_enabled,
-            at=at,
-            extra={"predicted_impact_bps": predicted, "staged_from_plan": True},
-        )
-        for request, predicted in requests
+    moment = at or datetime.now(timezone.utc)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    config = get_config(store, owner)
+
+    def approvable(order):
+        try:
+            _check_pins(order, config, moment)
+        except ConflictError:
+            return False  # expired or made under other settings: a fresh proposal is staged
+        return True
+
+    pending = [
+        o for o in store.list("broker_order", owner)
+        if o.get("status") == "pending_approval" and approvable(o)
     ]
-    return {"staged_count": len(orders), "orders": orders}
+    orders, created, existing = [], 0, 0
+    for request, predicted in requests:
+        match = next((o for o in pending if _same_order(o, request)), None)
+        if match is not None:
+            orders.append(match)
+            existing += 1
+            continue
+        orders.append(
+            propose_order(
+                store,
+                owner,
+                request,
+                live_env_enabled=live_env_enabled,
+                at=at,
+                extra={"predicted_impact_bps": predicted, "staged_from_plan": True},
+            )
+        )
+        created += 1
+    return {"staged_count": created, "existing_count": existing, "orders": orders}
 
 
 # --- Execution sync and implementation-shortfall drift ---------------------------------
@@ -1428,14 +2004,19 @@ def _reconcile(order, live, fills, stamp):
     norm = str(broker_status or "").replace(" ", "").lower()
     if norm == "filled" and filled <= 0:
         filled = quantity  # IBKR says filled without reporting the quantity
+    previous = order.get("status")
+    closed = norm in CANCELLED_BROKER_STATUSES  # Cancelled, Inactive, Expired, Rejected
     if norm == "filled" or (quantity > 0 and filled >= quantity - EPSILON):
         status = "filled"
-    elif norm in CANCELLED_BROKER_STATUSES:
-        status = "cancelled"
+    elif closed:
+        # IBKR closed the order: whatever filled first stays recorded as a partial fill.
+        status = "partially_filled" if filled > 0 else "cancelled"
     elif filled > 0:
-        status = "partially_filled"
+        status = "cancelling" if previous == "cancelling" else "partially_filled"
+    elif previous in IN_FLIGHT_STATUSES and live is not None:
+        status = "submitted"  # IBKR lists the order, so it was transmitted after all
     else:
-        status = order.get("status")
+        status = previous
     update = {
         "broker_status": broker_status,
         "status": status,
@@ -1444,6 +2025,20 @@ def _reconcile(order, live, fills, stamp):
         "commission": round(max(commission, float(order.get("commission") or 0.0)), 6),
         "last_synced_at": stamp,
     }
+    if closed:
+        update["broker_closed"] = True
+    if not order.get("broker_order_id"):
+        live_id = (live or {}).get("orderId")
+        if live_id in (None, ""):
+            live_id = (live or {}).get("order_id")
+        fill_id = next((f["broker_order_id"] for f in fills if f.get("broker_order_id")), None)
+        found = live_id if live_id not in (None, "") else fill_id
+        if found not in (None, ""):
+            update["broker_order_id"] = str(found)
+    if previous in IN_FLIGHT_STATUSES and status != previous:
+        update["pending_reply_id"] = None
+        if not order.get("submitted_at"):
+            update["submitted_at"] = order.get("claimed_at") or stamp
     # Arrival (decision) price is the planner's estimated_price only; a limit price is a bound,
     # not the price at decision time, so without an estimate no shortfall is claimed.
     arrival = _number(order.get("estimated_price"))
@@ -1491,7 +2086,7 @@ def sync_orders(store, owner, client, *, at=None):
     stamp = (at or datetime.now(timezone.utc)).isoformat()
     client.iserver_accounts()  # IBKR wants the account list before order calls
     open_orders = client.open_orders()
-    trades = client.trades()
+    trades = client.trades(days=TRADES_DAYS)
     live_by_id, live_by_ref = {}, {}
     for item in open_orders:
         broker_id = item.get("orderId") if item.get("orderId") is not None else item.get("order_id")
@@ -1507,24 +2102,31 @@ def sync_orders(store, owner, client, *, at=None):
         if fill["order_ref"]:
             fills_by_ref.setdefault(str(fill["order_ref"]), []).append(fill)
     updated = 0
-    for order in store.list("broker_order", owner):
-        if order.get("status") not in WORKING_STATUSES:
-            continue
-        broker_id, ref = str(order.get("broker_order_id") or ""), str(order.get("c_oid") or "")
-        live = (live_by_id.get(broker_id) if broker_id else None) or live_by_ref.get(ref)
-        matched = (fills_by_id.get(broker_id, []) if broker_id else []) + fills_by_ref.get(ref, [])
-        fills = list({id(f): f for f in matched}.values())
-        if live is None and not fills:
-            continue
-        with store.edit("broker_order", order["id"], owner) as saved:
-            if saved.get("status") not in WORKING_STATUSES:
+    # Holding the transmit lock means no approval in this process is between sending an order
+    # and recording IBKR's reply while its state is reconciled here.
+    with _TRANSMIT_LOCK:
+        for order in store.list("broker_order", owner):
+            if order.get("status") not in SYNC_STATUSES:
                 continue
-            update = _reconcile(saved, live, fills, stamp)
-            changed = any(saved.get(k) != v for k, v in update.items() if k != "last_synced_at")
-            saved.update(update)
-            if changed:
-                saved["updated_at"] = now()
-                updated += 1
+            broker_id, ref = str(order.get("broker_order_id") or ""), str(order.get("c_oid") or "")
+            live = (live_by_id.get(broker_id) if broker_id else None) or (
+                live_by_ref.get(ref) if ref else None
+            )
+            matched = (fills_by_id.get(broker_id, []) if broker_id else []) + (
+                fills_by_ref.get(ref, []) if ref else []
+            )
+            fills = list({id(f): f for f in matched}.values())
+            if live is None and not fills:
+                continue
+            with store.edit("broker_order", order["id"], owner) as saved:
+                if saved.get("status") not in SYNC_STATUSES:
+                    continue
+                update = _reconcile(saved, live, fills, stamp)
+                changed = any(saved.get(k) != v for k, v in update.items() if k != "last_synced_at")
+                saved.update(update)
+                if changed:
+                    saved["updated_at"] = now()
+                    updated += 1
     orders = list_orders(store, owner)
     return {
         "synced_at": stamp,
@@ -1536,18 +2138,19 @@ def sync_orders(store, owner, client, *, at=None):
 
 def readiness(store, owner, *, live_env_enabled, at=None):
     """Read-only broker facts from the local store (never the gateway): caps, today's usage,
-    the order book by status and the measured average shortfall."""
+    the order book by status and the measured average shortfall. The account number is
+    masked, so the assistant's context never holds it."""
     moment = at or datetime.now(timezone.utc)
     config = get_config(store, owner)
     orders = store.list("broker_order", owner)
-    stats = daily_stats(orders, _as_date(moment))
+    stats = daily_stats(orders, trading_day(moment))
     max_orders = int(config.get("max_daily_orders") or 0)
     max_notional = float(config.get("max_daily_notional") or 0.0)
     measured = [float(o["shortfall_bps"]) for o in orders if _number(o.get("shortfall_bps")) is not None]
     return {
         "as_of": moment.isoformat(),
         "environment": config.get("environment"),
-        "account_id": config.get("account_id"),
+        "account_id": mask_account(config.get("account_id")),
         "live_env_enabled": bool(live_env_enabled),
         "kill_switch": bool(config.get("kill_switch")),
         "max_order_notional": float(config.get("max_order_notional") or 0.0),
@@ -1560,5 +2163,7 @@ def readiness(store, owner, *, live_env_enabled, at=None):
         "pending_approvals_count": sum(o.get("status") == "pending_approval" for o in orders),
         "submitted_orders_count": sum(o.get("status") in WORKING_STATUSES for o in orders),
         "filled_orders_count": sum(o.get("status") == "filled" for o in orders),
+        "awaiting_confirmation_count": sum(o.get("status") == "awaiting_confirmation" for o in orders),
+        "unknown_orders_count": sum(o.get("status") == "unknown" for o in orders),
         "avg_shortfall_bps": round(sum(measured) / len(measured), 6) if measured else None,
     }

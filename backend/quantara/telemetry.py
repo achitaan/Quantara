@@ -9,6 +9,7 @@ import asyncio
 from collections import deque
 from contextlib import contextmanager
 from datetime import datetime, timezone
+import math
 from threading import Lock
 from time import perf_counter
 
@@ -29,15 +30,28 @@ _spans = {}
 _loop = {"samples": 0, "stalls": 0, "max_lag_ms": 0.0, "recent": deque(maxlen=MAX_RECENT_STALLS)}
 
 
+def _finite(value):
+    """`value` as a finite float, or None for NaN, infinities and non-numbers."""
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return None
+    return value if math.isfinite(value) else None
+
+
 def record_span(category: str, name: str, duration_ms: float, *, ok: bool = True) -> None:
     """Record one timed operation. Counts are cumulative; timings keep the newest
-    `MAX_SPANS_PER_NAME` samples per name, so memory stays bounded."""
+    `MAX_SPANS_PER_NAME` samples per name, so memory stays bounded. A non-finite or
+    non-numeric duration is ignored, so one bad sample cannot poison the percentiles."""
+    duration_ms = _finite(duration_ms)
+    if duration_ms is None:
+        return
     key = f"{category}:{name}"
     with _lock:
         span = _spans.get(key)
         if span is None:
             span = _spans[key] = {"durations": deque(maxlen=MAX_SPANS_PER_NAME), "count": 0, "errors": 0}
-        span["durations"].append(float(duration_ms))
+        span["durations"].append(duration_ms)
         span["count"] += 1
         if not ok:
             span["errors"] += 1
@@ -58,8 +72,11 @@ def span_timer(category: str, name: str):
 
 
 def record_loop_lag(lag_ms: float, *, stall_threshold_ms: float = STALL_THRESHOLD_MS) -> None:
-    """Record how late one event-loop wake-up was."""
-    lag_ms = max(0.0, float(lag_ms))
+    """Record how late one event-loop wake-up was; a non-finite lag is ignored."""
+    lag_ms = _finite(lag_ms)
+    if lag_ms is None:
+        return
+    lag_ms = max(0.0, lag_ms)
     with _lock:
         _loop["samples"] += 1
         _loop["max_lag_ms"] = max(_loop["max_lag_ms"], lag_ms)

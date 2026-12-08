@@ -13,6 +13,7 @@ from time import monotonic, perf_counter
 from urllib.parse import urlsplit
 
 from fastapi import (
+    Body,
     Depends,
     FastAPI,
     File,
@@ -39,6 +40,7 @@ from .schemas import (
     AttributionRequest,
     Backtest,
     BotEvalRequest,
+    BrokerApproveRequest,
     BrokerConfigUpdate,
     BrokerKillSwitchRequest,
     BrokerOrderProposalRequest,
@@ -195,6 +197,7 @@ def create_app(settings=None, store=None):
             for user in store.list("user", "system"):
                 if settings.task_backend == "local":
                     jobs.recover(user["username"])
+                broker_ibkr.recover_interrupted(store, user["username"])
             from .watches import start_native
             stopping = start_native(store, jobs) if settings.task_backend == "local" else None
             try:
@@ -245,18 +248,33 @@ def create_app(settings=None, store=None):
             media_type="application/json",
         )
 
-    def owner(request: Request):
-        origin = request.headers.get("origin")
-        if request.method != "GET" and origin and origin not in settings.origins:
-            raise HTTPException(403, "Origin not permitted")
+    def session_token(request: Request):
         token = request.cookies.get("quantara_session")
         auth = request.headers.get("authorization", "")
         if auth.startswith("Bearer "):
             token = auth[7:]
+        return token
+
+    def owner(request: Request):
+        origin = request.headers.get("origin")
+        if request.method != "GET" and origin and origin not in settings.origins:
+            raise HTTPException(403, "Origin not permitted")
         try:
-            return store.authenticate(token)
+            return store.authenticate(session_token(request))
         except KeyError:
             raise HTTPException(401, "Sign in to Quantara") from None
+
+    def interactive_owner(request: Request):
+        """The signed-in owner of a session opened with a password. A session opened by
+        AUTO_LOGIN proves only that the caller reached loopback, so broker writes refuse it."""
+        user = owner(request)
+        try:
+            session = store.session_info(session_token(request))
+        except KeyError:
+            raise HTTPException(401, "Sign in to Quantara") from None
+        if session.get("auto"):
+            raise HTTPException(403, "Broker writes require an interactive sign-in, not AUTO_LOGIN.")
+        return user
 
     limits = defaultdict(list)
 
@@ -883,7 +901,7 @@ def create_app(settings=None, store=None):
         )
 
     @app.put("/api/v1/broker/config")
-    def broker_config(body: BrokerConfigUpdate, user=Depends(owner)):
+    def broker_config(body: BrokerConfigUpdate, user=Depends(interactive_owner)):
         return broker_call(lambda: broker_ibkr.update_config(store, user, body))
 
     @app.get("/api/v1/broker/orders")
@@ -891,7 +909,7 @@ def create_app(settings=None, store=None):
         return clean(broker_ibkr.list_orders(store, user))
 
     @app.post("/api/v1/broker/orders/propose")
-    def broker_propose(body: BrokerOrderProposalRequest, user=Depends(owner)):
+    def broker_propose(body: BrokerOrderProposalRequest, user=Depends(interactive_owner)):
         return broker_call(
             lambda: broker_ibkr.propose_order(
                 store, user, body, live_env_enabled=settings.ibkr_live_enabled
@@ -899,7 +917,26 @@ def create_app(settings=None, store=None):
         )
 
     @app.post("/api/v1/broker/orders/{identifier}/approve")
-    def broker_approve(identifier: str, user=Depends(owner)):
+    def broker_approve(
+        identifier: str,
+        request: Request,
+        body: BrokerApproveRequest | None = Body(default=None),
+        user=Depends(interactive_owner),
+    ):
+        """Send an approved order to IBKR. A live order also needs the owner's password."""
+        body = body or BrokerApproveRequest()
+        order = store.get("broker_order", identifier, user)  # KeyError -> 404 for others
+        config = broker_ibkr.get_config(store, user)
+        if "live" in (config.get("environment"), order.get("environment")):
+            key = "approve:" + (request.client.host if request.client else "unknown")
+            limits[key] = [t for t in limits[key] if monotonic() - t < 60]
+            if len(limits[key]) >= 10:
+                raise HTTPException(429, "Too many approval attempts; try again in a minute")
+            if not body.password or not store.verify_user(user, body.password):
+                limits[key].append(monotonic())
+                raise HTTPException(
+                    403, "Approving a live IBKR order requires your Quantara password."
+                )
         return broker_call(
             lambda: broker_ibkr.approve_order(
                 store,
@@ -907,21 +944,24 @@ def create_app(settings=None, store=None):
                 identifier,
                 _ibkr_client(app),
                 live_env_enabled=settings.ibkr_live_enabled,
+                expected_account_id=body.expected_account_id,
+                expected_environment=body.expected_environment,
+                confirm_warnings=body.confirm_warnings,
             )
         )
 
     @app.post("/api/v1/broker/orders/{identifier}/dismiss")
-    def broker_dismiss(identifier: str, user=Depends(owner)):
+    def broker_dismiss(identifier: str, user=Depends(interactive_owner)):
         return broker_call(lambda: broker_ibkr.dismiss_order(store, user, identifier))
 
     @app.post("/api/v1/broker/orders/{identifier}/cancel")
-    def broker_cancel(identifier: str, user=Depends(owner)):
+    def broker_cancel(identifier: str, user=Depends(interactive_owner)):
         return broker_call(
             lambda: broker_ibkr.cancel_order(store, user, identifier, _ibkr_client(app))
         )
 
     @app.post("/api/v1/broker/kill-switch")
-    def broker_kill_switch(body: BrokerKillSwitchRequest, user=Depends(owner)):
+    def broker_kill_switch(body: BrokerKillSwitchRequest, user=Depends(interactive_owner)):
         return broker_call(
             lambda: broker_ibkr.set_kill_switch(
                 store, user, body.active, body.reason, _ibkr_client(app)
@@ -938,7 +978,7 @@ def create_app(settings=None, store=None):
         )
 
     @app.post("/api/v1/broker/rebalance-plan/stage")
-    def broker_stage_plan(body: BrokerStagePlanRequest, user=Depends(owner)):
+    def broker_stage_plan(body: BrokerStagePlanRequest, user=Depends(interactive_owner)):
         """Record reviewed plan legs as pending_approval orders; never contacts IBKR."""
         return broker_call(
             lambda: broker_ibkr.stage_rebalance_plan(

@@ -548,6 +548,39 @@ def test_short_or_ill_conditioned_samples_select_hrp():
         quant_stats.adaptive_allocation(build(correlated(40, seed=2), None), ["A0"])
 
 
+def test_condition_number_uses_a_relative_eigenvalue_floor():
+    prices = correlated(400, seed=4)
+    prices["A3"] = prices["A0"] * 1.0000000001  # an exact duplicate in returns: singular covariance
+    result = quant_stats.adaptive_allocation(build(prices, None))
+    returns = market.daily_prices(
+        market.aligned_prices(build(prices, None), ["A0", "A1", "A2", "A3"])
+    ).pct_change().dropna().to_numpy()
+    eig = np.linalg.eigvalsh(np.cov(returns.T, ddof=1))
+    floor = max(1e-18, 1e-12 * eig.max())
+    assert eig.min() < floor  # numerically singular, so the floor decides
+    assert result["condition_number"] == pytest.approx(eig.max() / floor, rel=1e-9)
+    assert math.isfinite(result["condition_number"]) and result["condition_number"] <= 1e12 * (1 + 1e-9)
+    assert result["recommended_method"] == "hrp"
+    json.dumps(result, allow_nan=False)
+
+
+def test_unconverged_shrunk_gmv_falls_back_to_hrp(monkeypatch):
+    data = build(correlated(400, seed=1), None)
+    assert quant_stats.adaptive_allocation(data)["recommended_method"] == "shrunk_gmv"
+
+    def stalled(cov):
+        n = len(cov)
+        return np.full(n, 1.0 / n), False
+
+    monkeypatch.setattr(quant_stats, "_long_only_gmv", stalled)
+    result = quant_stats.adaptive_allocation(data)
+    assert result["gmv_converged"] is False
+    assert result["recommended_method"] == "hrp"
+    assert result["recommended_weights"] == result["hrp_weights"]
+    assert "did not converge" in result["statistical_takeaways"][0]
+    check_weights(result["recommended_weights"])
+
+
 def test_adaptive_allocation_endpoint_saves_a_report(ws):
     client, store = ws
     dataset = store.create("dataset", OWNER, market.fixture().model_dump(mode="json"))["id"]

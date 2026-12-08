@@ -58,11 +58,38 @@ again in the browser when Quantara shows the gateway as not authenticated.
    - `POST /api/v1/broker/orders/propose` with
      `{"symbol": "XIU.TO", "side": "BUY", "quantity": 1, "order_type": "LMT", "limit_price": 35.0}`.
      This only records a proposal; IBKR is not contacted. `preflight_warnings` shows any cap it breaks.
+     The proposal is pinned to the account and environment saved at that moment and expires after
+     24 hours (`expires_at`).
    - `POST /api/v1/broker/orders/{id}/approve` re-checks every cap with fresh IBKR data, resolves the
-     contract and sends the order. `/dismiss` rejects a proposal; `/cancel` cancels a sent order.
+     contract and sends the order. The body is optional; it can pin `expected_account_id` and
+     `expected_environment`, and the approval is refused (HTTP 409) when the proposal expired, the
+     broker settings now name another account or environment, or a pin does not match.
+   - If IBKR answers with a precautionary warning, nothing is confirmed for you: the order becomes
+     `awaiting_confirmation` with the text in `warnings`. Read it, then approve again with
+     `{"confirm_warnings": true}` to confirm exactly those warnings (or `/dismiss` the order).
+   - `/dismiss` rejects a proposal; `/cancel` asks IBKR to cancel a sent order, which stays
+     `cancelling` until `POST /api/v1/broker/sync` sees IBKR confirm the cancel (or a fill that beat it).
 
 Symbols: `.TO` (TSX), `.V` (TSX Venture) and `.NE` (Cboe Canada / NEO) pick the Canadian listing,
 such as `XIU.TO`, `XEQT.TO` or `RY.TO`. A plain ticker such as `SPY` or `AAPL` picks the US listing.
+Paper accounts can trade both; see section 5 for the live restriction on Canadian listings.
+
+Broker writes (saving settings, proposing, approving, dismissing, cancelling, staging and the kill
+switch) need an interactive sign-in with your Quantara password; a session opened by `AUTO_LOGIN`
+can read the broker pages, plan and sync, but is refused (HTTP 403) for writes.
+
+### Order states
+
+| State | Meaning |
+| --- | --- |
+| `pending_approval` | Recorded, never sent. Also where a failed approval returns when nothing reached IBKR. |
+| `submitting` | Being sent right now. |
+| `awaiting_confirmation` | IBKR asked to confirm warnings; approve again with `confirm_warnings`. |
+| `submitted`, `partially_filled`, `filled` | Accepted by IBKR; fills come from `POST /api/v1/broker/sync`. |
+| `cancelling` | Cancel requested; waits for IBKR to confirm. |
+| `cancelled`, `dismissed` | Done. A cancelled order that had partly filled stays `partially_filled`. |
+| `rejected` | IBKR answered and refused the order. |
+| `unknown` | The request may have reached IBKR but no reply was recorded (timeout, dropped connection, HTTP 5xx or a failed local write). It still counts against the daily caps, cannot be approved or dismissed again, and the next sync matches it with IBKR by broker order id or `cOID`. |
 
 ## 3. Hard safety caps
 
@@ -73,20 +100,37 @@ Every approval is refused (HTTP 400, order left pending with `last_error`) when 
 | Account configured, and its prefix matches the environment (paper needs `DU...`; live needs `U...` and `IBKR_LIVE_ENABLED=true`) | `account_id`, `environment` | none, `paper` |
 | Account is one of the accounts in the signed-in gateway session | — | — |
 | Kill switch blocks new buys (sells stay allowed) | kill-switch route | off |
-| Symbol allowlist (empty list allows any symbol) | `allowed_symbols` | `[]` |
+| Symbol allowlist (empty list allows any symbol in paper; live needs a non-empty list) | `allowed_symbols` | `[]` |
+| Live only: limit (`LMT`) orders; market orders are refused so the notional caps are exact | — | — |
+| Live only: no Canadian-exchange tickers (`.TO`, `.V`, `.NE`); see section 5 | — | — |
 | Per-order notional: quantity × limit price (LMT) or × `estimated_price` (MKT) | `max_order_notional` | 2,500 |
-| Orders sent per UTC day (risk-reducing sells are exempt) | `max_daily_orders` | 10 |
-| Buy notional per UTC day | `max_daily_notional` | 10,000 |
-| No short selling: a sell may not exceed the quantity IBKR reports as held | `allow_short` | `false` |
+| Orders sent per trading day, America/Toronto (risk-reducing sells are exempt) | `max_daily_orders` | 10 |
+| Buy notional per trading day, America/Toronto | `max_daily_notional` | 10,000 |
+| No short selling: a sell may not exceed the quantity IBKR reports as held (every positions page is read) minus the shares already committed to your other open sell orders | `allow_short` | `false` |
 
-Notional caps are in the order's own currency; set them for your smallest-currency case.
+Orders that are being sent, awaiting confirmation or in an `unknown` state count against the daily
+caps as well as sent ones. A position quantity IBKR reports as non-numeric, infinite or NaN refuses
+the sell instead of being read as zero. Notional caps are in the order's own currency; set them for
+your smallest-currency case.
+
+The rebalance planner values the account with the `BASE` net liquidation value when IBKR reports it,
+and converts each holding to that currency with the ledger's `exchangeRate`; a foreign-currency
+holding without a rate refuses the plan. A plan built offline with `cash_override` is a dry-run and
+cannot be staged, and staging the same legs twice returns the orders already pending approval.
 
 ## 4. Kill switch
 
 `POST /api/v1/broker/kill-switch` with `{"active": true, "reason": "..."}`:
 
-- blocks every new buy approval until released with `{"active": false}`;
-- cancels every open **buy** order at IBKR and never cancels a **sell**, so you can still reduce risk;
+- saves the switch first, so every new buy approval is blocked until released with
+  `{"active": false}`, even if the steps below fail; an approval already in progress re-checks the
+  switch immediately before it sends, so a buy cannot slip past it;
+- reads IBKR's open orders twice (the first read primes the gateway's cache) and asks IBKR to cancel
+  every open **buy** of the configured account only. It never cancels a **sell**, so you can still
+  reduce risk, and never touches another account's orders. Matching local orders become
+  `cancelling` until a sync sees IBKR confirm;
+- returns `sweep_verified: true` only when the gateway was reachable and signed in, the list was read
+  and every cancel request was accepted. Otherwise `cancel_errors` says what to check in IBKR directly;
 - posts a note to the Today timeline. If the gateway is offline the switch still engages, and the
   response lists that open orders could not be checked: cancel them in IBKR directly.
 
@@ -96,22 +140,35 @@ Saving the caps never releases the kill switch.
 
 Only after the paper account behaves as you expect:
 
-1. Sign out of the gateway and sign in again with your **live** username. Live account ids start with
-   `U` (or `F` for advisor accounts).
+1. Sign out of the gateway and sign in again with your **live** username. Live account ids start
+   with `U`; only `U...` accounts are accepted in live mode (advisor and other account types are
+   refused).
 2. Set the environment switch in `.env` and restart the API:
 
    ```dotenv
    IBKR_LIVE_ENABLED=true
    ```
 
-3. Save the live configuration with tight caps and an allowlist, for example
+   With this set, the local SQLite database also syncs every commit to disk (`synchronous=FULL`), so
+   an order record acknowledged by Quantara survives a power loss.
+3. Save the live configuration with tight caps and a non-empty allowlist of US listings, for example
    `{"account_id": "U1234567", "environment": "live", "max_order_notional": 1000,
-   "max_daily_orders": 3, "max_daily_notional": 2000, "allowed_symbols": ["XIU.TO", "XEQT.TO"],
+   "max_daily_orders": 3, "max_daily_notional": 2000, "allowed_symbols": ["SPY", "VTI"],
    "allow_short": false}`.
-4. Keep approving each order yourself and keep the kill switch at hand. To go back to paper, set
-   `IBKR_LIVE_ENABLED=false`, restart the API and save `"environment": "paper"` with your `DU...`
-   account.
+4. Keep approving each order yourself and keep the kill switch at hand. A live approval also needs
+   your Quantara password in the body, `{"password": "..."}` (HTTP 403 when missing or wrong). To go
+   back to paper, set `IBKR_LIVE_ENABLED=false`, restart the API and save `"environment": "paper"`
+   with your `DU...` account.
+
+**Canadian-exchange listings are plan-only in live mode.** IBKR Canada does not accept orders for
+Canadian-exchange stocks (TSX, TSX Venture, Cboe Canada / NEO) sent through its API from Canadian
+retail accounts (CIRO Dealer Member Rule 3200 / IBKR Canada restriction). Quantara therefore refuses
+live orders for `.TO`, `.V` and `.NE` tickers by default: the rebalance planner still shows those
+legs, but you place them yourself in IBKR's own platforms. Paper accounts (`DU...`) can test them freely.
 
 IBKR sometimes asks to confirm a precautionary warning (for example, no market data subscription
-or a price far from the market). Approval confirms up to three such prompts automatically and
-records their text in the order's `warnings` and on the timeline.
+or a price far from the market). Quantara never confirms these for you: the order waits in
+`awaiting_confirmation` with the warning text in `warnings` and on the timeline, and only your
+second approval with `{"confirm_warnings": true}` (plus the password in live mode) confirms it. If
+IBKR asks again, the order waits again; if IBKR still asks after three confirmations, the order is
+marked `rejected` and nothing was transmitted.
