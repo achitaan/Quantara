@@ -42,6 +42,8 @@ from .schemas import (
     BrokerConfigUpdate,
     BrokerKillSwitchRequest,
     BrokerOrderProposalRequest,
+    BrokerRebalancePlanRequest,
+    BrokerStagePlanRequest,
     Cashflow,
     Chat,
     CointegrationRequest,
@@ -925,6 +927,29 @@ def create_app(settings=None, store=None):
                 store, user, body.active, body.reason, _ibkr_client(app)
             )
         )
+
+    @app.post("/api/v1/broker/rebalance-plan")
+    def broker_rebalance_plan(body: BrokerRebalancePlanRequest, user=Depends(owner)):
+        """Plan orders toward target weights; reads IBKR balances and positions, places nothing."""
+        return broker_call(
+            lambda: broker_ibkr.build_rebalance_plan(
+                store, user, body, _ibkr_client(app), live_env_enabled=settings.ibkr_live_enabled
+            )
+        )
+
+    @app.post("/api/v1/broker/rebalance-plan/stage")
+    def broker_stage_plan(body: BrokerStagePlanRequest, user=Depends(owner)):
+        """Record reviewed plan legs as pending_approval orders; never contacts IBKR."""
+        return broker_call(
+            lambda: broker_ibkr.stage_rebalance_plan(
+                store, user, body, live_env_enabled=settings.ibkr_live_enabled
+            )
+        )
+
+    @app.post("/api/v1/broker/sync")
+    def broker_sync(user=Depends(owner)):
+        """Reconcile working orders with IBKR fills and measure implementation shortfall."""
+        return broker_call(lambda: broker_ibkr.sync_orders(store, user, _ibkr_client(app)))
 
     @app.get("/api/v1/cashflow/transactions")
     def cashbook(user=Depends(owner)):

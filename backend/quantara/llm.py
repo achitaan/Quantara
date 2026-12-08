@@ -9,7 +9,7 @@ from urllib.parse import urlparse
 import httpx
 from pydantic import ValidationError
 
-from . import context as prompt_context, mcp_client, routine_settings, screener, specialists, telemetry, timeline
+from . import broker_ibkr, context as prompt_context, mcp_client, routine_settings, screener, specialists, telemetry, timeline
 from .jobs import resource_id
 from .accounting import ledger
 from .schemas import (
@@ -17,6 +17,7 @@ from .schemas import (
     ArxivPapersRequest,
     AttributionRequest,
     Backtest,
+    BrokerReadinessTool,
     Cashflow,
     CointegrationRequest,
     CovarianceRequest,
@@ -86,7 +87,16 @@ TOOL_SCHEMAS = {
     "compare_forecasts": ForecastCompareTool,
     "attribute_portfolio": AttributionRequest,
     "scan_anomalies": AnomalyScanRequest,
+    "broker_readiness": BrokerReadinessTool,
 }
+# Read-only broker facts from the local store: no order can be placed, approved or cancelled
+# through it, and it never contacts the IBKR gateway, so chat stays fast with IBKR offline.
+BROKER_TOOLS = ("broker_readiness",)
+BROKER_NOTE = (
+    "Read-only local broker facts computed in Python from this account's saved settings and order "
+    "records; the IBKR gateway was not contacted. The assistant cannot place, approve or cancel "
+    "orders: every order needs the owner's approval in the broker panel. Report these figures as given."
+)
 # Read-only research lab studies, saved as reports. They read saved datasets, backtests and paper
 # accounts and never change a strategy, a risk limit, a paper account or an order.
 LAB_TOOLS = (
@@ -150,6 +160,7 @@ TOOL_DESCRIPTIONS = {
     "compare_forecasts": "Read-only walk-forward comparison of baseline forecasts of one symbol's forward return on a saved dataset: CRPS, MASE, interval calibration and Diebold-Mariano tests against the benchmark.",
     "attribute_portfolio": "Read-only attribution of one saved backtest or paper account: exact P&L and cost reconciliation, Brinson-Fachler allocation and selection, and Newey-West (HAC) factor regressions. Give exactly one of backtest_id or paper_id.",
     "scan_anomalies": "Read-only anomaly scan of the latest bar of a saved dataset (return outliers, volatility spikes, volume surges, overnight gaps, correlation breaks) with robust MAD z-scores and Benjamini-Hochberg false discovery rate control; reports tests_run, provenance and what the correction filtered out.",
+    "broker_readiness": "Read-only Interactive Brokers readiness from this user's saved broker settings and order records (no arguments): environment, account, live switch, kill switch, per-order and daily caps with today's usage and headroom, pending approvals, working and filled orders, and average implementation shortfall. It cannot place, approve or cancel orders and does not contact IBKR.",
 }
 
 # Explicit technical patterns (trigger whenever a dataset is in scope).
@@ -1211,6 +1222,19 @@ class LocalAgent:
                 "note": "Public-data results: figures are as published by the provider on the dates shown. Cite sources only with their tokens.",
             }
             return output, {"name": name, "arguments": validated.model_dump(mode="json"), "source_count": len(listed)}
+
+        def broker_tool(name, args):
+            """Read-only broker facts from this owner's local records; IBKR is never contacted."""
+            if isinstance(args, str):
+                args = json.loads(args) if args.strip() else {}
+            validated = TOOL_SCHEMAS[name].model_validate(args or {})
+            facts = clean(broker_ibkr.readiness(
+                self.store, owner, live_env_enabled=bool(getattr(self.settings, "ibkr_live_enabled", False))))
+            return (
+                {"read_only": True, "facts": facts, "note": BROKER_NOTE},
+                {"name": name, "arguments": validated.model_dump(mode="json"), "read_only": True},
+            )
+
         def tool_label(name):
             """A telemetry span name: model-written names outside the offered tools collapse to one key."""
             return name if name in TOOL_SCHEMAS or name in mcp else "unknown"
@@ -1423,6 +1447,8 @@ class LocalAgent:
                                 output, record = web_tool(name, args, prefetched.get(position))
                             elif name in SOURCE_TOOLS:
                                 output, record = source_tool(name, args)
+                            elif name in BROKER_TOOLS:
+                                output, record = broker_tool(name, args)
                             else:
                                 output, record = analytical_tool(name, args)
                         calls.append(record)
@@ -1465,6 +1491,8 @@ class LocalAgent:
                                 {**output["result"], "statistical_takeaways": output["statistical_takeaways"]}
                                 if output.get("statistical_takeaways") else output["result"]
                             )
+                        elif m.get("tool_name") in BROKER_TOOLS and isinstance(output.get("facts"), dict):
+                            evidence[m["tool_name"]] = output["facts"]
                 evidence["user_preferences"] = context.get("preferences", [])
                 try:
                     content, warning = specialists.review(self, request.message, content, evidence, steps, progress)

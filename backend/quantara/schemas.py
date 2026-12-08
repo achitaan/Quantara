@@ -447,6 +447,62 @@ class BrokerKillSwitchRequest(Schema):
     reason: str = Field(default="Operator broker kill switch", min_length=1, max_length=240)
 
 
+class BrokerRebalancePlanRequest(Schema):
+    """Plan the IBKR orders that move the account toward target weights. Planning never
+    places an order: staged legs still need the owner's approval one by one."""
+
+    # When given, target weights come from this paper bot; otherwise from target_weights.
+    paper_account_id: str | None = Field(default=None, max_length=80)
+    target_weights: dict[Symbol, float] = Field(default_factory=dict, max_length=100)
+    # Explicit reference prices; otherwise IBKR position prices or the linked dataset's latest close.
+    prices: dict[Symbol, float] = Field(default_factory=dict, max_length=100)
+    deadband_bps: float = Field(default=100.0, ge=0.0, le=2500.0, allow_inf_nan=False)
+    order_type: BrokerOrderType = "LMT"
+    currency: Literal["CAD", "USD"] = "CAD"
+    daily_vol_default: float = Field(default=0.015, gt=0.0, le=0.5, allow_inf_nan=False)
+    adv_default: float = Field(default=500_000.0, gt=0.0, le=1e12, allow_inf_nan=False)
+    # Dry-run equity used only when the gateway is offline, so a plan can be previewed without IBKR.
+    cash_override: Positive | None = None
+
+    @model_validator(mode="after")
+    def weights(self):
+        for symbol, weight in self.target_weights.items():
+            if not (weight == weight and weight not in (float("inf"), float("-inf"))) or weight < 0:
+                raise ValueError(f"Target weight for {symbol} must be a finite number >= 0")
+        if sum(self.target_weights.values()) > 1.0001:
+            raise ValueError("Target weights must sum to at most 1")
+        for symbol, price in self.prices.items():
+            if not (price == price and price != float("inf")) or price <= 0:
+                raise ValueError(f"Reference price for {symbol} must be a positive finite number")
+        if self.paper_account_id is None and not self.target_weights:
+            raise ValueError("Give target_weights or a paper_account_id")
+        return self
+
+
+class BrokerStageLeg(Schema):
+    symbol: Symbol
+    side: BrokerOrderSide
+    quantity: Positive = Field(le=1_000_000.0)
+    order_type: BrokerOrderType = "LMT"
+    limit_price: Positive | None = None
+    estimated_price: Positive | None = None
+    currency: Literal["CAD", "USD"] = "CAD"
+    note: str = Field(default="", max_length=240)
+    # The planner's Almgren pre-trade estimate, kept on the order for the slippage drift tracker.
+    predicted_impact_bps: Nonnegative | None = Field(default=None, le=1000.0)
+
+
+class BrokerStagePlanRequest(Schema):
+    """Stage reviewed plan legs as pending_approval orders; IBKR is never contacted."""
+
+    legs: list[BrokerStageLeg] = Field(min_length=1, max_length=50)
+    source_paper_id: str | None = Field(default=None, max_length=80)
+
+
+class BrokerReadinessTool(Schema):
+    """The read-only `broker_readiness` assistant tool takes no arguments."""
+
+
 class RiskRequest(Schema):
     dataset_id: str
     weights: dict[Symbol, Nonnegative]
