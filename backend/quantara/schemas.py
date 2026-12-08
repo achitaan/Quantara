@@ -400,6 +400,53 @@ class KillSwitchRequest(Schema):
     reason: str = Field(default="Operator kill switch", min_length=1, max_length=240)
 
 
+# --- Interactive Brokers (Client Portal Gateway) with human approval of every order
+BrokerEnvironment = Literal["paper", "live"]
+BrokerOrderSide = Literal["BUY", "SELL"]
+BrokerOrderType = Literal["MKT", "LMT"]
+
+
+class BrokerConfigUpdate(Schema):
+    """Hard safety caps for the IBKR adapter; the kill switch has its own route."""
+
+    account_id: str | None = Field(default=None, max_length=32)
+    environment: BrokerEnvironment = "paper"
+    max_order_notional: Positive = Field(default=2500.0, le=1_000_000.0)
+    max_daily_orders: int = Field(default=10, ge=1, le=500)
+    max_daily_notional: Positive = Field(default=10000.0, le=5_000_000.0)
+    allowed_symbols: list[Symbol] = Field(default_factory=list, max_length=100)
+    allow_short: bool = False
+
+
+class BrokerOrderProposalRequest(Schema):
+    """An order proposal; nothing reaches the broker until the owner approves it."""
+
+    symbol: Symbol  # TSX/TSXV/NEO suffixes (.TO, .V, .NE) or a plain US ticker
+    side: BrokerOrderSide
+    quantity: Positive = Field(le=1_000_000.0)
+    order_type: BrokerOrderType = "LMT"
+    limit_price: Positive | None = None
+    estimated_price: Positive | None = None
+    tif: Literal["DAY", "GTC"] = "DAY"
+    currency: Literal["CAD", "USD"] = "CAD"
+    exchange: str = Field(default="SMART", min_length=1, max_length=20)
+    note: str = Field(default="", max_length=240)
+    source_paper_id: str | None = Field(default=None, max_length=80)
+
+    @model_validator(mode="after")
+    def prices(self):
+        if self.order_type == "LMT" and self.limit_price is None:
+            raise ValueError("A limit order needs limit_price")
+        if self.order_type == "MKT" and self.estimated_price is None:
+            raise ValueError("A market order needs estimated_price for the notional cap")
+        return self
+
+
+class BrokerKillSwitchRequest(Schema):
+    active: bool
+    reason: str = Field(default="Operator broker kill switch", min_length=1, max_length=240)
+
+
 class RiskRequest(Schema):
     dataset_id: str
     weights: dict[Symbol, Nonnegative]

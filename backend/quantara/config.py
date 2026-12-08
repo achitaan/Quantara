@@ -47,6 +47,13 @@ class Settings:
     origins: tuple[str, ...] = tuple(
         os.getenv("ALLOWED_ORIGINS", DEFAULT_ORIGINS).split(",")
     )
+    # Interactive Brokers Client Portal Gateway, which runs on this machine. Only loopback
+    # addresses are accepted (see broker_ibkr.validate_gateway_url).
+    ibkr_gateway_url: str = os.getenv("IBKR_GATEWAY_URL", "https://127.0.0.1:5000/v1/api")
+    # The gateway ships with a self-signed certificate on loopback, so verification is off by default.
+    ibkr_verify_ssl: bool = os.getenv("IBKR_VERIFY_SSL", "false").lower() == "true"
+    # Must be "true" before any order can be sent to a live (U.../F...) account.
+    ibkr_live_enabled: bool = os.getenv("IBKR_LIVE_ENABLED", "false").lower() == "true"
 
 
 settings = Settings()

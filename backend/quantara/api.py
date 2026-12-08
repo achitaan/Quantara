@@ -28,7 +28,7 @@ import httpx
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from . import accounting, bot_agent, companion, data_sources, market, research_lab, risk_gate, simulation, telemetry, timeline
+from . import accounting, bot_agent, broker_ibkr, companion, data_sources, market, research_lab, risk_gate, simulation, telemetry, timeline
 from .config import Settings
 from .db import Store, now
 from .jobs import Jobs
@@ -39,6 +39,9 @@ from .schemas import (
     AttributionRequest,
     Backtest,
     BotEvalRequest,
+    BrokerConfigUpdate,
+    BrokerKillSwitchRequest,
+    BrokerOrderProposalRequest,
     Cashflow,
     Chat,
     CointegrationRequest,
@@ -161,6 +164,17 @@ BUILT_IN_SOURCES = [
     },
 ]
 
+def _ibkr_client(app):
+    """The IBKR Client Portal Gateway client for this app. Tests set
+    `app.state.ibkr_transport` to an `httpx.MockTransport`; None uses the real network."""
+    settings = app.state.settings
+    return broker_ibkr.IbkrClient(
+        settings.ibkr_gateway_url,
+        verify=settings.ibkr_verify_ssl,
+        transport=getattr(app.state, "ibkr_transport", None),
+    )
+
+
 def create_app(settings=None, store=None):
     settings = settings or Settings()
     settings.runtime.mkdir(parents=True, exist_ok=True)
@@ -195,6 +209,7 @@ def create_app(settings=None, store=None):
 
     app = FastAPI(title="Quantara research API", version="1.0.0", lifespan=lifespan)
     app.state.store, app.state.services, app.state.jobs = store, services, jobs
+    app.state.settings, app.state.ibkr_transport = settings, None
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(settings.origins),
@@ -832,6 +847,84 @@ def create_app(settings=None, store=None):
     @app.get("/api/v1/reports")
     def reports(user=Depends(owner)):
         return clean(store.list("report", user))
+
+    # --- Interactive Brokers (Client Portal Gateway): every order needs the owner's approval
+
+    def broker_call(action):
+        """Map broker workflow errors to HTTP: 400 refused by a safety check or invalid,
+        409 wrong order state, 502 gateway failure. Missing records stay 404."""
+        try:
+            return clean(action())
+        except broker_ibkr.OrderStateError as exc:
+            raise HTTPException(409, str(exc)) from None
+        except broker_ibkr.GatewayError as exc:
+            raise HTTPException(502, str(exc)) from None
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+
+    @app.get("/api/v1/broker/status")
+    def broker_status(user=Depends(owner)):
+        client = _ibkr_client(app)
+        return {
+            "gateway": client.auth_status(),
+            "gateway_url": client.base_url,
+            "live_env_enabled": settings.ibkr_live_enabled,
+            "config": broker_ibkr.get_config(store, user),
+        }
+
+    @app.get("/api/v1/broker/snapshot")
+    def broker_snapshot(user=Depends(owner)):
+        return clean(
+            broker_ibkr.snapshot(
+                store, user, _ibkr_client(app), live_env_enabled=settings.ibkr_live_enabled
+            )
+        )
+
+    @app.put("/api/v1/broker/config")
+    def broker_config(body: BrokerConfigUpdate, user=Depends(owner)):
+        return broker_call(lambda: broker_ibkr.update_config(store, user, body))
+
+    @app.get("/api/v1/broker/orders")
+    def broker_orders(user=Depends(owner)):
+        return clean(broker_ibkr.list_orders(store, user))
+
+    @app.post("/api/v1/broker/orders/propose")
+    def broker_propose(body: BrokerOrderProposalRequest, user=Depends(owner)):
+        return broker_call(
+            lambda: broker_ibkr.propose_order(
+                store, user, body, live_env_enabled=settings.ibkr_live_enabled
+            )
+        )
+
+    @app.post("/api/v1/broker/orders/{identifier}/approve")
+    def broker_approve(identifier: str, user=Depends(owner)):
+        return broker_call(
+            lambda: broker_ibkr.approve_order(
+                store,
+                user,
+                identifier,
+                _ibkr_client(app),
+                live_env_enabled=settings.ibkr_live_enabled,
+            )
+        )
+
+    @app.post("/api/v1/broker/orders/{identifier}/dismiss")
+    def broker_dismiss(identifier: str, user=Depends(owner)):
+        return broker_call(lambda: broker_ibkr.dismiss_order(store, user, identifier))
+
+    @app.post("/api/v1/broker/orders/{identifier}/cancel")
+    def broker_cancel(identifier: str, user=Depends(owner)):
+        return broker_call(
+            lambda: broker_ibkr.cancel_order(store, user, identifier, _ibkr_client(app))
+        )
+
+    @app.post("/api/v1/broker/kill-switch")
+    def broker_kill_switch(body: BrokerKillSwitchRequest, user=Depends(owner)):
+        return broker_call(
+            lambda: broker_ibkr.set_kill_switch(
+                store, user, body.active, body.reason, _ibkr_client(app)
+            )
+        )
 
     @app.get("/api/v1/cashflow/transactions")
     def cashbook(user=Depends(owner)):
